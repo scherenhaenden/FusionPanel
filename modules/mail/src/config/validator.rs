@@ -11,15 +11,10 @@ pub fn is_valid_domain(domain: &str) -> bool {
         }
     }
 
-    if domain.starts_with('-')
+    !(domain.starts_with('-')
         || domain.ends_with('-')
         || domain.starts_with('.')
-        || domain.ends_with('.')
-    {
-        return false;
-    }
-
-    true
+        || domain.ends_with('.'))
 }
 
 pub fn is_valid_username(username: &str) -> bool {
@@ -35,13 +30,8 @@ pub fn is_valid_username(username: &str) -> bool {
         }
     }
 
-    if username.starts_with('-')
+    !(username.starts_with('-')
         || username.ends_with('-')
         || username.starts_with('.')
-        || username.ends_with('.')
-    {
-        return false;
-    }
-
-    true
+        || username.ends_with('.'))
 }
