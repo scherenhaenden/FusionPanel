@@ -46,6 +46,10 @@ struct CreateBackupRequest {
 struct RestoreBackupRequest {
     #[serde(default)]
     destination: Option<BackupDestination>,
+    #[serde(default)]
+    target_database_name: Option<String>,
+    #[serde(default)]
+    target_document_root: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -275,8 +279,33 @@ async fn restore_backup(
         .map_err(map_store_error)?
         .ok_or_else(not_found)?;
 
-    let resolved_target: BackupTarget = serde_json::from_value(reservation.backup.target.clone())
-        .map_err(|_| node_jobs::internal_error())?;
+    let mut resolved_target: BackupTarget =
+        serde_json::from_value(reservation.backup.target.clone())
+            .map_err(|_| node_jobs::internal_error())?;
+    match &mut resolved_target {
+        BackupTarget::Site { document_root, .. } => {
+            if let Some(override_root) = req.target_document_root {
+                *document_root = override_root;
+            }
+        }
+        BackupTarget::Database { name, .. } => {
+            if let Some(override_db) = req.target_database_name {
+                *name = override_db;
+            }
+        }
+        BackupTarget::Bundle {
+            document_root,
+            database_name,
+            ..
+        } => {
+            if let Some(override_root) = req.target_document_root {
+                *document_root = override_root;
+            }
+            if let Some(override_db) = req.target_database_name {
+                *database_name = override_db;
+            }
+        }
+    }
     let request = Request {
         version: 1,
         request_id: reservation.request_id,
