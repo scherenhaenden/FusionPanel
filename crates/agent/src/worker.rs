@@ -10,6 +10,9 @@ use crate::mail_driver::{
 };
 use crate::metrics::{MetricsCollector, SystemMetrics};
 use crate::nginx_helper_rpc::NginxHelperClient;
+use crate::security_driver::{
+    execute_secret_rotate, execute_security_policy_apply, execute_security_policy_rollback,
+};
 use crate::wordpress_driver::{
     execute_wordpress_delete, execute_wordpress_install, execute_wordpress_update,
 };
@@ -430,6 +433,9 @@ enum TypedOperation {
     WordPressInstall(Box<fusionpanel_agent_protocol::WordPressInstallPayload>),
     WordPressUpdate(Box<fusionpanel_agent_protocol::WordPressUpdatePayload>),
     WordPressDelete(fusionpanel_agent_protocol::WordPressDeletePayload),
+    SecurityPolicyApply(Box<fusionpanel_agent_protocol::SecurityPolicyApplyPayload>),
+    SecurityPolicyRollback(Box<fusionpanel_agent_protocol::SecurityPolicyRollbackPayload>),
+    SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
 }
 
 #[derive(Debug)]
@@ -1052,6 +1058,73 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::SecurityPolicyApply(payload)) => {
+                match execute_security_policy_apply(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "security.policy.apply completed for rev {}",
+                                payload.revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::SecurityPolicyRollback(payload)) => {
+                match execute_security_policy_rollback(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "security.policy.rollback completed to rev {}",
+                                payload.target_revision
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::SecretRotate(payload)) => {
+                if !payload.new_secret.is_empty() {
+                    extra_secrets.push(payload.new_secret.clone());
+                }
+                match execute_secret_rotate(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "secret.rotate completed for {}:{}",
+                                payload.secret_scope, payload.target_name
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
             Ok(operation) => {
                 if let TypedOperation::TlsApply {
                     source:
@@ -1277,6 +1350,15 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             Ok(TypedOperation::WordPressUpdate(Box::new(payload)))
         }
         ProtocolOperation::WordPressDelete(payload) => Ok(TypedOperation::WordPressDelete(payload)),
+        ProtocolOperation::SecurityPolicyApply(payload) => {
+            Ok(TypedOperation::SecurityPolicyApply(Box::new(payload)))
+        }
+        ProtocolOperation::SecurityPolicyRollback(payload) => {
+            Ok(TypedOperation::SecurityPolicyRollback(Box::new(payload)))
+        }
+        ProtocolOperation::SecretRotate(payload) => {
+            Ok(TypedOperation::SecretRotate(Box::new(payload)))
+        }
     }
 }
 
@@ -1372,7 +1454,10 @@ fn execute_operation(
         | TypedOperation::DeploymentRollback(_)
         | TypedOperation::WordPressInstall(_)
         | TypedOperation::WordPressUpdate(_)
-        | TypedOperation::WordPressDelete(_) => {
+        | TypedOperation::WordPressDelete(_)
+        | TypedOperation::SecurityPolicyApply(_)
+        | TypedOperation::SecurityPolicyRollback(_)
+        | TypedOperation::SecretRotate(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }
