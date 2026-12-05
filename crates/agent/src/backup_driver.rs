@@ -20,6 +20,17 @@ struct BackupManifest {
     version: u32,
     site_tar_gz_sha256: Option<String>,
     db_sql_sha256: Option<String>,
+    #[serde(default)]
+    target_kind: Option<String>,
+    #[serde(default)]
+    database_engine: Option<String>,
+}
+
+fn engine_tag(engine: DatabaseEngineKind) -> &'static str {
+    match engine {
+        DatabaseEngineKind::Postgresql => "postgresql",
+        DatabaseEngineKind::Mariadb => "mariadb",
+    }
 }
 
 pub async fn execute_backup_create(payload: &BackupCreatePayload) -> Result<String, String> {
@@ -27,10 +38,24 @@ pub async fn execute_backup_create(payload: &BackupCreatePayload) -> Result<Stri
     let staging = temp.path().join("bundle");
     fs::create_dir_all(&staging).map_err(|e| format!("failed to create bundle dir: {e}"))?;
 
+    let (target_kind, database_engine) = match &payload.target {
+        BackupTarget::Site { .. } => (Some("site".to_string()), None),
+        BackupTarget::Database { engine, .. } => (
+            Some("database".to_string()),
+            Some(engine_tag(*engine).to_string()),
+        ),
+        BackupTarget::Bundle { engine, .. } => (
+            Some("bundle".to_string()),
+            Some(engine_tag(*engine).to_string()),
+        ),
+    };
+
     let mut manifest = BackupManifest {
         version: 1,
         site_tar_gz_sha256: None,
         db_sql_sha256: None,
+        target_kind,
+        database_engine,
     };
 
     match &payload.target {
@@ -97,6 +122,33 @@ pub async fn execute_backup_restore(payload: &BackupRestorePayload) -> Result<()
         serde_json::from_slice(&manifest_raw).map_err(|e| format!("invalid manifest.json: {e}"))?;
     if manifest.version != 1 {
         return Err(format!("unsupported manifest version {}", manifest.version));
+    }
+
+    // Validate target kind and database engine compatibility before mutating any live target.
+    if let Some(expected_kind) = &manifest.target_kind {
+        let actual_kind = match &payload.target {
+            BackupTarget::Site { .. } => "site",
+            BackupTarget::Database { .. } => "database",
+            BackupTarget::Bundle { .. } => "bundle",
+        };
+        if expected_kind != actual_kind {
+            return Err(format!(
+                "backup manifest target_kind '{expected_kind}' does not match restore target '{actual_kind}'"
+            ));
+        }
+    }
+    if let Some(expected_engine) = &manifest.database_engine {
+        let actual_engine = match &payload.target {
+            BackupTarget::Database { engine, .. } | BackupTarget::Bundle { engine, .. } => {
+                Some(engine_tag(*engine))
+            }
+            BackupTarget::Site { .. } => None,
+        };
+        if actual_engine != Some(expected_engine.as_str()) {
+            return Err(format!(
+                "backup manifest engine '{expected_engine}' does not match restore target engine '{actual_engine:?}'"
+            ));
+        }
     }
 
     // Verify staged artifact checksums before mutating any live target.
@@ -590,5 +642,39 @@ mod tests {
             fs::read(site_dir.join("index.html")).unwrap(),
             b"hello-backup-v1"
         );
+
+        // Mutate live source after backup, then restore to an INDEPENDENT target directory
+        fs::write(site_dir.join("index.html"), b"live-source-v2").unwrap();
+        let indep_dir = site_dir.parent().unwrap().join("site_independent");
+        let indep_restore = BackupRestorePayload {
+            target: BackupTarget::Site {
+                site_id: Uuid::new_v4(),
+                domain: "restored.local".to_string(),
+                document_root: indep_dir.to_string_lossy().into_owned(),
+            },
+            ..good_restore.clone()
+        };
+        execute_backup_restore(&indep_restore).await.unwrap();
+        assert_eq!(
+            fs::read(indep_dir.join("index.html")).unwrap(),
+            b"hello-backup-v1"
+        );
+        // Original source remains untouched!
+        assert_eq!(
+            fs::read(site_dir.join("index.html")).unwrap(),
+            b"live-source-v2"
+        );
+
+        // Wrong target kind (database instead of site) must be rejected before mutation
+        let wrong_target = BackupRestorePayload {
+            target: BackupTarget::Database {
+                database_id: Uuid::new_v4(),
+                engine: DatabaseEngineKind::Mariadb,
+                name: "wrong_db".to_string(),
+            },
+            ..good_restore
+        };
+        let err = execute_backup_restore(&wrong_target).await.unwrap_err();
+        assert!(err.contains("does not match restore target"));
     }
 }

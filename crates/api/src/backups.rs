@@ -16,7 +16,10 @@ use fusionpanel_agent_protocol::{
     BackupCreatePayload, BackupDestination, BackupRestorePayload, BackupTarget, DatabaseEngineKind,
     Operation, Request,
 };
-use fusionpanel_control_store::{BackupOperation, DatabaseEngine, StoreError, WebsiteSpec};
+use fusionpanel_control_store::{
+    BackupOperation, BackupOverlapPolicy, DatabaseEngine, NewBackupScheduleSpec, StoreError,
+    WebsiteSpec,
+};
 use fusionpanel_jobs::{Job, JobState};
 use identity::Permission;
 use serde::Deserialize;
@@ -43,12 +46,90 @@ struct CreateBackupRequest {
 struct RestoreBackupRequest {
     #[serde(default)]
     destination: Option<BackupDestination>,
+    #[serde(default)]
+    target_database_name: Option<String>,
+    #[serde(default)]
+    target_document_root: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateBackupScheduleRequest {
+    name: String,
+    cron_expr: String,
+    #[serde(default = "default_timezone")]
+    timezone: String,
+    target: serde_json::Value,
+    destination: BackupDestination,
+    #[serde(default = "default_retention_count")]
+    retention_count: u32,
+    #[serde(default = "default_overlap_policy")]
+    overlap_policy: BackupOverlapPolicy,
+}
+
+fn default_timezone() -> String {
+    "UTC".to_string()
+}
+
+fn default_retention_count() -> u32 {
+    7
+}
+
+fn default_overlap_policy() -> BackupOverlapPolicy {
+    BackupOverlapPolicy::Skip
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TriggerScheduleRequest {
+    #[serde(default)]
+    slot_key: Option<String>,
 }
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/backups", get(list_backups).post(create_backup))
         .route("/api/v1/backups", get(list_backups).post(create_backup))
+        .route(
+            "/v1/backups/schedules",
+            get(list_backup_schedules).post(create_backup_schedule),
+        )
+        .route(
+            "/api/v1/backups/schedules",
+            get(list_backup_schedules).post(create_backup_schedule),
+        )
+        .route(
+            "/v1/backups/schedules/{id}",
+            get(get_backup_schedule).delete(delete_backup_schedule),
+        )
+        .route(
+            "/api/v1/backups/schedules/{id}",
+            get(get_backup_schedule).delete(delete_backup_schedule),
+        )
+        .route(
+            "/v1/backups/schedules/{id}/trigger",
+            post(trigger_backup_schedule),
+        )
+        .route(
+            "/api/v1/backups/schedules/{id}/trigger",
+            post(trigger_backup_schedule),
+        )
+        .route(
+            "/v1/backups/schedules/{id}/cancel",
+            post(cancel_backup_schedule),
+        )
+        .route(
+            "/api/v1/backups/schedules/{id}/cancel",
+            post(cancel_backup_schedule),
+        )
+        .route(
+            "/v1/backups/schedules/{id}/runs",
+            get(list_backup_schedule_runs),
+        )
+        .route(
+            "/api/v1/backups/schedules/{id}/runs",
+            get(list_backup_schedule_runs),
+        )
         .route("/v1/backups/{id}", get(get_backup))
         .route("/api/v1/backups/{id}", get(get_backup))
         .route("/v1/backups/{id}/restore", post(restore_backup))
@@ -198,8 +279,33 @@ async fn restore_backup(
         .map_err(map_store_error)?
         .ok_or_else(not_found)?;
 
-    let resolved_target: BackupTarget = serde_json::from_value(reservation.backup.target.clone())
-        .map_err(|_| node_jobs::internal_error())?;
+    let mut resolved_target: BackupTarget =
+        serde_json::from_value(reservation.backup.target.clone())
+            .map_err(|_| node_jobs::internal_error())?;
+    match &mut resolved_target {
+        BackupTarget::Site { document_root, .. } => {
+            if let Some(override_root) = req.target_document_root {
+                *document_root = override_root;
+            }
+        }
+        BackupTarget::Database { name, .. } => {
+            if let Some(override_db) = req.target_database_name {
+                *name = override_db;
+            }
+        }
+        BackupTarget::Bundle {
+            document_root,
+            database_name,
+            ..
+        } => {
+            if let Some(override_root) = req.target_document_root {
+                *document_root = override_root;
+            }
+            if let Some(override_db) = req.target_database_name {
+                *database_name = override_db;
+            }
+        }
+    }
     let request = Request {
         version: 1,
         request_id: reservation.request_id,
@@ -597,4 +703,341 @@ mod tests {
             .unwrap();
         assert_eq!(cross_tenant.status(), StatusCode::NOT_FOUND);
     }
+
+    #[tokio::test]
+    async fn backup_schedules_enforce_validation_overlap_and_tenant_scope() {
+        let state = test_state();
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        let session_a = create_session(&state, tenant_a, Role::tenant_admin()).await;
+        let session_b = create_session(&state, tenant_b, Role::tenant_admin()).await;
+        let router = app(state.clone());
+
+        // Invalid retention_count = 0 must be rejected
+        let bad_sched = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/backups/schedules")
+                    .header("authorization", format!("Bearer {session_a}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "bad-sched",
+                            "cron_expr": "0 2 * * *",
+                            "timezone": "UTC",
+                            "target": { "kind": "database", "database_name": "appdb" },
+                            "destination": { "kind": "local", "base_dir": "/var/backups/fp" },
+                            "retention_count": 0
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_sched.status(), StatusCode::BAD_REQUEST);
+
+        // Valid schedule creation
+        let create_resp = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/backups/schedules")
+                    .header("authorization", format!("Bearer {session_a}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "nightly-pg",
+                            "cron_expr": "0 2 * * *",
+                            "timezone": "Europe/Berlin",
+                            "target": { "kind": "database", "database_name": "appdb" },
+                            "destination": { "kind": "local", "base_dir": "/var/backups/fp" },
+                            "retention_count": 3,
+                            "overlap_policy": "skip"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let sched_json: serde_json::Value =
+            serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let sched_id = sched_json["schedule"]["id"].as_str().unwrap().to_string();
+
+        // Tenant B cannot trigger or view Tenant A's schedule
+        let foreign_trig = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(format!("/v1/backups/schedules/{sched_id}/trigger"))
+                    .header("authorization", format!("Bearer {session_b}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(foreign_trig.status(), StatusCode::NOT_FOUND);
+
+        // Trigger slot 1 -> running, then slot 2 while running -> skipped
+        let trig_1 = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(format!("/v1/backups/schedules/{sched_id}/trigger"))
+                    .header("authorization", format!("Bearer {session_a}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"slot_key":"2026-12-06T02:00Z"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trig_1.status(), StatusCode::ACCEPTED);
+
+        let trig_2 = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(format!("/v1/backups/schedules/{sched_id}/trigger"))
+                    .header("authorization", format!("Bearer {session_a}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"slot_key":"2026-12-06T02:05Z"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trig_2.status(), StatusCode::OK);
+        let trig_2_json: serde_json::Value =
+            serde_json::from_slice(&trig_2.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(trig_2_json["skipped_overlap"], true);
+
+        // Cancel active run
+        let cancel_resp = router
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(format!("/v1/backups/schedules/{sched_id}/cancel"))
+                    .header("authorization", format!("Bearer {session_a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cancel_resp.status(), StatusCode::OK);
+    }
+}
+
+fn valid_cron_fields(expr: &str) -> bool {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    (fields.len() == 5 || fields.len() == 6)
+        && fields.iter().all(|f| {
+            f.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'/' | b'-' | b','))
+        })
+}
+
+async fn list_backup_schedules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedules = state
+        .control_store
+        .lock()
+        .await
+        .list_backup_schedules_for_tenant(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "schedules": schedules })))
+}
+
+async fn get_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .get_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    Ok(Json(json!({ "schedule": schedule })))
+}
+
+async fn create_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateBackupScheduleRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    if body.name.trim().is_empty() || body.name.len() > 80 {
+        return Err(bad_request("Schedule name must be 1..80 characters"));
+    }
+    if !valid_cron_fields(&body.cron_expr) {
+        return Err(bad_request("Invalid cron expression"));
+    }
+    if body.timezone.trim().is_empty() || !body.timezone.is_ascii() || body.timezone.contains(' ') {
+        return Err(bad_request("Invalid timezone"));
+    }
+    if body.retention_count == 0 || body.retention_count > 90 {
+        return Err(bad_request("retention_count must be between 1 and 90"));
+    }
+    let (dest_kind, dest_summary) = match &body.destination {
+        BackupDestination::Local { base_dir } => ("local".to_string(), base_dir.clone()),
+        BackupDestination::S3 {
+            bucket,
+            prefix,
+            endpoint,
+            ..
+        } => (
+            "s3".to_string(),
+            format!("{endpoint}/{bucket}/{}", prefix.as_deref().unwrap_or("")),
+        ),
+    };
+    let now = Utc::now().to_rfc3339();
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .create_backup_schedule(
+            NewBackupScheduleSpec {
+                schedule_id: Uuid::new_v4(),
+                tenant_id: context.tenant_id.to_uuid(),
+                name: body.name.trim().to_string(),
+                cron_expr: body.cron_expr.trim().to_string(),
+                timezone: body.timezone.trim().to_string(),
+                target: body.target,
+                destination_kind: dest_kind,
+                destination_summary: dest_summary,
+                retention_count: body.retention_count,
+                overlap_policy: body.overlap_policy,
+                next_run_at: Some((Utc::now() + chrono::Duration::hours(24)).to_rfc3339()),
+            },
+            &now,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::CREATED, Json(json!({ "schedule": schedule }))))
+}
+
+async fn delete_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found())
+    }
+}
+
+async fn trigger_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<TriggerScheduleRequest>>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let now = Utc::now();
+    let slot_key = body
+        .and_then(|b| b.0.slot_key)
+        .unwrap_or_else(|| now.format("%Y-%m-%dT%H:%MZ").to_string());
+    let job_id = Uuid::new_v4();
+    let next_run = (now + chrono::Duration::hours(24)).to_rfc3339();
+    let res = state
+        .control_store
+        .lock()
+        .await
+        .trigger_backup_schedule_slot(
+            schedule_id,
+            context.tenant_id.to_uuid(),
+            &slot_key,
+            Some(job_id),
+            Some(&next_run),
+            &now.to_rfc3339(),
+        )
+        .map_err(|err| match err {
+            StoreError::NotFound(_) => not_found(),
+            _ => node_jobs::internal_error(),
+        })?;
+    let status = if res.duplicate_slot || res.skipped_overlap {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((
+        status,
+        Json(json!({
+            "schedule": res.schedule,
+            "run": res.run,
+            "duplicate_slot": res.duplicate_slot,
+            "skipped_overlap": res.skipped_overlap,
+        })),
+    ))
+}
+
+async fn cancel_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .cancel_backup_schedule_run(
+            schedule_id,
+            context.tenant_id.to_uuid(),
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    Ok(Json(json!({ "schedule": schedule })))
+}
+
+async fn list_backup_schedule_runs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let runs = state
+        .control_store
+        .lock()
+        .await
+        .list_backup_schedule_runs(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "runs": runs })))
 }
