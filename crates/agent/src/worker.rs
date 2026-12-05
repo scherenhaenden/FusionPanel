@@ -10,6 +10,9 @@ use crate::mail_driver::{
 };
 use crate::metrics::{MetricsCollector, SystemMetrics};
 use crate::nginx_helper_rpc::NginxHelperClient;
+use crate::wordpress_driver::{
+    execute_wordpress_delete, execute_wordpress_install, execute_wordpress_update,
+};
 use fusionpanel_agent_protocol::{
     BackupCreatePayload, BackupDestination, BackupRestorePayload, DatabaseEngineKind,
     Operation as ProtocolOperation, Request as ProtocolRequest,
@@ -424,6 +427,9 @@ enum TypedOperation {
     MailDkimApply(fusionpanel_agent_protocol::MailDkimApplyPayload),
     DeploymentPromote(Box<fusionpanel_agent_protocol::DeploymentPromotePayload>),
     DeploymentRollback(Box<fusionpanel_agent_protocol::DeploymentRollbackPayload>),
+    WordPressInstall(Box<fusionpanel_agent_protocol::WordPressInstallPayload>),
+    WordPressUpdate(Box<fusionpanel_agent_protocol::WordPressUpdatePayload>),
+    WordPressDelete(fusionpanel_agent_protocol::WordPressDeletePayload),
 }
 
 #[derive(Debug)]
@@ -970,6 +976,82 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::WordPressInstall(payload)) => {
+                if !payload.admin_password.is_empty() {
+                    extra_secrets.push(payload.admin_password.clone());
+                }
+                if !payload.db_password.is_empty() {
+                    extra_secrets.push(payload.db_password.clone());
+                }
+                match execute_wordpress_install(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!("wordpress.install completed for {}", payload.domain),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::WordPressUpdate(payload)) => {
+                if !payload.db_password.is_empty() {
+                    extra_secrets.push(payload.db_password.clone());
+                }
+                match execute_wordpress_update(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "wordpress.update completed for {} -> {}",
+                                payload.domain, payload.target_version
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err((err, rolled_res)) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        let result_val = serde_json::to_value(&rolled_res).unwrap_or(Value::Null);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: Some(result_val),
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::WordPressDelete(payload)) => {
+                match execute_wordpress_delete(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!("wordpress.delete completed for {}", payload.domain),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
             Ok(operation) => {
                 if let TypedOperation::TlsApply {
                     source:
@@ -1188,6 +1270,13 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::DeploymentRollback(payload) => {
             Ok(TypedOperation::DeploymentRollback(Box::new(payload)))
         }
+        ProtocolOperation::WordPressInstall(payload) => {
+            Ok(TypedOperation::WordPressInstall(Box::new(payload)))
+        }
+        ProtocolOperation::WordPressUpdate(payload) => {
+            Ok(TypedOperation::WordPressUpdate(Box::new(payload)))
+        }
+        ProtocolOperation::WordPressDelete(payload) => Ok(TypedOperation::WordPressDelete(payload)),
     }
 }
 
@@ -1280,7 +1369,10 @@ fn execute_operation(
         | TypedOperation::MailDomainDelete(_)
         | TypedOperation::MailDkimApply(_)
         | TypedOperation::DeploymentPromote(_)
-        | TypedOperation::DeploymentRollback(_) => {
+        | TypedOperation::DeploymentRollback(_)
+        | TypedOperation::WordPressInstall(_)
+        | TypedOperation::WordPressUpdate(_)
+        | TypedOperation::WordPressDelete(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }
