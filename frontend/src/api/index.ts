@@ -307,6 +307,32 @@ export interface BackupOperationResponse {
   job: JobRecord;
 }
 
+export interface SecurityPolicyRevisionRecord {
+  revision_id: string;
+  tenant_id: string;
+  node_id: string;
+  revision_number: number;
+  rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+  state: 'preview' | 'pending_confirm' | 'confirmed' | 'rolled_back' | 'failed';
+  confirm_deadline: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecretRotationRecord {
+  rotation_id: string;
+  tenant_id: string;
+  node_id: string;
+  secret_scope: string;
+  target_name: string;
+  recovery_point_id: string;
+  state: 'rotating' | 'completed' | 'rolled_back' | 'failed';
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export type DnsZoneState = 'provisioning' | 'ready' | 'failed' | 'deleting';
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT';
 
@@ -1375,6 +1401,62 @@ export const api = {
       { reconciled, retry },
     );
     return response.data.job;
+  },
+
+  listSecurityPolicies: async (): Promise<SecurityPolicyRevisionRecord[]> => {
+    const response = await apiClient.get<{ revisions: SecurityPolicyRevisionRecord[] }>(
+      '/v1/security/policies',
+    );
+    return response.data.revisions ?? [];
+  },
+
+  applySecurityPolicy: async (payload: {
+    node_id: string;
+    expected_revision: number;
+    rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+    confirm_timeout_secs?: number;
+  }): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      '/v1/security/policies/apply',
+      payload,
+    );
+    return response.data.revision;
+  },
+
+  confirmSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/confirm`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  rollbackSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/rollback`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  listSecretRotations: async (): Promise<SecretRotationRecord[]> => {
+    const response = await apiClient.get<{ rotations: SecretRotationRecord[] }>(
+      '/v1/security/rotations',
+    );
+    return response.data.rotations ?? [];
+  },
+
+  rotateScopedSecret: async (payload: {
+    node_id: string;
+    secret_scope: string;
+    target_name: string;
+    new_secret: string;
+  }): Promise<SecretRotationRecord> => {
+    const response = await apiClient.post<{ rotation: SecretRotationRecord }>(
+      '/v1/security/rotations',
+      payload,
+    );
+    return response.data.rotation;
   },
 };
 
