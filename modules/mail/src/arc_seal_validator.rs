@@ -73,8 +73,7 @@ impl ArcChainValidator {
             return Ok(ArcValidationResult::Pass);
         }
 
-        let mut expected = 1;
-        for (i, set) in &sets {
+        for (expected, (i, set)) in (1..).zip(&sets) {
             if *i != expected {
                 return Ok(ArcValidationResult::InvalidSequence);
             }
@@ -96,8 +95,6 @@ impl ArcChainValidator {
             } else {
                 return Ok(ArcValidationResult::InvalidSequence);
             }
-
-            expected += 1;
         }
 
         Ok(ArcValidationResult::Pass)

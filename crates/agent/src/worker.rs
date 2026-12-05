@@ -4,6 +4,9 @@ use crate::backup_driver::{execute_backup_create, execute_backup_restore};
 use crate::cron_driver::{execute_cron_apply, execute_cron_delete, execute_cron_run_now};
 use crate::database_driver::{DatabaseDriver, RealDatabaseDriver};
 use crate::dns_driver::{execute_dns_probe, execute_dns_zone_apply, execute_dns_zone_delete};
+use crate::mail_driver::{
+    execute_mail_dkim_apply, execute_mail_domain_apply, execute_mail_domain_delete,
+};
 use crate::metrics::{MetricsCollector, SystemMetrics};
 use crate::nginx_helper_rpc::NginxHelperClient;
 use fusionpanel_agent_protocol::{
@@ -190,6 +193,18 @@ impl ApiClient {
         ensure_success(&response)
     }
 
+    async fn publish_metrics(
+        &self,
+        node: &NodeCredentials,
+        metrics: &SystemMetrics,
+    ) -> Result<(), WorkerError> {
+        let path = format!("v1/nodes/{}/metrics", node.node_id);
+        let response = self
+            .send_json(Method::POST, &path, &node.token, metrics)
+            .await?;
+        ensure_success(&response)
+    }
+
     async fn claim(&self, node: &NodeCredentials) -> Result<Option<ClaimedJob>, WorkerError> {
         let response = self
             .send_json(
@@ -263,6 +278,7 @@ impl ApiClient {
                         "failed"
                     },
                     error_text: outcome.error_text.as_deref(),
+                    result: outcome.result.as_ref(),
                 },
             )
             .await?;
@@ -344,6 +360,8 @@ struct CompleteRequest<'a> {
     state: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a Value>,
 }
 
 #[derive(Debug)]
@@ -395,6 +413,9 @@ enum TypedOperation {
     CronApply(fusionpanel_agent_protocol::CronApplyPayload),
     CronDelete(fusionpanel_agent_protocol::CronDeletePayload),
     CronRunNow(fusionpanel_agent_protocol::CronRunNowPayload),
+    MailDomainApply(Box<fusionpanel_agent_protocol::MailDomainApplyPayload>),
+    MailDomainDelete(fusionpanel_agent_protocol::MailDomainDeletePayload),
+    MailDkimApply(fusionpanel_agent_protocol::MailDkimApplyPayload),
 }
 
 #[derive(Debug)]
@@ -402,6 +423,7 @@ struct OperationOutcome {
     succeeded: bool,
     log_text: String,
     error_text: Option<String>,
+    result: Option<Value>,
 }
 
 impl OperationOutcome {
@@ -410,6 +432,16 @@ impl OperationOutcome {
             succeeded: true,
             log_text: text,
             error_text: None,
+            result: None,
+        }
+    }
+
+    fn success_with_result(text: String, result: Value) -> Self {
+        Self {
+            succeeded: true,
+            log_text: text,
+            error_text: None,
+            result: Some(result),
         }
     }
 
@@ -418,6 +450,7 @@ impl OperationOutcome {
             succeeded: false,
             log_text: message.to_string(),
             error_text: Some(message.to_string()),
+            result: None,
         }
     }
 }
@@ -428,6 +461,7 @@ pub struct AgentWorker {
     node_name: Option<String>,
     node: Option<NodeCredentials>,
     metrics: MetricsCollector,
+    telemetry_metrics: MetricsCollector,
     site_operations: Box<dyn ManagedSiteOperations>,
     poll_interval: Duration,
     heartbeat_interval: Duration,
@@ -493,6 +527,7 @@ impl AgentWorker {
             node_name,
             node,
             metrics: MetricsCollector::default(),
+            telemetry_metrics: MetricsCollector::default(),
             site_operations,
             poll_interval: POLL_INTERVAL,
             heartbeat_interval: HEARTBEAT_INTERVAL,
@@ -524,6 +559,21 @@ impl AgentWorker {
         self.api.heartbeat(node).await
     }
 
+    async fn report_metrics(&mut self) -> Result<(), WorkerError> {
+        let sample = match self.telemetry_metrics.collect() {
+            Ok(sample) => sample,
+            Err(_) => {
+                eprintln!("Agent metrics collection failed; retrying");
+                return Ok(());
+            }
+        };
+        let node = self
+            .node
+            .as_ref()
+            .ok_or(WorkerError::InvalidConfiguration)?;
+        self.api.publish_metrics(node, &sample).await
+    }
+
     pub async fn run_once(&mut self) -> Result<bool, WorkerError> {
         if self.node.is_none() {
             self.register().await?;
@@ -545,6 +595,7 @@ impl AgentWorker {
             .as_ref()
             .ok_or(WorkerError::InvalidConfiguration)?;
         let mut extra_secret: Option<String> = None;
+        let mut extra_secrets: Vec<String> = Vec::new();
         let outcome = match parse_operation(&job.payload) {
             Ok(TypedOperation::TlsApply {
                 site_id,
@@ -729,6 +780,81 @@ impl AgentWorker {
                     OperationOutcome::failure("cron.run_now failed")
                 }
             },
+            Ok(TypedOperation::MailDomainApply(payload)) => {
+                for mb in &payload.mailboxes {
+                    if let Some(hash) = mb.password_hash.as_ref().filter(|s| !s.is_empty()) {
+                        extra_secrets.push(hash.clone());
+                    }
+                }
+                match execute_mail_domain_apply(&payload).await {
+                    Ok(mut mail_outcome) => {
+                        extra_secrets.append(&mut mail_outcome.secrets);
+                        let result_val =
+                            serde_json::to_value(&mail_outcome.result).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "mail.domain.apply completed for {} (rev {})",
+                                payload.domain, payload.revision
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err, &refs);
+                        eprintln!(
+                            "mail.domain.apply failed for {} (rev {}): {safe_err}",
+                            payload.domain, payload.revision
+                        );
+                        OperationOutcome::failure("mail.domain.apply failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::MailDomainDelete(payload)) => {
+                match execute_mail_domain_delete(&payload).await {
+                    Ok(mail_outcome) => {
+                        let result_val =
+                            serde_json::to_value(&mail_outcome.result).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "mail.domain.delete completed for {} (rev {})",
+                                payload.domain, payload.revision
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "mail.domain.delete failed for {} (rev {}): {err}",
+                            payload.domain, payload.revision
+                        );
+                        OperationOutcome::failure("mail.domain.delete failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::MailDkimApply(payload)) => {
+                match execute_mail_dkim_apply(&payload).await {
+                    Ok(mut mail_outcome) => {
+                        extra_secrets.append(&mut mail_outcome.secrets);
+                        let result_val =
+                            serde_json::to_value(&mail_outcome.result).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "mail.dkim.apply completed for {} selector {} (rev {})",
+                                payload.domain, payload.selector, payload.revision
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "mail.dkim.apply failed for {} (rev {}): {err}",
+                            payload.domain, payload.revision
+                        );
+                        OperationOutcome::failure("mail.dkim.apply failed")
+                    }
+                }
+            }
             Ok(operation) => {
                 if let TypedOperation::TlsApply {
                     source:
@@ -752,6 +878,9 @@ impl AgentWorker {
         if let Some(ref key_secret) = extra_secret {
             secrets.push(key_secret.as_str());
         }
+        for secret in &extra_secrets {
+            secrets.push(secret.as_str());
+        }
         let log_text = sanitize_bounded(&outcome.log_text, &secrets);
         if !log_text.is_empty() {
             if let Err(error) = self
@@ -771,6 +900,9 @@ impl AgentWorker {
 
     pub async fn run(&mut self) -> Result<(), WorkerError> {
         self.register().await?;
+        // Prime the CPU counters so the first published value is measured over
+        // an interval instead of reporting the collector's initial zero.
+        let _ = self.telemetry_metrics.collect();
         let mut last_heartbeat = Instant::now();
         let mut heartbeat_due = true;
         let mut shutdown = Box::pin(tokio::signal::ctrl_c());
@@ -788,6 +920,13 @@ impl AgentWorker {
                     Ok(()) => {
                         last_heartbeat = Instant::now();
                         heartbeat_due = false;
+                        match self.report_metrics().await {
+                            Ok(()) => {}
+                            Err(WorkerError::Unauthorized) => {
+                                return Err(WorkerError::Unauthorized)
+                            }
+                            Err(_) => eprintln!("Agent metrics report failed; retrying"),
+                        }
                     }
                     Err(WorkerError::Unauthorized) => return Err(WorkerError::Unauthorized),
                     Err(_) => eprintln!("Agent heartbeat failed; retrying"),
@@ -912,6 +1051,13 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::CronApply(payload) => Ok(TypedOperation::CronApply(payload)),
         ProtocolOperation::CronDelete(payload) => Ok(TypedOperation::CronDelete(payload)),
         ProtocolOperation::CronRunNow(payload) => Ok(TypedOperation::CronRunNow(payload)),
+        ProtocolOperation::MailDomainApply(payload) => {
+            Ok(TypedOperation::MailDomainApply(Box::new(payload)))
+        }
+        ProtocolOperation::MailDomainDelete(payload) => {
+            Ok(TypedOperation::MailDomainDelete(payload))
+        }
+        ProtocolOperation::MailDkimApply(payload) => Ok(TypedOperation::MailDkimApply(payload)),
     }
 }
 
@@ -994,7 +1140,10 @@ fn execute_operation(
         | TypedOperation::DnsProbe(_)
         | TypedOperation::CronApply(_)
         | TypedOperation::CronDelete(_)
-        | TypedOperation::CronRunNow(_) => {
+        | TypedOperation::CronRunNow(_)
+        | TypedOperation::MailDomainApply(_)
+        | TypedOperation::MailDomainDelete(_)
+        | TypedOperation::MailDkimApply(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }
@@ -1314,6 +1463,49 @@ mod tests {
     }
 
     #[test]
+    fn metrics_report_uses_node_scoped_endpoint_and_bounded_sample_fields() {
+        let api = ApiClient::new("https://control.example.test").unwrap();
+        let node = NodeCredentials {
+            node_id: "00000000-0000-4000-8000-000000000001".to_string(),
+            token: "node-secret".to_string(),
+        };
+        let metrics = SystemMetrics {
+            cpu_usage_percent: 42.5,
+            memory_used_kb: 2048,
+            memory_available_kb: 4096,
+            disk_io_ops: 12,
+        };
+        let request = api
+            .json_request(
+                Method::POST,
+                &format!("v1/nodes/{}/metrics", node.node_id),
+                &node.token,
+                &metrics,
+            )
+            .unwrap();
+
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(
+            request.url().path(),
+            "/v1/nodes/00000000-0000-4000-8000-000000000001/metrics"
+        );
+        assert_eq!(
+            request
+                .headers()
+                .get(reqwest::header::AUTHORIZATION)
+                .unwrap(),
+            "Bearer node-secret"
+        );
+        let body: Value =
+            serde_json::from_slice(request.body().and_then(reqwest::Body::as_bytes).unwrap())
+                .unwrap();
+        assert_eq!(body["cpu_usage_percent"], 42.5);
+        assert_eq!(body["memory_used_kb"], 2048);
+        assert_eq!(body["memory_available_kb"], 4096);
+        assert_eq!(body["disk_io_ops"], 12);
+    }
+
+    #[test]
     fn api_client_allows_local_http_and_remote_https_only() {
         for url in [
             "http://127.0.0.1:8080",
@@ -1487,5 +1679,61 @@ mod tests {
             Err(WorkerError::ApiStatus(500))
         );
         assert!(classify_status(StatusCode::NO_CONTENT).is_ok());
+    }
+
+    #[test]
+    fn mail_worker_redacts_mailbox_and_dkim_secrets_and_serializes_result() {
+        let domain_id = "00000000-0000-4000-8000-000000000010";
+        let tenant_id = "00000000-0000-4000-8000-000000000011";
+        let node_id = "00000000-0000-4000-8000-000000000012";
+        let mailbox_id = "00000000-0000-4000-8000-000000000013";
+
+        let op = parse_operation(&valid_job(
+            "mail.domain.apply",
+            json!({
+                "domain_id": domain_id,
+                "tenant_id": tenant_id,
+                "node_id": node_id,
+                "domain": "mail.example.test",
+                "revision": 1,
+                "active": true,
+                "mailboxes": [{
+                    "mailbox_id": mailbox_id,
+                    "address": "alice@mail.example.test",
+                    "local_part": "alice",
+                    "quota_bytes": 1048576,
+                    "active": true,
+                    "password_hash": "{ARGON2ID}super-secret-hash"
+                }],
+                "aliases": []
+            }),
+        ));
+        assert!(matches!(op, Ok(TypedOperation::MailDomainApply(_))));
+
+        let redacted = sanitize_bounded(
+            "failed with {ARGON2ID}super-secret-hash and PRIVATE_KEY_MATERIAL",
+            &["{ARGON2ID}super-secret-hash", "PRIVATE_KEY_MATERIAL"],
+        );
+        assert!(!redacted.contains("super-secret-hash"));
+        assert!(!redacted.contains("PRIVATE_KEY_MATERIAL"));
+        assert!(redacted.contains("[REDACTED]"));
+
+        let result_val = json!({
+            "domain_id": domain_id,
+            "revision": 1,
+            "dkim": {
+                "selector": "s2026",
+                "txt_record": "\"v=DKIM1; k=rsa; p=abc\""
+            }
+        });
+        let complete = serde_json::to_value(&CompleteRequest {
+            node_id,
+            state: "succeeded",
+            error_text: None,
+            result: Some(&result_val),
+        })
+        .expect("serialize complete");
+        assert_eq!(complete["result"]["revision"], 1);
+        assert_eq!(complete["result"]["dkim"]["selector"], "s2026");
     }
 }
