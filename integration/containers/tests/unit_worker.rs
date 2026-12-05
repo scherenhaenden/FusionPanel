@@ -5,7 +5,9 @@ use containers::docker::adapter::{
     ApplyOutcome, DesiredContainer, NodeDockerAdapter, RemoveOutcome, LABEL_MANAGED,
 };
 use containers::docker::engine::{DockerCliEngine, DockerCommandOutput, DockerCommandRunner};
-use containers::domain::{ContainerId, ContainerSpec, ContainerStatus, DomainError, ImageRef, PortMapping};
+use containers::domain::{
+    ContainerId, ContainerSpec, ContainerStatus, DomainError, ImageRef, PortMapping,
+};
 use integration_containers::ports::PortAllocator;
 use integration_containers::store::{ContainerStore, SqliteContainerStore};
 use integration_containers::worker::{ContainerWorkerError, ContainerWorkerService};
@@ -176,7 +178,9 @@ impl DockerCommandRunner for FakeRunner {
                 let mut names: Vec<String> = state
                     .containers
                     .iter()
-                    .filter(|(_, c)| c.labels.get(LABEL_MANAGED).map(String::as_str) == Some("true"))
+                    .filter(|(_, c)| {
+                        c.labels.get(LABEL_MANAGED).map(String::as_str) == Some("true")
+                    })
                     .map(|(n, _)| n.clone())
                     .collect();
                 names.sort();
@@ -208,7 +212,12 @@ impl DockerCommandRunner for FakeRunner {
     }
 }
 
-fn setup_worker() -> (ContainerWorkerService, Arc<FakeRunner>, Arc<SqliteContainerStore>, Arc<PortAllocator>) {
+fn setup_worker() -> (
+    ContainerWorkerService,
+    Arc<FakeRunner>,
+    Arc<SqliteContainerStore>,
+    Arc<PortAllocator>,
+) {
     let runner = Arc::new(FakeRunner::default());
     let engine = Arc::new(DockerCliEngine::with_runner(runner.clone()));
     let adapter = Arc::new(NodeDockerAdapter::new("node-a", engine).unwrap());
@@ -242,7 +251,12 @@ async fn worker_lifecycle_retry_and_port_rollback_on_collision() {
     // Store record rolled back and port released
     assert_eq!(store.get_container_tenant("sentinel-app").unwrap(), None);
     assert!(ports.allocate_specific(host_port).is_ok());
-    assert!(runner.state.lock().unwrap().containers.contains_key("sentinel-app"));
+    assert!(runner
+        .state
+        .lock()
+        .unwrap()
+        .containers
+        .contains_key("sentinel-app"));
 
     // Managed container apply + retry without duplicate + logs + remove
     let app_spec = ContainerSpec::new(
@@ -316,6 +330,16 @@ async fn worker_reconcile_preserves_sentinel_containers() {
     let report = worker.reconcile(&desired).await.unwrap();
     assert_eq!(report.applied, vec!["managed-api"]);
     assert!(report.removed_orphans.is_empty());
-    assert!(runner.state.lock().unwrap().containers.contains_key("sentinel-worker"));
-    assert!(runner.state.lock().unwrap().containers.contains_key("managed-api"));
+    assert!(runner
+        .state
+        .lock()
+        .unwrap()
+        .containers
+        .contains_key("sentinel-worker"));
+    assert!(runner
+        .state
+        .lock()
+        .unwrap()
+        .containers
+        .contains_key("managed-api"));
 }

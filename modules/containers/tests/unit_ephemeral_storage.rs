@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
-use containers::ephemeral_storage::{EphemeralStorageValidator, HostConfig, MountConfig, MountType};
+use containers::ephemeral_storage::{
+    EphemeralStorageValidator, HostConfig, MountConfig, MountType,
+};
 
 #[test]
 fn test_valid_mounts() {
     let validator = EphemeralStorageValidator::new(HostConfig {
         total_memory_bytes: 1024 * 1024 * 1024, // 1GB
-        max_tmpfs_percentage: 50, // 512MB max tmpfs
+        max_tmpfs_percentage: 50,               // 512MB max tmpfs
         total_ephemeral_storage_limit_bytes: 10 * 1024 * 1024 * 1024, // 10GB
         allocated_ephemeral_storage_bytes: 0,
     });
@@ -52,7 +54,10 @@ fn test_unbounded_tmpfs() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.violations.len(), 1);
-    assert_eq!(err.violations[0].resource_name, "Unbounded Tmpfs Mount: /tmp");
+    assert_eq!(
+        err.violations[0].resource_name,
+        "Unbounded Tmpfs Mount: /tmp"
+    );
     assert_eq!(err.violations[0].limit, 512 * 1024 * 1024);
     assert_eq!(err.violations[0].requested, u64::MAX);
     assert_eq!(err.violations[0].remaining, 0);
@@ -62,7 +67,7 @@ fn test_unbounded_tmpfs() {
 fn test_exceed_tmpfs_limit() {
     let validator = EphemeralStorageValidator::new(HostConfig {
         total_memory_bytes: 1024 * 1024 * 1024, // 1GB
-        max_tmpfs_percentage: 10, // 102.4MB max tmpfs
+        max_tmpfs_percentage: 10,               // 102.4MB max tmpfs
         total_ephemeral_storage_limit_bytes: 10 * 1024 * 1024 * 1024,
         allocated_ephemeral_storage_bytes: 0,
     });
@@ -95,7 +100,7 @@ fn test_exceed_ephemeral_limit() {
         total_memory_bytes: 1024 * 1024 * 1024,
         max_tmpfs_percentage: 50,
         total_ephemeral_storage_limit_bytes: 2 * 1024 * 1024 * 1024, // 2GB
-        allocated_ephemeral_storage_bytes: 1024 * 1024 * 1024, // 1GB already allocated
+        allocated_ephemeral_storage_bytes: 1024 * 1024 * 1024,       // 1GB already allocated
     });
 
     // Available is 1GB
@@ -125,8 +130,8 @@ fn test_exceed_ephemeral_limit() {
 #[test]
 fn test_multiple_violations() {
     let validator = EphemeralStorageValidator::new(HostConfig {
-        total_memory_bytes: 1024 * 1024 * 1024, // 1GB
-        max_tmpfs_percentage: 10, // 102.4MB
+        total_memory_bytes: 1024 * 1024 * 1024,                  // 1GB
+        max_tmpfs_percentage: 10,                                // 102.4MB
         total_ephemeral_storage_limit_bytes: 1024 * 1024 * 1024, // 1GB
         allocated_ephemeral_storage_bytes: 0,
     });
@@ -153,7 +158,10 @@ fn test_multiple_violations() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.violations.len(), 3);
-    assert_eq!(err.violations[0].resource_name, "Unbounded Tmpfs Mount: /tmp");
+    assert_eq!(
+        err.violations[0].resource_name,
+        "Unbounded Tmpfs Mount: /tmp"
+    );
     assert_eq!(err.violations[1].resource_name, "Total Tmpfs Size");
     assert_eq!(err.violations[2].resource_name, "Total Ephemeral Storage");
 }
