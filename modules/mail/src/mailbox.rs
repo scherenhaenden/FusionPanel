@@ -54,6 +54,12 @@ pub struct VirtualMailboxManager {
     mailboxes: Vec<VirtualMailboxAccount>,
 }
 
+impl Default for VirtualMailboxManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VirtualMailboxManager {
     pub fn new() -> Self {
         Self {

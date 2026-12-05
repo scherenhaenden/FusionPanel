@@ -50,7 +50,7 @@ impl FromStr for AuthenticationResults {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
         let s = if s.to_lowercase().starts_with("authentication-results:") {
-            &s["Authentication-Results:".len()..].trim()
+            s["Authentication-Results:".len()..].trim()
         } else {
             s
         };
@@ -155,8 +155,7 @@ impl FromStr for AuthenticationResults {
             let mut properties = Vec::new();
 
             for token in tokens.into_iter().skip(1) {
-                if token.starts_with("reason=") {
-                    let r = &token["reason=".len()..];
+                if let Some(r) = token.strip_prefix("reason=") {
                     let r = r.trim_matches('"').to_string();
                     reason = Some(r);
                 } else if let Some((left, right)) = token.split_once('=') {
