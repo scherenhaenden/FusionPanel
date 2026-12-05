@@ -229,7 +229,7 @@ async fn revoke_node(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_admin(&state, &headers) {
+    if !authorized_operator(&state, &headers).await {
         return Err(unauthorized());
     }
     let node_id = parse_uuid(&id)?;
