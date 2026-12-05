@@ -426,6 +426,13 @@ import type {
   DeploymentRevisionRecord,
   PromoteDeploymentRequest,
 } from '../types/deployments';
+import type {
+  InstallWordPressRequest,
+  UpdateWordPressRequest,
+  WordPressInstanceRecord,
+  WordPressOperationResponse,
+  WordPressVersionsResponse,
+} from '../types/wordpress';
 
 export const api = {
   getHealth: async (): Promise<HealthResponse> => {
@@ -1220,6 +1227,52 @@ export const api = {
     const response = await apiClient.post<DeploymentOperationResponse>(
       `/v1/deployments/${encodeURIComponent(projectId)}/rollback`,
       targetRevisionId ? { target_revision_id: targetRevisionId } : {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  listWordPressInstances: async (): Promise<WordPressInstanceRecord[]> => {
+    const response = await apiClient.get<{ instances: WordPressInstanceRecord[] }>('/v1/wordpress');
+    return response.data.instances ?? [];
+  },
+
+  getWordPressVersions: async (): Promise<WordPressVersionsResponse> => {
+    const response = await apiClient.get<WordPressVersionsResponse>('/v1/wordpress/versions');
+    return response.data;
+  },
+
+  installWordPress: async (
+    payload: InstallWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      '/v1/wordpress',
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  updateWordPress: async (
+    instanceId: string,
+    payload: UpdateWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}/update`,
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteWordPress: async (
+    instanceId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.delete<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}`,
       { headers: { 'Idempotency-Key': idempotencyKey } },
     );
     return response.data;
