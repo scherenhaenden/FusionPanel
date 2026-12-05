@@ -1349,6 +1349,33 @@ export const api = {
   deleteBackupSchedule: async (scheduleId: string): Promise<void> => {
     await apiClient.delete(`/v1/backups/schedules/${encodeURIComponent(scheduleId)}`);
   },
+
+  revokeNode: async (nodeId: string): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`, {});
+  },
+
+  setNodeEligibility: async (
+    nodeId: string,
+    eligible: boolean,
+    scope?: string,
+  ): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/eligibility`, {
+      eligible,
+      ...(scope ? { scope } : {}),
+    });
+  },
+
+  reconcileJob: async (
+    jobId: string,
+    reconciled: boolean,
+    retry: boolean,
+  ): Promise<JobRecord> => {
+    const response = await apiClient.post<{ job: JobRecord }>(
+      `/v1/jobs/${encodeURIComponent(jobId)}/reconcile`,
+      { reconciled, retry },
+    );
+    return response.data.job;
+  },
 };
 
 export * from './client';

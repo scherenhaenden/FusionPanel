@@ -79,26 +79,60 @@ export const NodesView: React.FC = () => {
                 <tr>
                   <th scope="col" className="px-5 py-3">Node</th>
                   <th scope="col" className="px-5 py-3">Status</th>
+                  <th scope="col" className="px-5 py-3">Scope &amp; Eligibility</th>
                   <th scope="col" className="px-5 py-3">Last heartbeat</th>
                   <th scope="col" className="px-5 py-3">Registered</th>
+                  <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {nodes.map((node) => (
+                {nodes.map((node) => {
+                  const isRevoked = node.revoked || node.state === 'revoked';
+                  const isEligible = node.eligible !== false && !isRevoked;
+                  return (
                   <tr key={node.node_id}>
                     <td className="px-5 py-4">
                       <div className="font-medium text-gray-900 dark:text-white">{node.name}</div>
                       <div className="mt-1 font-mono text-xs text-gray-500 dark:text-gray-400">{node.node_id}</div>
                     </td>
                     <td className="px-5 py-4">
-                      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${node.state === 'online' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'}`}>
+                      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${isRevoked ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200' : node.state === 'online' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'}`}>
                         {node.state}
+                      </span>
+                    </td>
+                    <td className="px-5 py-4 text-xs text-gray-700 dark:text-gray-200">
+                      <span className="rounded bg-gray-100 px-2 py-0.5 font-mono dark:bg-gray-700">
+                        {node.scope ?? 'general'}
+                      </span>{' '}
+                      <span className={isEligible ? 'text-green-700 dark:text-green-300' : 'text-amber-700 dark:text-amber-300'}>
+                        {isEligible ? 'eligible' : 'drained'}
                       </span>
                     </td>
                     <td className="px-5 py-4 text-sm text-gray-700 dark:text-gray-200">{formatDate(node.last_heartbeat)}</td>
                     <td className="px-5 py-4 text-sm text-gray-700 dark:text-gray-200">{formatDate(node.created_at)}</td>
+                    <td className="px-5 py-4 text-right space-x-2">
+                      {!isRevoked && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void api.setNodeEligibility(node.node_id, !isEligible).then(loadNodes)}
+                            className="rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                          >
+                            {isEligible ? 'Drain' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void api.revokeNode(node.node_id).then(loadNodes)}
+                            className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950"
+                          >
+                            Revoke
+                          </button>
+                        </>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

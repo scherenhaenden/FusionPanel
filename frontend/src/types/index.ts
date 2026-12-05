@@ -36,12 +36,15 @@ export interface AuditLog {
   details: string;
 }
 
-export type NodeState = 'online' | 'offline';
+export type NodeState = 'online' | 'offline' | 'revoked';
 
 export interface NodeRecord {
   node_id: string;
   name: string;
   state: NodeState;
+  revoked?: boolean;
+  eligible?: boolean;
+  scope?: string;
   created_at: string;
   last_heartbeat: string;
 }
@@ -118,6 +121,8 @@ export interface JobRecord {
   error_text: string | null;
   created_at: string;
   updated_at: string;
+  claim_epoch?: number;
+  reconciled?: boolean;
 }
 
 export interface JobLogEntry {
