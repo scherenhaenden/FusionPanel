@@ -70,7 +70,7 @@ services:
     cpus: 0.50
     pids_limit: 128
     ports:
-      - "127.0.0.1::8080/tcp"
+      - "127.0.0.1:${FUSIONPANEL_S11_API_PORT:?set API port}:8080/tcp"
     environment:
       FUSIONPANEL_ADMIN_TOKEN: "${FUSIONPANEL_E2E_ADMIN_TOKEN:?set admin token}"
       FUSIONPANEL_DATABASE_URL: /state/fusionpanel.db
@@ -98,6 +98,7 @@ services:
       dockerfile: Dockerfile
     init: true
     read_only: true
+    network_mode: "service:api"
     cap_drop:
       - ALL
     security_opt:
@@ -117,7 +118,7 @@ services:
         condition: service_healthy
     environment:
       FUSIONPANEL_AGENT_MODE: http
-      FUSIONPANEL_API_URL: http://api:8080
+      FUSIONPANEL_API_URL: http://127.0.0.1:8080
       FUSIONPANEL_ADMIN_TOKEN: "${FUSIONPANEL_E2E_ADMIN_TOKEN}"
       FUSIONPANEL_NODE_NAME: "sprint11-${FUSIONPANEL_S11_SUFFIX:?set suffix}"
       FUSIONPANEL_DNS_ZONES_DIR: /etc/bind/fusionpanel/zones
@@ -138,7 +139,7 @@ services:
       - -c
       - |
         for _ in $$(seq 1 120); do
-          curl -fsS http://api:8080/v1/health >/dev/null 2>&1 && break
+          curl -fsS http://127.0.0.1:8080/v1/health >/dev/null 2>&1 && break
           sleep 0.5
         done
         exec /usr/local/bin/fusionpanel-agent

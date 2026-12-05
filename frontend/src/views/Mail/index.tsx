@@ -269,10 +269,10 @@ export const MailView: React.FC = () => {
 
   useEffect(() => {
     if (!hasPendingOperation || !selectedDomainId) return undefined;
-    const timer = window.setTimeout(() => {
+    const timer = window.setInterval(() => {
       void loadDomainDetails(selectedDomainId);
     }, POLL_INTERVAL_MS);
-    return () => window.clearTimeout(timer);
+    return () => window.clearInterval(timer);
   }, [hasPendingOperation, selectedDomainId, loadDomainDetails]);
 
   const openCreateDomainModal = () => {
