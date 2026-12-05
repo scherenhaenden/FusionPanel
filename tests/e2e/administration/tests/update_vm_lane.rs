@@ -138,15 +138,12 @@ struct IsolatedFixture {
     mock_bin: PathBuf,
 }
 
-fn setup_isolated_install(root: &Path, old_version: &str, seeded: &SeededEntities) -> IsolatedFixture {
-    for dir in [
-        "bin",
-        "config",
-        "state",
-        "systemd",
-        "logs",
-        "mock-bin",
-    ] {
+fn setup_isolated_install(
+    root: &Path,
+    old_version: &str,
+    seeded: &SeededEntities,
+) -> IsolatedFixture {
+    for dir in ["bin", "config", "state", "systemd", "logs", "mock-bin"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
 
@@ -207,21 +204,14 @@ fn setup_isolated_install(root: &Path, old_version: &str, seeded: &SeededEntitie
     .unwrap();
 
     let seeded_path = root.join("state/seeded-entities.json");
-    fs::write(
-        &seeded_path,
-        serde_json::to_string_pretty(seeded).unwrap(),
-    )
-    .unwrap();
+    fs::write(&seeded_path, serde_json::to_string_pretty(seeded).unwrap()).unwrap();
 
     let mock_bin = root.join("mock-bin");
     write_executable(
         &mock_bin.join("systemctl"),
         b"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FUSIONPANEL_TEST_SYSTEMCTL_LOG\"\nexit 0\n",
     );
-    write_executable(
-        &mock_bin.join("chown"),
-        b"#!/bin/sh\nexit 0\n",
-    );
+    write_executable(&mock_bin.join("chown"), b"#!/bin/sh\nexit 0\n");
     write_executable(
         &mock_bin.join("getent"),
         b"#!/bin/sh\nif [ \"$1\" = passwd ]; then exit 0; fi\nif [ \"$1\" = group ] && [ \"$2\" = fusionpanel-nginx ]; then printf 'fusionpanel-nginx:x:999:\\n'; exit 0; fi\nexit 2\n",
@@ -278,7 +268,13 @@ async fn run_packaging_update_async(
     let download_url = download_url.to_string();
     let health_url = health_url.to_string();
     tokio::task::spawn_blocking(move || {
-        run_packaging_update(&root, &mock_bin, &target_version, &download_url, &health_url)
+        run_packaging_update(
+            &root,
+            &mock_bin,
+            &target_version,
+            &download_url,
+            &health_url,
+        )
     })
     .await
     .expect("blocking update task should join")
@@ -322,9 +318,13 @@ async fn two_release_upgrade_and_evidence_bundle_against_loopback_and_disposable
         .with_state(state);
     let server = RunningServer::start(app).await;
 
-    let download_url = format!("{}/releases/fusionpanel-{new_version}.tar.gz", server.base_url);
+    let download_url = format!(
+        "{}/releases/fusionpanel-{new_version}.tar.gz",
+        server.base_url
+    );
     let health_url = format!("{}/v1/health", server.base_url);
-    let output = run_packaging_update_async(&fixture, new_version, &download_url, &health_url).await;
+    let output =
+        run_packaging_update_async(&fixture, new_version, &download_url, &health_url).await;
     server.stop().await;
 
     assert!(
@@ -380,8 +380,9 @@ async fn two_release_upgrade_and_evidence_bundle_against_loopback_and_disposable
 
     let evidence_path = temp.path().join("evidence/update-vm-evidence.json");
     bundle.write_to_path(&evidence_path).unwrap();
-    let parsed = UpdateVmEvidenceBundle::from_json_str(&fs::read_to_string(&evidence_path).unwrap())
-        .unwrap();
+    let parsed =
+        UpdateVmEvidenceBundle::from_json_str(&fs::read_to_string(&evidence_path).unwrap())
+            .unwrap();
     parsed.validate().unwrap();
 }
 
@@ -415,9 +416,13 @@ async fn failed_health_candidate_triggers_automatic_rollback_to_previous_release
         .with_state(state);
     let server = RunningServer::start(app).await;
 
-    let download_url = format!("{}/releases/fusionpanel-{bad_candidate}.tar.gz", server.base_url);
+    let download_url = format!(
+        "{}/releases/fusionpanel-{bad_candidate}.tar.gz",
+        server.base_url
+    );
     let health_url = format!("{}/v1/health", server.base_url);
-    let output = run_packaging_update_async(&fixture, bad_candidate, &download_url, &health_url).await;
+    let output =
+        run_packaging_update_async(&fixture, bad_candidate, &download_url, &health_url).await;
     server.stop().await;
 
     assert!(

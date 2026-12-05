@@ -355,14 +355,8 @@ fn test_preflight_validates_identity_platform_and_symlink_safety() {
 #[test]
 fn test_failed_preflight_leaves_install_unchanged_and_skips_download() {
     let mut mock_server = mockito::Server::new();
-    let bin_mock = mock_server
-        .mock("GET", "/bin")
-        .expect(0)
-        .create();
-    let sig_mock = mock_server
-        .mock("GET", "/sig")
-        .expect(0)
-        .create();
+    let bin_mock = mock_server.mock("GET", "/bin").expect(0).create();
+    let sig_mock = mock_server.mock("GET", "/sig").expect(0).create();
 
     let target_file = NamedTempFile::new().unwrap();
     let original_bytes = b"active-install-v1.2.0";
@@ -392,7 +386,10 @@ fn test_failed_preflight_leaves_install_unchanged_and_skips_download() {
     assert_eq!(fs::read(target_file.path()).unwrap(), original_bytes);
     assert!(!target_file.path().with_extension("tmp").exists());
     assert!(!target_file.path().with_extension("backup").exists());
-    assert!(!target_file.path().with_extension("recovery-marker").exists());
+    assert!(!target_file
+        .path()
+        .with_extension("recovery-marker")
+        .exists());
 
     bin_mock.assert();
     sig_mock.assert();

@@ -92,10 +92,7 @@ impl SemVer {
                     if ident.is_empty() {
                         return Err("prerelease identifier must not be empty".to_string());
                     }
-                    if !ident
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-')
-                    {
+                    if !ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
                         return Err(format!(
                             "prerelease identifier '{ident}' contains invalid characters"
                         ));
@@ -141,7 +138,9 @@ impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
         (self.major, self.minor, self.patch)
             .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| compare_prerelease(self.prerelease.as_deref(), other.prerelease.as_deref()))
+            .then_with(|| {
+                compare_prerelease(self.prerelease.as_deref(), other.prerelease.as_deref())
+            })
     }
 }
 
@@ -431,11 +430,15 @@ pub fn query_available_bytes(path: &Path) -> Result<u64, PreflightError> {
         .ok_or_else(|| PreflightError::DiskSpaceQueryFailed("unexpected df output".to_string()))?;
 
     let avail_kb_str = data_line.split_whitespace().nth(3).ok_or_else(|| {
-        PreflightError::DiskSpaceQueryFailed("missing available blocks column in df output".to_string())
+        PreflightError::DiskSpaceQueryFailed(
+            "missing available blocks column in df output".to_string(),
+        )
     })?;
 
     let avail_kb = avail_kb_str.parse::<u64>().map_err(|e| {
-        PreflightError::DiskSpaceQueryFailed(format!("invalid available blocks '{avail_kb_str}': {e}"))
+        PreflightError::DiskSpaceQueryFailed(format!(
+            "invalid available blocks '{avail_kb_str}': {e}"
+        ))
     })?;
 
     Ok(avail_kb.saturating_mul(1024))
@@ -501,8 +504,9 @@ pub fn verify_artifact_signature(
     let verifying_key = VerifyingKey::from_bytes(public_key_bytes)
         .map_err(|_| PreflightError::ArtifactSignatureInvalid("invalid public key".to_string()))?;
 
-    let signature = Signature::try_from(signature_bytes)
-        .map_err(|_| PreflightError::ArtifactSignatureInvalid("invalid signature format".to_string()))?;
+    let signature = Signature::try_from(signature_bytes).map_err(|_| {
+        PreflightError::ArtifactSignatureInvalid("invalid signature format".to_string())
+    })?;
 
     verifying_key
         .verify(artifact_bytes, &signature)
