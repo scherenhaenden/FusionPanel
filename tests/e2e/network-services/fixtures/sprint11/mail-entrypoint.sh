@@ -17,11 +17,14 @@ mkdir -p \
   "$MAIL_ROOT/dkim/keys" \
   "$MAIL_ROOT/vmail" \
   "$MAIL_ROOT/state" \
+  "$MAIL_ROOT/staging" \
+  "$MAIL_ROOT/backup" \
   /etc/ssl/mail \
   /var/spool/postfix/private
 
 chown -R vmail:vmail "$MAIL_ROOT/vmail"
-chmod 0755 "$MAIL_ROOT" "$MAIL_ROOT/postfix" "$MAIL_ROOT/dovecot" "$MAIL_ROOT/dkim" "$MAIL_ROOT/dkim/keys"
+chmod 0777 "$MAIL_ROOT" "$MAIL_ROOT/vmail"
+chmod 0755 "$MAIL_ROOT/postfix" "$MAIL_ROOT/dovecot" "$MAIL_ROOT/dkim" "$MAIL_ROOT/dkim/keys" "$MAIL_ROOT/staging" "$MAIL_ROOT/backup"
 
 touch \
   "$MAIL_ROOT/postfix/virtual_mailbox_domains" \
@@ -94,7 +97,9 @@ auth_mechanisms = plain login
 mail_uid = 5000
 mail_gid = 5000
 mail_location = maildir:$MAIL_ROOT/vmail/%d/%n
-log_path = /var/log/dovecot.log
+log_path = /dev/stderr
+info_log_path = /dev/stderr
+default_vsz_limit = 512M
 
 passdb {
   driver = passwd-file
@@ -121,11 +126,15 @@ service auth {
     group = postfix
   }
 }
+
+service auth-worker {
+  vsz_limit = 0
+}
 EOF
 
 # Configure OpenDKIM
 cat > /etc/opendkim.conf <<EOF
-Syslog                  yes
+Syslog                  no
 LogWhy                  yes
 UMask                   007
 Mode                    s
@@ -194,9 +203,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if os.path.exists(p):
                         run(["postmap", p])
                 run(["chown", "-R", "vmail:vmail", os.path.join(MAIL_ROOT, "vmail")])
+                run(["find", os.path.join(MAIL_ROOT, "vmail"), "-maxdepth", "2", "-type", "d", "-exec", "chmod", "0777", "{}", "+"])
+                dovecot_users = os.path.join(MAIL_ROOT, "dovecot", "users")
+                if os.path.exists(dovecot_users):
+                    run(["chmod", "0644", dovecot_users])
                 run(["postfix", "reload"])
                 run(["doveadm", "reload"])
-                run(["bash", "-c", "pkill -x opendkim || true; /usr/sbin/opendkim -x /etc/opendkim.conf"])
+                run(["bash", "-c", "pkill -x opendkim || true; for i in $(seq 1 20); do pgrep -x opendkim >/dev/null || break; sleep 0.1; done; /usr/sbin/opendkim -x /etc/opendkim.conf </dev/null >>/var/log/opendkim.log 2>&1"])
+                import socket, time
+                for _ in range(30):
+                    with socket.socket() as sock:
+                        if sock.connect_ex(("127.0.0.1", 8891)) == 0:
+                            break
+                    time.sleep(0.1)
             else:
                 self.send_response(404)
                 self.end_headers()
