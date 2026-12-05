@@ -16,6 +16,7 @@ import JobsView from './views/Jobs';
 import ContainersView from './views/Containers';
 import DeploymentsView from './views/Deployments';
 import WordPressView from './views/WordPress';
+import MigrationsView from './views/Migrations';
 import LoginView from './views/Login';
 
 function App() {
@@ -40,6 +41,7 @@ function App() {
           <Route path="/containers" element={<DashboardLayout><ContainersView /></DashboardLayout>} />
           <Route path="/deployments" element={<DashboardLayout><DeploymentsView /></DashboardLayout>} />
           <Route path="/wordpress" element={<DashboardLayout><WordPressView /></DashboardLayout>} />
+          <Route path="/migrations" element={<DashboardLayout><MigrationsView /></DashboardLayout>} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

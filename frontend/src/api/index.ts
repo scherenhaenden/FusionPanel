@@ -333,6 +333,26 @@ export interface SecretRotationRecord {
   updated_at: string;
 }
 
+export interface MigrationPlanRecord {
+  plan_id: string;
+  tenant_id: string;
+  node_id: string;
+  source_profile: string;
+  domain: string;
+  database_name: string;
+  expected_sha256: string;
+  preflight: Record<string, unknown>;
+  unsupported_count: number;
+  approved: boolean;
+  plan_revision: number;
+  state: string;
+  checkpoint: string;
+  last_error: string | null;
+  job_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export type DnsZoneState = 'provisioning' | 'ready' | 'failed' | 'deleting';
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT';
 
@@ -1457,6 +1477,58 @@ export const api = {
       payload,
     );
     return response.data.rotation;
+  },
+
+  listMigrationPlans: async (): Promise<MigrationPlanRecord[]> => {
+    const response = await apiClient.get<{ plans: MigrationPlanRecord[] }>('/v1/migrations');
+    return response.data.plans ?? [];
+  },
+
+  createMigrationPlan: async (payload: {
+    source_profile: string;
+    domain: string;
+    database_name: string;
+    expected_sha256: string;
+    unsupported_count?: number;
+  }): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>('/v1/migrations', payload);
+    return response.data.plan;
+  },
+
+  approveMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/approve`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  stageMigrationPlan: async (
+    planId: string,
+    expectedRevision: number,
+    sourceArchivePath: string,
+  ): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/stage`,
+      { expected_revision: expectedRevision, source_archive_path: sourceArchivePath },
+    );
+    return response.data.plan;
+  },
+
+  cutoverMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/cutover`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  rollbackMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/rollback`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
   },
 };
 
