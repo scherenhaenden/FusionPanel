@@ -20,10 +20,24 @@ use super::{validate_session_id, AppState, ErrorDetail, ErrorResponse};
 
 const NODE_ONLINE_WINDOW_SECONDS: i64 = 90;
 
+fn default_node_scope() -> String {
+    "general".to_string()
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterNodeRequest {
     name: String,
+    #[serde(default = "default_node_scope")]
+    scope: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetNodeEligibilityRequest {
+    eligible: bool,
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -37,6 +51,9 @@ struct NodeView {
     node_id: String,
     name: String,
     state: &'static str,
+    revoked: bool,
+    eligible: bool,
+    scope: String,
     created_at: String,
     last_heartbeat: String,
 }
@@ -78,6 +95,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes", get(list_nodes))
         .route("/v1/nodes/register", post(register_node))
         .route("/v1/nodes/{id}/heartbeat", post(heartbeat_node))
+        .route("/v1/nodes/{id}/revoke", post(revoke_node))
+        .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
         .route("/v1/jobs/claim", post(claim_job))
         .route("/v1/jobs/{id}", get(get_job))
@@ -98,6 +117,15 @@ async fn register_node(
         return Err(bad_request());
     }
 
+    let scope = request.scope.trim();
+    if scope.is_empty()
+        || scope.len() > 32
+        || !scope
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(bad_request());
+    }
     let proposed_node_id = NodeId::new().to_string();
     let proposed_id = Uuid::parse_str(&proposed_node_id).map_err(|_| internal_error())?;
     // Two UUIDs provide a high-entropy bearer token without requiring a token
@@ -109,8 +137,16 @@ async fn register_node(
         .control_store
         .lock()
         .await
-        .register_node(proposed_id, name, &token_hash, &now)
-        .map_err(|_| internal_error())?;
+        .register_node_with_scope(proposed_id, name, &token_hash, scope, &now)
+        .map_err(|err| match err {
+            fusionpanel_control_store::StoreError::WebsiteConflict => ErrorResponse {
+                error: ErrorDetail {
+                    code: "conflict",
+                    message: "Node credential is revoked and cannot be re-enrolled",
+                },
+            },
+            _ => internal_error(),
+        })?;
 
     Ok((
         StatusCode::CREATED,
@@ -159,13 +195,81 @@ async fn list_nodes(
             NodeView {
                 node_id: node.node_id.to_string(),
                 name: node.name,
-                state: if online { "online" } else { "offline" },
+                state: if node.revoked {
+                    "revoked"
+                } else if online {
+                    "online"
+                } else {
+                    "offline"
+                },
+                revoked: node.revoked,
+                eligible: node.eligible,
+                scope: node.scope,
                 created_at: node.created_at,
                 last_heartbeat: node.last_heartbeat,
             }
         })
         .collect::<Vec<_>>();
     Ok(Json(json!({ "nodes": nodes })))
+}
+
+async fn revoke_node(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    if !authorized_admin(&state, &headers) {
+        return Err(unauthorized());
+    }
+    let node_id = parse_uuid(&id)?;
+    let revoked = state
+        .control_store
+        .lock()
+        .await
+        .revoke_node(node_id, &Utc::now().to_rfc3339())
+        .map_err(|_| internal_error())?;
+    if !revoked {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Node not found",
+            },
+        });
+    }
+    Ok(Json(
+        json!({ "node_id": node_id.to_string(), "revoked": true }),
+    ))
+}
+
+async fn set_node_eligibility(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<SetNodeEligibilityRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if !authorized_operator(&state, &headers).await {
+        return Err(unauthorized());
+    }
+    let node_id = parse_uuid(&id)?;
+    let updated = state
+        .control_store
+        .lock()
+        .await
+        .set_node_eligibility(node_id, body.eligible, body.scope.as_deref())
+        .map_err(|_| internal_error())?;
+    if !updated {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Node not found",
+            },
+        });
+    }
+    Ok(Json(json!({
+        "node_id": node_id.to_string(),
+        "eligible": body.eligible,
+        "scope": body.scope,
+    })))
 }
 
 async fn enqueue_job(
@@ -983,5 +1087,88 @@ mod tests {
         let logs_json: Value =
             serde_json::from_slice(&logs.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(logs_json["logs"][0]["text"], "[REDACTED]");
+    }
+
+    #[tokio::test]
+    async fn node_revocation_refuses_reconnect_and_eligibility_updates() {
+        let router = crate::app(test_state());
+
+        let reg = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/nodes/register")
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"node-s17","scope":"web"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg.status(), StatusCode::CREATED);
+        let reg_json: RegisterNodeResponse =
+            serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+        // Update eligibility
+        let elig = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/nodes/{}/eligibility", reg_json.node_id))
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"eligible":false,"scope":"data"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(elig.status(), StatusCode::OK);
+
+        // Revoke node credential
+        let rev = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/nodes/{}/revoke", reg_json.node_id))
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev.status(), StatusCode::OK);
+
+        // Revoked node is refused on heartbeat & job claim
+        let hb = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/nodes/{}/heartbeat", reg_json.node_id))
+                    .header(AUTHORIZATION, format!("Bearer {}", reg_json.token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hb.status(), StatusCode::UNAUTHORIZED);
+
+        // Re-registration with same name is also refused once revoked
+        let re_reg = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/nodes/register")
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"node-s17","scope":"web"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(re_reg.status(), StatusCode::CONFLICT);
     }
 }
