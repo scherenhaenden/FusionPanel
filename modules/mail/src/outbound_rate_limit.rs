@@ -60,7 +60,7 @@ impl OutboundRateLimiter {
     }
 
     fn domain_from_sender(sender: &str) -> String {
-        sender.split('@').last().unwrap_or(sender).to_string()
+        sender.split('@').next_back().unwrap_or(sender).to_string()
     }
 
     pub fn evaluate(&self, req: &SubmissionRequest) -> RateLimitDecision {

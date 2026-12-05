@@ -29,7 +29,7 @@ fn test_ping_success() {
     });
 
     let client = ClamAVClient::new(addr);
-    assert_eq!(client.ping().unwrap(), true);
+    assert!(client.ping().unwrap());
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn test_ping_invalid_response() {
     });
 
     let client = ClamAVClient::new(addr);
-    assert_eq!(client.ping().unwrap(), false);
+    assert!(!client.ping().unwrap());
 }
 
 #[test]

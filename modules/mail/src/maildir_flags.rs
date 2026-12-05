@@ -138,6 +138,12 @@ pub struct DovecotKeywords {
     pub keyword_to_index: HashMap<String, u8>,
 }
 
+impl Default for DovecotKeywords {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DovecotKeywords {
     pub fn new() -> Self {
         Self {
