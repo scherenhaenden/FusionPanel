@@ -223,4 +223,74 @@ describe('BackupsView (Unit Evidence)', () => {
       },
     });
   });
+
+  it('renders backup schedules and supports independent restore target input', async () => {
+    mock.onGet('/v1/backups').reply(200, {
+      backups: [
+        {
+          id: 'bkp-2',
+          archive_key: 'backup-2026-002',
+          target: { kind: 'database', database_id: 'db-1' },
+          destination_kind: 'local',
+          destination_summary: '/var/backups/fp',
+          state: 'ready',
+          manifest_sha256: 'a'.repeat(64),
+          last_error: null,
+          created_at: '2026-12-05T10:00:00Z',
+          updated_at: '2026-12-05T10:01:00Z',
+        },
+      ],
+    });
+    mock.onGet('/v1/backups/schedules').reply(200, {
+      schedules: [
+        {
+          id: 'sched-1',
+          tenant_id: 'ten-1',
+          name: 'nightly-pg',
+          cron_expr: '0 2 * * *',
+          timezone: 'UTC',
+          target: { kind: 'database' },
+          destination_kind: 'local',
+          destination_summary: '/var/backups/fp',
+          retention_count: 5,
+          overlap_policy: 'skip',
+          enabled: true,
+          last_run_at: null,
+          next_run_at: '2026-12-06T02:00:00Z',
+          last_status: 'idle',
+          last_error: null,
+          active_job_id: null,
+          created_at: '2026-12-05T10:00:00Z',
+          updated_at: '2026-12-05T10:00:00Z',
+        },
+      ],
+    });
+    mock.onGet('/v1/websites').reply(200, { websites: [] });
+    mock.onGet('/v1/databases').reply(200, { databases: [] });
+    mock.onPost('/v1/backups/bkp-2/restore').reply(202, {
+      backup: { id: 'bkp-2', state: 'restoring' },
+      job: { id: 'job-r2', state: 'pending' },
+    });
+
+    render(<BackupsView />);
+    await waitFor(() => {
+      expect(screen.getByText('nightly-pg')).toBeInTheDocument();
+      expect(screen.getByText('keep 5')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Restore/i }));
+    fireEvent.change(screen.getByLabelText(/Independent Database Name/i), {
+      target: { value: 'appdb_restored' },
+    });
+    fireEvent.change(screen.getByLabelText(/Type RESTORE to confirm/i), {
+      target: { value: 'RESTORE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Restore/i }));
+
+    await waitFor(() => {
+      const postReq = mock.history.post.find((r) => r.url === '/v1/backups/bkp-2/restore');
+      expect(postReq).toBeTruthy();
+      expect(JSON.parse(postReq!.data)).toEqual({ target_database_name: 'appdb_restored' });
+    });
+  });
 });
