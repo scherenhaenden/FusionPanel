@@ -7,6 +7,7 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 #[tokio::test]
+#[ignore = "Requires disposable live API target (FUSIONPANEL_E2E_DISPOSABLE=1)"]
 async fn test_organization_tenant_quotas() {
     let (client, api_url) = common::client_and_target().unwrap_or_else(|error| panic!("{error}"));
     common::require_health(&client, &api_url)
