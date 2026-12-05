@@ -88,6 +88,16 @@ struct CompleteJobRequest {
     error_text: Option<String>,
     #[serde(default)]
     result: Option<Value>,
+    #[serde(default)]
+    claim_epoch: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReconcileJobRequest {
+    reconciled: bool,
+    #[serde(default)]
+    retry: bool,
 }
 
 pub(super) fn routes() -> Router<AppState> {
@@ -102,6 +112,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/jobs/{id}", get(get_job))
         .route("/v1/jobs/{id}/logs", get(get_job_logs).post(append_job_log))
         .route("/v1/jobs/{id}/complete", post(complete_job))
+        .route("/v1/jobs/{id}/reconcile", post(reconcile_job))
 }
 
 async fn register_node(
@@ -520,6 +531,19 @@ async fn claim_job(
     let node_id = parse_uuid(&request.node_id)?;
     let token = bearer_token(&headers).ok_or_else(unauthorized)?;
     authenticate_node(&state, node_id, token).await?;
+    let is_eligible = state
+        .control_store
+        .lock()
+        .await
+        .list_nodes()
+        .map_err(|_| internal_error())?
+        .into_iter()
+        .find(|n| n.node_id == node_id)
+        .map(|n| n.eligible && !n.revoked)
+        .unwrap_or(false);
+    if !is_eligible {
+        return Ok(Json(json!({ "job": Value::Null })));
+    }
     let job = state
         .jobs_store
         .lock()
@@ -577,8 +601,14 @@ async fn complete_job(
                 JobState::Succeeded | JobState::Failed | JobState::Cancelled
             );
         if !is_same_terminal_retry {
-            jobs.transition_for_worker(&id, &node_id, request.state, error_text)
-                .map_err(map_job_error)?;
+            jobs.transition_for_worker_fenced(
+                &id,
+                &node_id,
+                request.claim_epoch,
+                request.state,
+                error_text,
+            )
+            .map_err(map_job_error)?;
         }
     }
     let completed = state
@@ -597,6 +627,24 @@ async fn complete_job(
     super::mail::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::wordpress::record_completion(&state, &completed, request.result.as_ref()).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reconcile_job(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ReconcileJobRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if !authorized_operator(&state, &headers).await {
+        return Err(unauthorized());
+    }
+    let job = state
+        .jobs_store
+        .lock()
+        .await
+        .reconcile_and_retry(&id, body.reconciled, body.retry)
+        .map_err(map_job_error)?;
+    Ok(Json(json!({ "job": sanitize_job_for_operator(job) })))
 }
 
 pub(super) async fn authenticate_node(
@@ -741,7 +789,9 @@ pub(super) fn map_job_error(error: fusionpanel_jobs::JobStoreError) -> ErrorResp
             },
         },
         fusionpanel_jobs::JobStoreError::IdempotencyConflict
-        | fusionpanel_jobs::JobStoreError::InvalidTransition { .. } => ErrorResponse {
+        | fusionpanel_jobs::JobStoreError::InvalidTransition { .. }
+        | fusionpanel_jobs::JobStoreError::StaleClaimEpoch { .. }
+        | fusionpanel_jobs::JobStoreError::ReconciliationRequired => ErrorResponse {
             error: ErrorDetail {
                 code: "conflict",
                 message: "Job request conflicts with existing state",
@@ -1170,5 +1220,152 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(re_reg.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn job_reconciliation_fences_stale_epoch_and_blocks_ineligible_node() {
+        let router = crate::app(test_state());
+
+        let reg = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/nodes/register")
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"node-elig","scope":"general"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let node: RegisterNodeResponse =
+            serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+        let enq = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/jobs")
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("Idempotency-Key", "s17-reconcile-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"operation":"system.info","payload":{}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let enq_json: Value =
+            serde_json::from_slice(&enq.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let job_id = enq_json["job"]["id"].as_str().unwrap().to_string();
+
+        // Mark node ineligible -> claim returns null
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/nodes/{}/eligibility", node.node_id))
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"eligible":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let claim_blocked = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/jobs/claim")
+                    .header(AUTHORIZATION, format!("Bearer {}", node.token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"node_id":"{}"}}"#, node.node_id)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cb_json: Value = serde_json::from_slice(
+            &claim_blocked
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert!(cb_json["job"].is_null());
+
+        // Re-enable node -> claim succeeds with claim_epoch = 1
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/nodes/{}/eligibility", node.node_id))
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"eligible":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let claim_ok = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/jobs/claim")
+                    .header(AUTHORIZATION, format!("Bearer {}", node.token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"node_id":"{}"}}"#, node.node_id)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let co_json: Value =
+            serde_json::from_slice(&claim_ok.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(co_json["job"]["claim_epoch"], 1);
+
+        // Stale epoch 99 completion is fenced out (409)
+        let stale_comp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/jobs/{job_id}/complete"))
+                    .header(AUTHORIZATION, format!("Bearer {}", node.token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"node_id":"{}","state":"succeeded","claim_epoch":99}}"#,
+                        node.node_id
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale_comp.status(), StatusCode::CONFLICT);
+
+        // Reconcile and re-queue succeeds
+        let rec = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/jobs/{job_id}/reconcile"))
+                    .header(AUTHORIZATION, "Bearer test-admin-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"reconciled":true,"retry":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rec.status(), StatusCode::OK);
+        let rec_json: Value =
+            serde_json::from_slice(&rec.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(rec_json["job"]["state"], "queued");
+        assert_eq!(rec_json["job"]["reconciled"], true);
     }
 }
