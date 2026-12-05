@@ -29,8 +29,12 @@ describe('App Routes (Unit Evidence)', () => {
   beforeEach(() => {
     mock = new MockAdapter(apiClient, { delayResponse: 0 });
     mock.onGet('/v1/auth/me').reply(200, { user_id: 'u1', tenant_id: 't1', roles: ['Admin'] });
+    mock.onGet('/v1/capabilities').reply(200, { capabilities: [], unavailable: [] });
     mock.onGet('/v1/containers').reply(200, { containers: [] });
     mock.onGet('/v1/containers/catalog').reply(200, { apps: [] });
+    mock.onGet('/v1/mail/domains').reply(200, { domains: [] });
+    mock.onGet('/v1/nodes').reply(200, { nodes: [] });
+    mock.onGet('/v1/dns/zones').reply(200, { zones: [] });
     mock.onAny().reply(200, {});
   });
 
@@ -67,5 +71,16 @@ describe('App Routes (Unit Evidence)', () => {
       expect(screen.getByRole('heading', { name: 'Containers' })).toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: 'Containers' })).toHaveAttribute('href', '/containers');
+  });
+
+  it('renders mail route and sidebar link when authenticated', async () => {
+    SessionManager.markAuthenticated();
+    window.history.pushState({}, 'Mail', '/mail');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Mail' })).toHaveAttribute('href', '/mail');
+      expect(screen.getByText('No mail domains configured yet.')).toBeInTheDocument();
+    });
   });
 });
