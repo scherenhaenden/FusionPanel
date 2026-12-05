@@ -473,6 +473,11 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::CronApply(_)
         | Operation::CronDelete(_)
         | Operation::CronRunNow(_)
+        | Operation::ContainerApply(_)
+        | Operation::ContainerStart(_)
+        | Operation::ContainerStop(_)
+        | Operation::ContainerRestart(_)
+        | Operation::ContainerDelete(_)
         | Operation::MailDomainApply(_)
         | Operation::MailDomainDelete(_)
         | Operation::MailDkimApply(_) => {

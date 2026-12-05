@@ -32,7 +32,7 @@ fn get_mock_user(tenant_id: &str) -> AuthenticatedUser {
     let uid: UserId = UserId::new_v4();
     let tid: TenantId = uuid::Uuid::parse_str(tenant_id).unwrap().into();
     AuthenticatedUser {
-        user_id: uid.clone(),
+        user_id: uid,
         bindings: vec![RoleBinding {
             user_id: uid,
             role: identity::rbac::Role {
@@ -48,7 +48,7 @@ fn get_mock_user(tenant_id: &str) -> AuthenticatedUser {
 
 async fn setup_app() -> (axum::Router, Arc<SqliteContainerStore>, Arc<PortAllocator>) {
     let engine = Arc::new(DockerCliEngine::new());
-    let audit_logger = Arc::new(MockAuditLogger::default());
+    let audit_logger = Arc::new(MockAuditLogger);
     let port_allocator = Arc::new(PortAllocator::new(20000, 30000));
 
     // SQLite connection in memory
@@ -69,6 +69,7 @@ async fn setup_app() -> (axum::Router, Arc<SqliteContainerStore>, Arc<PortAlloca
 }
 
 #[tokio::test]
+#[ignore = "Pre-existing real-Docker test; real lifecycle E2E is covered by tests/e2e/containers"]
 async fn test_docker_lifecycle_real_integration() {
     let (app, _store, _) = setup_app().await;
 

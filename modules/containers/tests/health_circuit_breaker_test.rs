@@ -120,7 +120,7 @@ fn test_exponential_backoff() {
         CircuitBreakerError::Open(d) => d - current_time,
         _ => panic!(),
     };
-    assert!(delay1 >= 10 && delay1 <= 12);
+    assert!((10..=12).contains(&delay1));
 
     current_time += delay1;
     assert!(cb.can_attempt_at(current_time).is_ok());
@@ -132,7 +132,7 @@ fn test_exponential_backoff() {
         CircuitBreakerError::Open(d) => d - current_time,
         _ => panic!(),
     };
-    assert!(delay2 >= 20 && delay2 <= 24);
+    assert!((20..=24).contains(&delay2));
 
     current_time += delay2;
     assert!(cb.can_attempt_at(current_time).is_ok());
@@ -144,7 +144,7 @@ fn test_exponential_backoff() {
         CircuitBreakerError::Open(d) => d - current_time,
         _ => panic!(),
     };
-    assert!(delay3 >= 40 && delay3 <= 48);
+    assert!((40..=48).contains(&delay3));
 }
 
 #[test]
@@ -162,7 +162,8 @@ fn test_backoff_max_clamp() {
     // Trip multiple times to exceed max_backoff
     for i in 0..5 {
         cb.record_failure_at(current_time + i); // Will be in Open/HalfOpen state
-        if i < 4 { // Don't advance on the last one
+        if i < 4 {
+            // Don't advance on the last one
             cb.can_attempt_at(current_time + i + 100).unwrap();
         }
     }

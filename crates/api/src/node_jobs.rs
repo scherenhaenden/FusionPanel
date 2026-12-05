@@ -230,6 +230,21 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
+        "container.apply"
+            | "container.start"
+            | "container.stop"
+            | "container.restart"
+            | "container.delete"
+    ) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "bad_request",
+                message: "Use the Containers API for container operations",
+            },
+        });
+    }
+    if matches!(
+        body.operation.as_str(),
         "mail.domain.apply" | "mail.domain.delete" | "mail.dkim.apply"
     ) {
         return Err(ErrorResponse {
@@ -473,6 +488,7 @@ async fn complete_job(
     super::backups::record_completion(&state, &completed).await?;
     super::dns::record_completion(&state, &completed).await?;
     super::cron::record_completion(&state, &completed).await?;
+    super::containers::record_completion(&state, &completed).await?;
     super::mail::record_completion(&state, &completed, request.result.as_ref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }

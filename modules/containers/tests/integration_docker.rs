@@ -264,7 +264,7 @@ async fn test_docker_resource_limits() {
 
     assert!(output.status.success());
     let limits_str = String::from_utf8_lossy(&output.stdout);
-    let parts: Vec<&str> = limits_str.trim().split_whitespace().collect();
+    let parts: Vec<&str> = limits_str.split_whitespace().collect();
 
     // 0.5 CPU in NanoCpus is 500000000
     // 64MB is 67108864
