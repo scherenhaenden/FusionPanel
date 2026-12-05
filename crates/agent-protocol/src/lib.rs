@@ -78,6 +78,12 @@ pub enum Operation {
     WordPressUpdate(WordPressUpdatePayload),
     #[serde(rename = "wordpress.delete")]
     WordPressDelete(WordPressDeletePayload),
+    #[serde(rename = "security.policy.apply")]
+    SecurityPolicyApply(SecurityPolicyApplyPayload),
+    #[serde(rename = "security.policy.rollback")]
+    SecurityPolicyRollback(SecurityPolicyRollbackPayload),
+    #[serde(rename = "secret.rotate")]
+    SecretRotate(SecretRotatePayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -885,6 +891,112 @@ impl WordPressDeletePayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct FirewallRuleSpec {
+    pub port: u16,
+    pub protocol: String,
+    pub source_cidr: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityPolicyApplyPayload {
+    pub policy_id: Uuid,
+    pub node_id: Uuid,
+    pub revision_number: u64,
+    pub rules: Vec<FirewallRuleSpec>,
+    pub confirm_timeout_secs: u64,
+    pub rollback_on_timeout: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityPolicyRollbackPayload {
+    pub policy_id: Uuid,
+    pub node_id: Uuid,
+    pub target_revision: u64,
+    pub rules: Vec<FirewallRuleSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRotatePayload {
+    pub rotation_id: Uuid,
+    pub node_id: Uuid,
+    pub secret_scope: String,
+    pub target_name: String,
+    pub new_secret: String,
+    pub recovery_point_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityOperationResult {
+    pub id: Uuid,
+    pub status: String,
+    #[serde(default)]
+    pub revision_number: Option<u64>,
+    #[serde(default)]
+    pub recovery_point_id: Option<Uuid>,
+}
+
+impl SecurityPolicyApplyPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.policy_id.is_nil() || self.node_id.is_nil() {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        if self.confirm_timeout_secs < 5 || self.confirm_timeout_secs > 120 {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        if self.rules.is_empty() || self.rules.len() > 64 {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        for rule in &self.rules {
+            if rule.port == 0
+                || !matches!(rule.protocol.as_str(), "tcp" | "udp")
+                || !matches!(rule.action.as_str(), "allow" | "deny")
+                || rule.source_cidr.trim().is_empty()
+                || rule.source_cidr.len() > 64
+            {
+                return Err(ValidationError::InvalidSecurityRule);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SecurityPolicyRollbackPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.policy_id.is_nil() || self.node_id.is_nil() {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        Ok(())
+    }
+}
+
+impl SecretRotatePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.rotation_id.is_nil() || self.node_id.is_nil() || self.recovery_point_id.is_nil() {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        if !matches!(
+            self.secret_scope.as_str(),
+            "service_token" | "db_credential" | "webhook_secret"
+        ) {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        if self.target_name.trim().is_empty()
+            || self.target_name.len() > 64
+            || self.new_secret.len() < 12
+        {
+            return Err(ValidationError::InvalidSecurityRule);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Response {
     pub version: u32,
     pub request_id: Uuid,
@@ -949,6 +1061,7 @@ pub enum ValidationError {
     InvalidWordPressVersion,
     InvalidWordPressTitle,
     InvalidWordPressUser,
+    InvalidSecurityRule,
 }
 
 impl Request {
@@ -987,6 +1100,9 @@ impl Request {
             Operation::WordPressInstall(payload) => payload.validate(),
             Operation::WordPressUpdate(payload) => payload.validate(),
             Operation::WordPressDelete(payload) => payload.validate(),
+            Operation::SecurityPolicyApply(payload) => payload.validate(),
+            Operation::SecurityPolicyRollback(payload) => payload.validate(),
+            Operation::SecretRotate(payload) => payload.validate(),
         }
     }
 }
