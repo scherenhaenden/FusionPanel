@@ -4,6 +4,7 @@
 mod common;
 
 #[tokio::test]
+#[ignore = "Requires disposable invitation fixture (FUSIONPANEL_E2E_DISPOSABLE=1)"]
 async fn test_team_member_invitation_flow() {
     let (client, api_url) = common::client_and_target().unwrap_or_else(|error| panic!("{error}"));
     common::require_health(&client, &api_url)
