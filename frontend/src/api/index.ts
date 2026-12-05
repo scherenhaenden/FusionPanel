@@ -265,6 +265,41 @@ export interface CreateBackupRequest {
 
 export interface RestoreBackupRequest {
   destination?: BackupDestination;
+  target_database_name?: string;
+  target_document_root?: string;
+}
+
+export type BackupOverlapPolicy = 'skip' | 'queue' | 'cancel_previous';
+
+export interface BackupScheduleRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination_kind: string;
+  destination_summary: string;
+  retention_count: number;
+  overlap_policy: BackupOverlapPolicy;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_status: 'idle' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
+  last_error: string | null;
+  active_job_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBackupScheduleRequest {
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination: BackupDestination;
+  retention_count: number;
+  overlap_policy?: BackupOverlapPolicy;
 }
 
 export interface BackupOperationResponse {
@@ -1276,6 +1311,43 @@ export const api = {
       { headers: { 'Idempotency-Key': idempotencyKey } },
     );
     return response.data;
+  },
+
+  listBackupSchedules: async (): Promise<BackupScheduleRecord[]> => {
+    const response = await apiClient.get<{ schedules: BackupScheduleRecord[] }>(
+      '/v1/backups/schedules',
+    );
+    return response.data.schedules ?? [];
+  },
+
+  createBackupSchedule: async (
+    payload: CreateBackupScheduleRequest,
+  ): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      '/v1/backups/schedules',
+      payload,
+    );
+    return response.data.schedule;
+  },
+
+  triggerBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/trigger`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  cancelBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/cancel`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  deleteBackupSchedule: async (scheduleId: string): Promise<void> => {
+    await apiClient.delete(`/v1/backups/schedules/${encodeURIComponent(scheduleId)}`);
   },
 };
 
