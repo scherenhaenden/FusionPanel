@@ -1,0 +1,75 @@
+{
+  "release_candidate": "v0.12.0-rc1",
+  "scope": "Bounded Release Candidate (Sprints 1-20)",
+  "excluded_features": [
+    {
+      "feature": "PHP-FPM / Multi-PHP runtime management",
+      "status": "deferred",
+      "target_sprint": 30,
+      "priority": 20
+    }
+  ],
+  "gates": [
+    {
+      "sprint": "1-10",
+      "capability": "Core control plane, RBAC, Nginx sites, ACME TLS, DNS, Mail core, Observability, Billing/Admin",
+      "manifests": [
+        "Cargo.toml",
+        "crates/agent/Cargo.toml",
+        "frontend/package.json",
+        "tests/e2e/observability/Cargo.toml",
+        "tests/e2e/network-services/Cargo.toml",
+        "tests/e2e/administration/Cargo.toml"
+      ],
+      "e2e_runners": []
+    },
+    {
+      "sprint": "11-12",
+      "capability": "Mail core hardening, Debian packaging, Safe upgrade & rollback",
+      "manifests": ["crates/api/Cargo.toml", "crates/cli/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": []
+    },
+    {
+      "sprint": "13",
+      "capability": "Single-node pinned container lifecycle",
+      "manifests": ["crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/containers/run.sh"]
+    },
+    {
+      "sprint": "14",
+      "capability": "Container deployments & atomic revision switch",
+      "manifests": ["modules/deployments/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/deployments/run.sh"]
+    },
+    {
+      "sprint": "15",
+      "capability": "WordPress container lifecycle",
+      "manifests": ["crates/control-store/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/wordpress/run.sh"]
+    },
+    {
+      "sprint": "16",
+      "capability": "Scheduled backup & independent restore",
+      "manifests": ["modules/backups/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/data/run.sh"]
+    },
+    {
+      "sprint": "17",
+      "capability": "Remote nodes & failure recovery",
+      "manifests": ["crates/control-store/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/nodes/run.sh"]
+    },
+    {
+      "sprint": "18",
+      "capability": "Host security policies & secret rotation",
+      "manifests": ["crates/control-store/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/security/run.sh"]
+    },
+    {
+      "sprint": "19",
+      "capability": "Assisted CloudPanel migration & cutover/rollback",
+      "manifests": ["modules/migration/Cargo.toml", "crates/control-store/Cargo.toml", "crates/api/Cargo.toml", "crates/agent/Cargo.toml"],
+      "e2e_runners": ["tests/e2e/migration/run.sh"]
+    }
+  ]
+}
