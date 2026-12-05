@@ -767,14 +767,21 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 15)?;
         }
         if user_version < 16 {
-            tx.execute_batch(
-                r#"
-                ALTER TABLE nodes ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE nodes ADD COLUMN revoked_at TEXT;
-                ALTER TABLE nodes ADD COLUMN eligible INTEGER NOT NULL DEFAULT 1;
-                ALTER TABLE nodes ADD COLUMN scope TEXT NOT NULL DEFAULT 'general';
-                "#,
+            let has_nodes: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes')",
+                [],
+                |row| row.get(0),
             )?;
+            if has_nodes {
+                tx.execute_batch(
+                    r#"
+                    ALTER TABLE nodes ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE nodes ADD COLUMN revoked_at TEXT;
+                    ALTER TABLE nodes ADD COLUMN eligible INTEGER NOT NULL DEFAULT 1;
+                    ALTER TABLE nodes ADD COLUMN scope TEXT NOT NULL DEFAULT 'general';
+                    "#,
+                )?;
+            }
             tx.pragma_update(None, "user_version", 16)?;
         }
 
