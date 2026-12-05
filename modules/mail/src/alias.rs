@@ -126,6 +126,7 @@ impl AliasRouter {
     }
 
     /// Resolve aliases for a given address.
+    #[allow(dead_code)]
     pub fn resolve(&self, address: &EmailAddress) -> Vec<EmailAddress> {
         if let Some(dests) = self.aliases.get(address) {
             return dests.clone();
