@@ -419,6 +419,14 @@ export const createIdempotencyKey = (): string => {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 };
 
+import type {
+  CreateDeploymentProjectRequest,
+  DeploymentOperationResponse,
+  DeploymentProjectRecord,
+  DeploymentRevisionRecord,
+  PromoteDeploymentRequest,
+} from '../types/deployments';
+
 export const api = {
   getHealth: async (): Promise<HealthResponse> => {
     const response = await apiClient.get<HealthResponse>('/v1/health');
@@ -1161,6 +1169,57 @@ export const api = {
   ): Promise<MailDkimOperationResponse> => {
     const response = await apiClient.delete<MailDkimOperationResponse>(
       `/v1/mail/domains/${encodeURIComponent(domainId)}/dkim`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  getDeploymentProjects: async (): Promise<DeploymentProjectRecord[]> => {
+    const response = await apiClient.get<{ projects: DeploymentProjectRecord[] }>('/v1/deployments');
+    return response.data.projects;
+  },
+
+  createDeploymentProject: async (
+    data: CreateDeploymentProjectRequest,
+  ): Promise<DeploymentProjectRecord> => {
+    const response = await apiClient.post<{ project: DeploymentProjectRecord }>(
+      '/v1/deployments',
+      data,
+    );
+    return response.data.project;
+  },
+
+  getDeploymentProject: async (
+    projectId: string,
+  ): Promise<{ project: DeploymentProjectRecord; revisions: DeploymentRevisionRecord[] }> => {
+    const response = await apiClient.get<{
+      project: DeploymentProjectRecord;
+      revisions: DeploymentRevisionRecord[];
+    }>(`/v1/deployments/${encodeURIComponent(projectId)}`);
+    return response.data;
+  },
+
+  promoteDeployment: async (
+    projectId: string,
+    data: PromoteDeploymentRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/promote`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  rollbackDeployment: async (
+    projectId: string,
+    targetRevisionId?: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/rollback`,
+      targetRevisionId ? { target_revision_id: targetRevisionId } : {},
       { headers: { 'Idempotency-Key': idempotencyKey } },
     );
     return response.data;
