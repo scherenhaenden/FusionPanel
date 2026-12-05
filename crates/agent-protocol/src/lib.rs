@@ -84,6 +84,12 @@ pub enum Operation {
     SecurityPolicyRollback(SecurityPolicyRollbackPayload),
     #[serde(rename = "secret.rotate")]
     SecretRotate(SecretRotatePayload),
+    #[serde(rename = "migration.stage")]
+    MigrationStage(MigrationStagePayload),
+    #[serde(rename = "migration.cutover")]
+    MigrationCutover(MigrationCutoverPayload),
+    #[serde(rename = "migration.rollback")]
+    MigrationRollback(MigrationRollbackPayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -997,6 +1003,104 @@ impl SecretRotatePayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct MigrationStagePayload {
+    pub plan_id: Uuid,
+    pub domain: String,
+    pub source_archive_path: String,
+    pub expected_sha256: String,
+    pub target_document_root: String,
+    pub target_database_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationCutoverPayload {
+    pub plan_id: Uuid,
+    pub domain: String,
+    pub target_document_root: String,
+    pub previous_document_root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationRollbackPayload {
+    pub plan_id: Uuid,
+    pub domain: String,
+    pub previous_document_root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationOperationResult {
+    pub plan_id: Uuid,
+    pub checkpoint: String,
+    #[serde(default)]
+    pub verified_sha256: Option<String>,
+    #[serde(default)]
+    pub cutover_active: bool,
+    #[serde(default)]
+    pub rolled_back: bool,
+}
+
+impl MigrationStagePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.plan_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if self.expected_sha256.len() != 64
+            || !self.expected_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(ValidationError::InvalidBackupArchiveKey);
+        }
+        if self.source_archive_path.contains("..")
+            || !valid_document_root_for_domain(&self.domain, &self.target_document_root)
+        {
+            return Err(ValidationError::InvalidDocumentRoot);
+        }
+        if !valid_database_identifier(&self.target_database_name) {
+            return Err(ValidationError::InvalidDatabaseIdentifier);
+        }
+        Ok(())
+    }
+}
+
+impl MigrationCutoverPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.plan_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if !valid_document_root_for_domain(&self.domain, &self.target_document_root)
+            || self.previous_document_root.contains("..")
+        {
+            return Err(ValidationError::InvalidDocumentRoot);
+        }
+        Ok(())
+    }
+}
+
+impl MigrationRollbackPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.plan_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if self.previous_document_root.contains("..") {
+            return Err(ValidationError::InvalidDocumentRoot);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Response {
     pub version: u32,
     pub request_id: Uuid,
@@ -1103,6 +1207,9 @@ impl Request {
             Operation::SecurityPolicyApply(payload) => payload.validate(),
             Operation::SecurityPolicyRollback(payload) => payload.validate(),
             Operation::SecretRotate(payload) => payload.validate(),
+            Operation::MigrationStage(payload) => payload.validate(),
+            Operation::MigrationCutover(payload) => payload.validate(),
+            Operation::MigrationRollback(payload) => payload.validate(),
         }
     }
 }
