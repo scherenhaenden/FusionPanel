@@ -82,6 +82,10 @@ pub struct NodeRecord {
     pub name: String,
     pub created_at: String,
     pub last_heartbeat: String,
+    pub revoked: bool,
+    pub revoked_at: Option<String>,
+    pub eligible: bool,
+    pub scope: String,
 }
 
 #[derive(Debug, Error)]
@@ -762,6 +766,24 @@ impl ControlStore {
             )?;
             tx.pragma_update(None, "user_version", 15)?;
         }
+        if user_version < 16 {
+            let has_nodes: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes')",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_nodes {
+                tx.execute_batch(
+                    r#"
+                    ALTER TABLE nodes ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE nodes ADD COLUMN revoked_at TEXT;
+                    ALTER TABLE nodes ADD COLUMN eligible INTEGER NOT NULL DEFAULT 1;
+                    ALTER TABLE nodes ADD COLUMN scope TEXT NOT NULL DEFAULT 'general';
+                    "#,
+                )?;
+            }
+            tx.pragma_update(None, "user_version", 16)?;
+        }
 
         tx.commit()?;
         Ok(())
@@ -774,33 +796,46 @@ impl ControlStore {
         token_hash: &str,
         now: &str,
     ) -> Result<Uuid, StoreError> {
-        // Serialize lookup and insert/update so concurrent API instances using
-        // the same SQLite database cannot create duplicate rows for one name.
+        self.register_node_with_scope(proposed_node_id, name, token_hash, "general", now)
+    }
+
+    pub fn register_node_with_scope(
+        &mut self,
+        proposed_node_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scope: &str,
+        now: &str,
+    ) -> Result<Uuid, StoreError> {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing_id = tx
+        let existing: Option<(String, i64)> = tx
             .query_row(
-                "SELECT node_id FROM nodes WHERE name = ?1 ORDER BY created_at, node_id LIMIT 1",
+                "SELECT node_id, revoked FROM nodes WHERE name = ?1 ORDER BY created_at, node_id LIMIT 1",
                 [name],
-                |row| row.get::<_, String>(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
 
-        if let Some(existing_id) = existing_id {
+        if let Some((existing_id, revoked)) = existing {
+            if revoked != 0 {
+                return Err(StoreError::WebsiteConflict);
+            }
             let existing_id = Uuid::parse_str(&existing_id)
                 .map_err(|error| StoreError::Parse(error.to_string()))?;
             tx.execute(
-                "UPDATE nodes SET token_hash = ?1, last_heartbeat = ?2 WHERE node_id = ?3",
-                params![token_hash, now, existing_id.to_string()],
+                "UPDATE nodes SET token_hash = ?1, last_heartbeat = ?2, scope = ?3 WHERE node_id = ?4",
+                params![token_hash, now, scope, existing_id.to_string()],
             )?;
             tx.commit()?;
             return Ok(existing_id);
         }
 
         tx.execute(
-            "INSERT INTO nodes (node_id, name, token_hash, created_at, last_heartbeat) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![proposed_node_id.to_string(), name, token_hash, now],
+            "INSERT INTO nodes (node_id, name, token_hash, created_at, last_heartbeat, revoked, revoked_at, eligible, scope)
+             VALUES (?1, ?2, ?3, ?4, ?4, 0, NULL, 1, ?5)",
+            params![proposed_node_id.to_string(), name, token_hash, now, scope],
         )?;
         tx.commit()?;
         Ok(proposed_node_id)
@@ -808,7 +843,8 @@ impl ControlStore {
 
     pub fn list_nodes(&self) -> Result<Vec<NodeRecord>, StoreError> {
         let mut statement = self.conn.prepare(
-            "SELECT node_id, name, created_at, last_heartbeat FROM nodes ORDER BY created_at, node_id",
+            "SELECT node_id, name, created_at, last_heartbeat, revoked, revoked_at, eligible, scope
+             FROM nodes ORDER BY created_at, node_id",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -816,18 +852,26 @@ impl ControlStore {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, String>(7)?,
             ))
         })?;
 
         let mut nodes = Vec::new();
         for row in rows {
-            let (id, name, created_at, last_heartbeat) = row?;
+            let (id, name, created_at, last_heartbeat, revoked, revoked_at, eligible, scope) = row?;
             nodes.push(NodeRecord {
                 node_id: Uuid::parse_str(&id)
                     .map_err(|error| StoreError::Parse(error.to_string()))?,
                 name,
                 created_at,
                 last_heartbeat,
+                revoked: revoked != 0,
+                revoked_at,
+                eligible: eligible != 0,
+                scope,
             });
         }
         Ok(nodes)
@@ -837,11 +881,32 @@ impl ControlStore {
         Ok(self
             .conn
             .query_row(
-                "SELECT token_hash FROM nodes WHERE node_id = ?1",
+                "SELECT token_hash FROM nodes WHERE node_id = ?1 AND revoked = 0",
                 [node_id.to_string()],
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    pub fn revoke_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET revoked = 1, revoked_at = ?1, eligible = 0 WHERE node_id = ?2",
+            params![now, node_id.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn set_node_eligibility(
+        &mut self,
+        node_id: Uuid,
+        eligible: bool,
+        scope: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET eligible = ?1, scope = COALESCE(?2, scope) WHERE node_id = ?3 AND revoked = 0",
+            params![if eligible { 1 } else { 0 }, scope, node_id.to_string()],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn node_exists(&self, node_id: Uuid) -> Result<bool, StoreError> {
@@ -1434,7 +1499,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 15);
+            assert_eq!(user_version, 16);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1494,7 +1559,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 15);
+        assert_eq!(user_version, 16);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

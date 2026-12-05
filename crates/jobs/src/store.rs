@@ -80,6 +80,18 @@ impl JobStore {
                 [],
             )?;
         }
+        if !Self::has_column(&tx, "claim_epoch")? {
+            tx.execute(
+                "ALTER TABLE jobs ADD COLUMN claim_epoch INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !Self::has_column(&tx, "reconciled")? {
+            tx.execute(
+                "ALTER TABLE jobs ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         tx.execute(
             "CREATE TABLE IF NOT EXISTS job_logs (job_id TEXT NOT NULL, sequence INTEGER NOT NULL, stream TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (job_id, sequence), FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE)",
             [],
@@ -155,14 +167,14 @@ impl JobStore {
 
     /// Get a job by ID.
     pub fn get(&self, id: &JobId) -> Result<Job, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE id = ?1")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE id = ?1")?;
         let job = stmt.query_row([id], Self::row_to_job).optional()?;
         job.ok_or_else(|| JobStoreError::NotFound(id.clone()))
     }
 
     /// List all jobs.
     pub fn list(&self) -> Result<Vec<Job>, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs ORDER BY created_at, id")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs ORDER BY created_at, id")?;
         let rows = stmt.query_map([], Self::row_to_job)?;
 
         let mut jobs = Vec::new();
@@ -174,7 +186,7 @@ impl JobStore {
 
     /// List all running jobs (useful for explicit reconciliation).
     pub fn list_running(&self) -> Result<Vec<Job>, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE state = ?1")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE state = ?1")?;
         let rows = stmt.query_map([JobState::Running.as_str()], Self::row_to_job)?;
 
         let mut jobs = Vec::new();
@@ -217,13 +229,13 @@ impl JobStore {
         if let Some(id) = job_id {
             let now = now.to_rfc3339();
             tx.execute(
-                "UPDATE jobs SET state = ?1, worker_id = ?2, updated_at = ?3 WHERE id = ?4",
+                "UPDATE jobs SET state = ?1, worker_id = ?2, updated_at = ?3, claim_epoch = claim_epoch + 1 WHERE id = ?4",
                 params![JobState::Running.as_str(), worker_id, now, id],
             )?;
             // Decode before commit so a malformed row cannot leave a failed
             // claim persisted as Running. Return the transaction's snapshot.
             let job = tx.query_row(
-                "SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE id = ?1",
+                "SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE id = ?1",
                 [&id],
                 Self::row_to_job,
             )?;
@@ -302,6 +314,17 @@ impl JobStore {
         new_state: JobState,
         error_text: Option<String>,
     ) -> Result<(), JobStoreError> {
+        self.transition_for_worker_fenced(id, worker_id, None, new_state, error_text)
+    }
+
+    pub fn transition_for_worker_fenced(
+        &mut self,
+        id: &JobId,
+        worker_id: &str,
+        expected_epoch: Option<u64>,
+        new_state: JobState,
+        error_text: Option<String>,
+    ) -> Result<(), JobStoreError> {
         if let Some(text) = &error_text {
             if text.len() > MAX_ERROR_TEXT_BYTES {
                 return Err(JobStoreError::ErrorTextTooLong {
@@ -315,12 +338,27 @@ impl JobStore {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let record = tx
             .query_row(
-                "SELECT state, worker_id FROM jobs WHERE id = ?1",
+                "SELECT state, worker_id, claim_epoch FROM jobs WHERE id = ?1",
                 [id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or_else(|| JobStoreError::NotFound(id.clone()))?;
+        let actual_epoch = u64::try_from(record.2).unwrap_or(0);
+        if let Some(exp) = expected_epoch {
+            if actual_epoch != exp {
+                return Err(JobStoreError::StaleClaimEpoch {
+                    expected: exp,
+                    actual: actual_epoch,
+                });
+            }
+        }
         if record.1.as_deref() != Some(worker_id) {
             return Err(JobStoreError::WrongWorker);
         }
@@ -345,6 +383,45 @@ impl JobStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn reconcile_and_retry(
+        &mut self,
+        id: &JobId,
+        reconciled: bool,
+        retry: bool,
+    ) -> Result<Job, JobStoreError> {
+        if retry && !reconciled {
+            return Err(JobStoreError::ReconciliationRequired);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: Option<String> = tx
+            .query_row("SELECT id FROM jobs WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?;
+        if exists.is_none() {
+            return Err(JobStoreError::NotFound(id.clone()));
+        }
+        let now = Utc::now().to_rfc3339();
+        if retry {
+            tx.execute(
+                "UPDATE jobs SET state = ?1, worker_id = NULL, error_text = NULL, reconciled = 1, updated_at = ?2 WHERE id = ?3",
+                params![JobState::Queued.as_str(), now, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE jobs SET reconciled = ?1, updated_at = ?2 WHERE id = ?3",
+                params![if reconciled { 1 } else { 0 }, now, id],
+            )?;
+        }
+        let job = tx.query_row(
+            "SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE id = ?1",
+            [id],
+            Self::row_to_job,
+        )?;
+        tx.commit()?;
+        Ok(job)
     }
 
     pub fn append_log(
@@ -480,6 +557,9 @@ impl JobStore {
             })?
             .with_timezone(&Utc);
 
+        let claim_epoch: i64 = row.get(8).unwrap_or(0);
+        let reconciled: i64 = row.get(9).unwrap_or(0);
+
         Ok(Job {
             id,
             kind,
@@ -489,6 +569,8 @@ impl JobStore {
             error_text,
             created_at,
             updated_at,
+            claim_epoch: u64::try_from(claim_epoch).unwrap_or(0),
+            reconciled: reconciled != 0,
         })
     }
 }
@@ -517,5 +599,26 @@ mod lease_tests {
         let reclaimed = store.claim_at("worker-2", after_expiry).unwrap().unwrap();
         assert_eq!(reclaimed.id, id);
         assert_eq!(reclaimed.worker_id.as_deref(), Some("worker-2"));
+        assert_eq!(reclaimed.claim_epoch, 2);
+
+        // Stale epoch completion from worker-1 must be fenced out
+        let stale =
+            store.transition_for_worker_fenced(&id, "worker-1", Some(1), JobState::Succeeded, None);
+        assert!(matches!(
+            stale,
+            Err(JobStoreError::StaleClaimEpoch {
+                expected: 1,
+                actual: 2
+            })
+        ));
+
+        // Un-reconciled retry must be refused; reconciled retry succeeds
+        assert!(matches!(
+            store.reconcile_and_retry(&id, false, true),
+            Err(JobStoreError::ReconciliationRequired)
+        ));
+        let retried = store.reconcile_and_retry(&id, true, true).unwrap();
+        assert_eq!(retried.state, JobState::Queued);
+        assert!(retried.reconciled);
     }
 }

@@ -60,6 +60,10 @@ pub struct Job {
     pub error_text: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub claim_epoch: u64,
+    #[serde(default)]
+    pub reconciled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +94,12 @@ pub enum JobStoreError {
         max_bytes: usize,
         actual_bytes: usize,
     },
+
+    #[error("Stale claim epoch: expected {expected}, actual {actual}")]
+    StaleClaimEpoch { expected: u64, actual: u64 },
+
+    #[error("Job must be reconciled before retry")]
+    ReconciliationRequired,
 
     #[error("Idempotency key was already used for a different job")]
     IdempotencyConflict,
