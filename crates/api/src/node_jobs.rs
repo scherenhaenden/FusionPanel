@@ -502,6 +502,12 @@ pub(super) fn sanitize_job_for_operator(mut job: Job) -> Job {
                 Value::String("[REDACTED]".to_string()),
             );
         }
+        if payload_obj.contains_key("new_secret") {
+            payload_obj.insert(
+                "new_secret".to_string(),
+                Value::String("[REDACTED]".to_string()),
+            );
+        }
     }
     job
 }
