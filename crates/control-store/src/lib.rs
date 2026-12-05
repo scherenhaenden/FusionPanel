@@ -16,6 +16,7 @@ mod mail;
 mod security;
 mod tls;
 mod websites;
+mod wordpress;
 
 pub use backups::{BackupOperation, BackupOperationReservation, BackupRecord, BackupState};
 pub use containers::{
@@ -48,6 +49,10 @@ pub use tls::{
 };
 pub use websites::{
     WebsiteOperation, WebsiteOperationReservation, WebsiteRecord, WebsiteSpec, WebsiteState,
+};
+pub use wordpress::{
+    NewWordPressInstallSpec, UpdateWordPressSpec, WordPressInstanceRecord, WordPressOperation,
+    WordPressReservation, WordPressState,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -669,6 +674,47 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 13)?;
+        }
+        if user_version < 14 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS wordpress_instances (
+                    instance_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    site_id TEXT NOT NULL,
+                    database_id TEXT NOT NULL,
+                    domain TEXT NOT NULL COLLATE NOCASE,
+                    title TEXT NOT NULL,
+                    admin_user TEXT NOT NULL,
+                    admin_email TEXT NOT NULL,
+                    runtime_version TEXT NOT NULL,
+                    container_image TEXT NOT NULL,
+                    container_name TEXT NOT NULL,
+                    host_port INTEGER NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('provisioning', 'active', 'updating', 'restoring', 'failed', 'deleted')),
+                    last_restore_point_id TEXT,
+                    wp_admin_url TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    operation_request_id TEXT NOT NULL,
+                    job_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_wordpress_instances_tenant ON wordpress_instances (tenant_id);
+                CREATE INDEX IF NOT EXISTS idx_wordpress_instances_domain ON wordpress_instances (domain);
+                CREATE TABLE IF NOT EXISTS wordpress_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    instance_id TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK (operation IN ('install', 'update', 'delete')),
+                    job_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 14)?;
         }
 
         tx.commit()?;
@@ -1342,7 +1388,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 13);
+            assert_eq!(user_version, 14);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1402,7 +1448,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 13);
+        assert_eq!(user_version, 14);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

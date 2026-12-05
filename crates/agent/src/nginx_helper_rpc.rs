@@ -482,7 +482,10 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::MailDomainDelete(_)
         | Operation::MailDkimApply(_)
         | Operation::DeploymentPromote(_)
-        | Operation::DeploymentRollback(_) => {
+        | Operation::DeploymentRollback(_)
+        | Operation::WordPressInstall(_)
+        | Operation::WordPressUpdate(_)
+        | Operation::WordPressDelete(_) => {
             return error_response(
                 request_id,
                 "unsupported_operation",

@@ -14,6 +14,7 @@ mod mail;
 mod metrics;
 mod node_jobs;
 mod websites;
+mod wordpress;
 
 use axum::{
     body::Body,
@@ -285,6 +286,7 @@ fn app(state: AppState) -> Router {
         .merge(cron::routes())
         .merge(containers::routes())
         .merge(deployments::routes())
+        .merge(wordpress::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())

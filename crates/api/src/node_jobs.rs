@@ -491,6 +491,7 @@ async fn complete_job(
     super::containers::record_completion(&state, &completed).await?;
     super::deployments::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::mail::record_completion(&state, &completed, request.result.as_ref()).await?;
+    super::wordpress::record_completion(&state, &completed, request.result.as_ref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

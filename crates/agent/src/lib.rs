@@ -16,4 +16,5 @@ pub mod metrics;
 pub mod mode;
 pub mod nginx_helper_rpc;
 pub mod protocol;
+pub mod wordpress_driver;
 pub mod worker;

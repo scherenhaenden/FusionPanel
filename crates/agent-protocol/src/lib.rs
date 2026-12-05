@@ -72,6 +72,12 @@ pub enum Operation {
     DeploymentPromote(DeploymentPromotePayload),
     #[serde(rename = "deployment.rollback")]
     DeploymentRollback(DeploymentRollbackPayload),
+    #[serde(rename = "wordpress.install")]
+    WordPressInstall(WordPressInstallPayload),
+    #[serde(rename = "wordpress.update")]
+    WordPressUpdate(WordPressUpdatePayload),
+    #[serde(rename = "wordpress.delete")]
+    WordPressDelete(WordPressDeletePayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -688,6 +694,195 @@ impl DeploymentRollbackPayload {
     }
 }
 
+pub const SUPPORTED_WORDPRESS_VERSIONS: &[&str] = &["6.6.2", "6.7.1"];
+pub const SUPPORTED_WORDPRESS_UPGRADE_FROM: &str = "6.6.2";
+pub const SUPPORTED_WORDPRESS_UPGRADE_TO: &str = "6.7.1";
+
+pub fn valid_wordpress_version(version: &str) -> bool {
+    SUPPORTED_WORDPRESS_VERSIONS.contains(&version)
+}
+
+pub fn valid_wordpress_upgrade_pair(from_version: &str, to_version: &str) -> bool {
+    from_version == SUPPORTED_WORDPRESS_UPGRADE_FROM && to_version == SUPPORTED_WORDPRESS_UPGRADE_TO
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WordPressInstallPayload {
+    pub instance_id: Uuid,
+    pub site_id: Uuid,
+    pub domain: String,
+    pub title: String,
+    pub admin_user: String,
+    pub admin_email: String,
+    pub admin_password: String,
+    pub db_host: String,
+    pub db_port: u16,
+    pub db_name: String,
+    pub db_user: String,
+    pub db_password: String,
+    pub runtime_version: String,
+    pub container_image: String,
+    pub container_name: String,
+    pub host_port: u16,
+    pub document_root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WordPressUpdatePayload {
+    pub instance_id: Uuid,
+    pub site_id: Uuid,
+    pub domain: String,
+    pub current_version: String,
+    pub target_version: String,
+    pub target_image: String,
+    pub container_name: String,
+    pub host_port: u16,
+    pub document_root: String,
+    pub restore_point_id: Uuid,
+    pub db_host: String,
+    pub db_port: u16,
+    pub db_name: String,
+    pub db_user: String,
+    pub db_password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WordPressDeletePayload {
+    pub instance_id: Uuid,
+    pub site_id: Uuid,
+    pub domain: String,
+    pub container_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WordPressOperationResult {
+    pub instance_id: Uuid,
+    pub runtime_version: String,
+    pub container_name: String,
+    pub host_port: u16,
+    #[serde(default)]
+    pub restore_point_id: Option<Uuid>,
+    #[serde(default)]
+    pub wp_admin_url: Option<String>,
+    #[serde(default)]
+    pub rolled_back: bool,
+}
+
+impl WordPressInstallPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.instance_id.is_nil() {
+            return Err(ValidationError::InvalidWordPressInstanceId);
+        }
+        if self.site_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) || self.domain != self.domain.to_ascii_lowercase() {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if self.title.trim().is_empty() || self.title.len() > 120 {
+            return Err(ValidationError::InvalidWordPressTitle);
+        }
+        if self.admin_user.trim().is_empty()
+            || self.admin_user.len() > 60
+            || !self
+                .admin_user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        {
+            return Err(ValidationError::InvalidWordPressUser);
+        }
+        if !valid_contact_email(&self.admin_email) {
+            return Err(ValidationError::InvalidContactEmail);
+        }
+        if self.admin_password.len() < 8 || self.db_password.len() < 8 {
+            return Err(ValidationError::InvalidDatabasePassword);
+        }
+        if !valid_database_identifier(&self.db_name) || !valid_database_identifier(&self.db_user) {
+            return Err(ValidationError::InvalidDatabaseIdentifier);
+        }
+        if self.db_host.trim().is_empty() || self.db_port == 0 {
+            return Err(ValidationError::InvalidDatabaseIdentifier);
+        }
+        if !valid_wordpress_version(&self.runtime_version) {
+            return Err(ValidationError::InvalidWordPressVersion);
+        }
+        if !valid_pinned_image_ref(&self.container_image) {
+            return Err(ValidationError::InvalidContainerImage);
+        }
+        if self.container_name.is_empty() || self.container_name.len() > 63 {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        if self.host_port == 0 {
+            return Err(ValidationError::InvalidContainerPorts);
+        }
+        if !valid_document_root_for_domain(&self.domain, &self.document_root) {
+            return Err(ValidationError::InvalidDocumentRoot);
+        }
+        Ok(())
+    }
+}
+
+impl WordPressUpdatePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.instance_id.is_nil() {
+            return Err(ValidationError::InvalidWordPressInstanceId);
+        }
+        if self.site_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) || self.domain != self.domain.to_ascii_lowercase() {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if !valid_wordpress_upgrade_pair(&self.current_version, &self.target_version) {
+            return Err(ValidationError::InvalidWordPressVersion);
+        }
+        if !valid_pinned_image_ref(&self.target_image) {
+            return Err(ValidationError::InvalidContainerImage);
+        }
+        if self.container_name.is_empty() || self.container_name.len() > 63 {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        if self.host_port == 0 {
+            return Err(ValidationError::InvalidContainerPorts);
+        }
+        if !valid_document_root_for_domain(&self.domain, &self.document_root) {
+            return Err(ValidationError::InvalidDocumentRoot);
+        }
+        if self.restore_point_id.is_nil() {
+            return Err(ValidationError::InvalidBackupId);
+        }
+        if !valid_database_identifier(&self.db_name) || !valid_database_identifier(&self.db_user) {
+            return Err(ValidationError::InvalidDatabaseIdentifier);
+        }
+        if self.db_host.trim().is_empty() || self.db_port == 0 || self.db_password.len() < 8 {
+            return Err(ValidationError::InvalidDatabasePassword);
+        }
+        Ok(())
+    }
+}
+
+impl WordPressDeletePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.instance_id.is_nil() {
+            return Err(ValidationError::InvalidWordPressInstanceId);
+        }
+        if self.site_id.is_nil() {
+            return Err(ValidationError::InvalidSiteId);
+        }
+        if !valid_domain(&self.domain) || self.domain != self.domain.to_ascii_lowercase() {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if self.container_name.is_empty() || self.container_name.len() > 63 {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
@@ -750,6 +945,10 @@ pub enum ValidationError {
     InvalidMailAlias,
     InvalidDkimSelector,
     InvalidDkimRecord,
+    InvalidWordPressInstanceId,
+    InvalidWordPressVersion,
+    InvalidWordPressTitle,
+    InvalidWordPressUser,
 }
 
 impl Request {
@@ -785,6 +984,9 @@ impl Request {
             Operation::MailDkimApply(payload) => payload.validate(),
             Operation::DeploymentPromote(payload) => payload.validate(),
             Operation::DeploymentRollback(payload) => payload.validate(),
+            Operation::WordPressInstall(payload) => payload.validate(),
+            Operation::WordPressUpdate(payload) => payload.validate(),
+            Operation::WordPressDelete(payload) => payload.validate(),
         }
     }
 }
