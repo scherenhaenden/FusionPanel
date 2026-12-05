@@ -115,10 +115,8 @@ impl SieveScript {
                             requires.push("reject");
                         }
                     }
-                    SieveAction::RedirectCopy(_) => {
-                        if !requires.contains(&"copy") {
-                            requires.push("copy");
-                        }
+                    SieveAction::RedirectCopy(_) if !requires.contains(&"copy") => {
+                        requires.push("copy");
                     }
                     _ => {}
                 }

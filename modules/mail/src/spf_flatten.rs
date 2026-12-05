@@ -63,6 +63,7 @@ impl<'a> SpfFlattener<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn flatten_recursive(
         &self,
         domain: &str,

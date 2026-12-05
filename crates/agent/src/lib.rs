@@ -2,6 +2,7 @@
 
 pub mod acme;
 pub mod backup_driver;
+pub mod container_driver;
 pub mod cron_driver;
 pub mod daemon;
 pub mod database_driver;
@@ -9,6 +10,7 @@ pub mod dns_driver;
 pub mod executor;
 pub mod files;
 pub mod heartbeat;
+pub mod mail_driver;
 pub mod metrics;
 pub mod mode;
 pub mod nginx_helper_rpc;

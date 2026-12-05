@@ -19,6 +19,7 @@ pub mod readonly_guard;
 pub use readonly_guard::*;
 pub mod mtu_clamper;
 pub use mtu_clamper::*;
+pub mod ephemeral_storage;
 pub mod logs;
 pub mod overlay_pruner;
 pub mod resources;
@@ -26,9 +27,8 @@ pub mod seccomp_profile;
 pub mod secret_env;
 pub mod storage;
 pub mod supervisor;
-pub mod ephemeral_storage;
-pub use ephemeral_storage::*;
 pub use cpu_pinning::*;
+pub use ephemeral_storage::*;
 pub mod volume_cloner;
 
 pub use volume_cloner::*;

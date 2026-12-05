@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -51,6 +52,22 @@ pub enum Operation {
     CronDelete(CronDeletePayload),
     #[serde(rename = "cron.run_now")]
     CronRunNow(CronRunNowPayload),
+    #[serde(rename = "container.apply")]
+    ContainerApply(ContainerApplyPayload),
+    #[serde(rename = "container.start")]
+    ContainerStart(ContainerLifecyclePayload),
+    #[serde(rename = "container.stop")]
+    ContainerStop(ContainerLifecyclePayload),
+    #[serde(rename = "container.restart")]
+    ContainerRestart(ContainerLifecyclePayload),
+    #[serde(rename = "container.delete")]
+    ContainerDelete(ContainerDeletePayload),
+    #[serde(rename = "mail.domain.apply")]
+    MailDomainApply(MailDomainApplyPayload),
+    #[serde(rename = "mail.domain.delete")]
+    MailDomainDelete(MailDomainDeletePayload),
+    #[serde(rename = "mail.dkim.apply")]
+    MailDkimApply(MailDkimApplyPayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -303,6 +320,256 @@ pub struct CronRunNowPayload {
     pub command: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerPortProtocol {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl ContainerPortProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerPortMapping {
+    pub host_port: u16,
+    pub container_port: u16,
+    #[serde(default)]
+    pub protocol: ContainerPortProtocol,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerResourceLimits {
+    pub cpu_millicores: u32,
+    pub memory_bytes: u64,
+    #[serde(default)]
+    pub pids_limit: Option<u32>,
+}
+
+impl ContainerResourceLimits {
+    pub const MIN_CPU_MILLICORES: u32 = 50;
+    pub const MAX_CPU_MILLICORES: u32 = 64_000;
+    pub const MIN_MEMORY_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
+    pub const MAX_MEMORY_BYTES: u64 = 256 * 1024 * 1024 * 1024; // 256 GiB
+    pub const MAX_PIDS_LIMIT: u32 = 32_768;
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.cpu_millicores < Self::MIN_CPU_MILLICORES
+            || self.cpu_millicores > Self::MAX_CPU_MILLICORES
+        {
+            return Err(ValidationError::InvalidContainerResources);
+        }
+        if self.memory_bytes < Self::MIN_MEMORY_BYTES || self.memory_bytes > Self::MAX_MEMORY_BYTES
+        {
+            return Err(ValidationError::InvalidContainerResources);
+        }
+        if let Some(pids) = self.pids_limit {
+            if pids == 0 || pids > Self::MAX_PIDS_LIMIT {
+                return Err(ValidationError::InvalidContainerResources);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerRestartPolicy {
+    No,
+    Always,
+    OnFailure,
+    #[default]
+    UnlessStopped,
+}
+
+impl ContainerRestartPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::Always => "always",
+            Self::OnFailure => "on_failure",
+            Self::UnlessStopped => "unless_stopped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "no" => Some(Self::No),
+            "always" => Some(Self::Always),
+            "on_failure" => Some(Self::OnFailure),
+            "unless_stopped" => Some(Self::UnlessStopped),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailMailboxSpec {
+    pub mailbox_id: Uuid,
+    pub address: String,
+    pub local_part: String,
+    pub quota_bytes: u64,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
+}
+
+impl std::fmt::Debug for MailMailboxSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailMailboxSpec")
+            .field("mailbox_id", &self.mailbox_id)
+            .field("address", &self.address)
+            .field("local_part", &self.local_part)
+            .field("quota_bytes", &self.quota_bytes)
+            .field("active", &self.active)
+            .field(
+                "password_hash",
+                &self.password_hash.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerApplyPayload {
+    pub container_id: Uuid,
+    pub tenant_id: Uuid,
+    pub name: String,
+    pub image: String,
+    #[serde(default)]
+    pub ports: Vec<ContainerPortMapping>,
+    pub resources: ContainerResourceLimits,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub restart_policy: ContainerRestartPolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailAliasSpec {
+    pub alias_id: Uuid,
+    pub source: String,
+    pub destinations: Vec<String>,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailDkimSpec {
+    pub selector: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_zone_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub txt_record: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailDomainApplyPayload {
+    pub domain_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub domain: String,
+    pub revision: u64,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_zone_id: Option<Uuid>,
+    #[serde(default)]
+    pub mailboxes: Vec<MailMailboxSpec>,
+    #[serde(default)]
+    pub aliases: Vec<MailAliasSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dkim: Option<MailDkimSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerLifecyclePayload {
+    pub container_id: Uuid,
+    pub tenant_id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailDomainDeletePayload {
+    pub domain_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub domain: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerDeletePayload {
+    pub container_id: Uuid,
+    pub tenant_id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailDkimApplyPayload {
+    pub domain_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub domain: String,
+    pub revision: u64,
+    pub selector: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_zone_id: Option<Uuid>,
+    #[serde(default)]
+    pub rotate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerOperationResult {
+    pub container_id: Uuid,
+    #[serde(default)]
+    pub runtime_id: Option<String>,
+    pub state: String,
+    #[serde(default)]
+    pub image_digest: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<ContainerPortMapping>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailDkimResult {
+    pub selector: String,
+    pub txt_record: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key_pem: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MailOperationResult {
+    pub domain_id: Uuid,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dkim: Option<MailDkimResult>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
@@ -350,6 +617,21 @@ pub enum ValidationError {
     InvalidCronJobId,
     InvalidCronSchedule,
     InvalidCronCommand,
+    InvalidContainerId,
+    InvalidTenantId,
+    InvalidContainerName,
+    InvalidContainerImage,
+    InvalidContainerPorts,
+    InvalidContainerResources,
+    InvalidContainerEnv,
+    InvalidContainerCommand,
+    InvalidMailDomainId,
+    InvalidMailNodeId,
+    InvalidMailRevision,
+    InvalidMailAddress,
+    InvalidMailAlias,
+    InvalidDkimSelector,
+    InvalidDkimRecord,
 }
 
 impl Request {
@@ -375,6 +657,14 @@ impl Request {
             Operation::CronApply(payload) => payload.validate(),
             Operation::CronDelete(payload) => payload.validate(),
             Operation::CronRunNow(payload) => payload.validate(),
+            Operation::ContainerApply(payload) => payload.validate(),
+            Operation::ContainerStart(payload)
+            | Operation::ContainerStop(payload)
+            | Operation::ContainerRestart(payload) => payload.validate(),
+            Operation::ContainerDelete(payload) => payload.validate(),
+            Operation::MailDomainApply(payload) => payload.validate(),
+            Operation::MailDomainDelete(payload) => payload.validate(),
+            Operation::MailDkimApply(payload) => payload.validate(),
         }
     }
 }
@@ -902,6 +1192,225 @@ impl CronRunNowPayload {
     }
 }
 
+pub fn valid_mail_domain(domain: &str) -> bool {
+    if domain.is_empty()
+        || domain.len() > 253
+        || domain.ends_with('.')
+        || !domain.is_ascii()
+        || domain != domain.to_ascii_lowercase()
+        || domain.parse::<std::net::IpAddr>().is_ok()
+    {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+pub fn valid_mail_local_part(local_part: &str) -> bool {
+    if local_part.is_empty()
+        || local_part.len() > 64
+        || !local_part.is_ascii()
+        || local_part.starts_with('.')
+        || local_part.ends_with('.')
+        || local_part.contains("..")
+    {
+        return false;
+    }
+    local_part.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'.' | b'-'
+                    | b'_'
+                    | b'+'
+                    | b'='
+                    | b'!'
+                    | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'?'
+                    | b'^'
+                    | b'`'
+                    | b'{'
+                    | b'|'
+                    | b'}'
+                    | b'~'
+            )
+    })
+}
+
+pub fn valid_mail_address(address: &str) -> bool {
+    let Some((local_part, domain)) = address.split_once('@') else {
+        return false;
+    };
+    if domain.contains('@') {
+        return false;
+    }
+    if address != address.to_ascii_lowercase() {
+        return false;
+    }
+    valid_mail_local_part(local_part) && valid_mail_domain(domain)
+}
+
+pub fn valid_dkim_selector(selector: &str) -> bool {
+    !selector.is_empty()
+        && selector.len() <= 63
+        && selector == selector.to_ascii_lowercase()
+        && !selector.starts_with('-')
+        && !selector.ends_with('-')
+        && selector
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+pub fn valid_dkim_txt_record(txt: &str) -> bool {
+    !txt.is_empty()
+        && txt.len() <= 2048
+        && !txt
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b == b'\r' || b == b'\n')
+        && txt.contains("v=DKIM1")
+}
+
+impl MailMailboxSpec {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.mailbox_id.is_nil()
+            || !valid_mail_address(&self.address)
+            || !valid_mail_local_part(&self.local_part)
+        {
+            return Err(ValidationError::InvalidMailAddress);
+        }
+        if let Some((local, _)) = self.address.split_once('@') {
+            if local != self.local_part {
+                return Err(ValidationError::InvalidMailAddress);
+            }
+        }
+        if let Some(hash) = &self.password_hash {
+            if hash.is_empty() || hash.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+                return Err(ValidationError::InvalidMailAddress);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MailAliasSpec {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.alias_id.is_nil() || !valid_mail_address(&self.source) {
+            return Err(ValidationError::InvalidMailAlias);
+        }
+        if self.destinations.is_empty()
+            || self
+                .destinations
+                .iter()
+                .any(|dest| !valid_mail_address(dest) || dest == &self.source)
+        {
+            return Err(ValidationError::InvalidMailAlias);
+        }
+        Ok(())
+    }
+}
+
+impl MailDkimSpec {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if !valid_dkim_selector(&self.selector) {
+            return Err(ValidationError::InvalidDkimSelector);
+        }
+        if let Some(txt) = &self.txt_record {
+            if !valid_dkim_txt_record(txt) {
+                return Err(ValidationError::InvalidDkimRecord);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MailDomainApplyPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.domain_id.is_nil() || self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidMailDomainId);
+        }
+        if self.node_id.is_nil() {
+            return Err(ValidationError::InvalidMailNodeId);
+        }
+        if self.revision == 0 {
+            return Err(ValidationError::InvalidMailRevision);
+        }
+        if !valid_mail_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        for mailbox in &self.mailboxes {
+            mailbox.validate()?;
+            if mailbox.address.split_once('@').map(|(_, d)| d) != Some(self.domain.as_str()) {
+                return Err(ValidationError::InvalidMailAddress);
+            }
+        }
+        for alias in &self.aliases {
+            alias.validate()?;
+            if alias.source.split_once('@').map(|(_, d)| d) != Some(self.domain.as_str()) {
+                return Err(ValidationError::InvalidMailAlias);
+            }
+        }
+        if let Some(dkim) = &self.dkim {
+            dkim.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl MailDomainDeletePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.domain_id.is_nil() || self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidMailDomainId);
+        }
+        if self.node_id.is_nil() {
+            return Err(ValidationError::InvalidMailNodeId);
+        }
+        if self.revision == 0 {
+            return Err(ValidationError::InvalidMailRevision);
+        }
+        if !valid_mail_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        Ok(())
+    }
+}
+
+impl MailDkimApplyPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.domain_id.is_nil() || self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidMailDomainId);
+        }
+        if self.node_id.is_nil() {
+            return Err(ValidationError::InvalidMailNodeId);
+        }
+        if self.revision == 0 {
+            return Err(ValidationError::InvalidMailRevision);
+        }
+        if !valid_mail_domain(&self.domain) {
+            return Err(ValidationError::InvalidDomain);
+        }
+        if !valid_dkim_selector(&self.selector) {
+            return Err(ValidationError::InvalidDkimSelector);
+        }
+        Ok(())
+    }
+}
+
 impl BackupRestorePayload {
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.backup_id.is_nil() || self.tenant_id.is_nil() {
@@ -1108,6 +1617,225 @@ fn valid_domain(domain: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     })
+}
+
+pub const MAX_CONTAINER_PORTS: usize = 32;
+pub const MAX_CONTAINER_ENV_VARS: usize = 64;
+pub const MAX_CONTAINER_COMMAND_ARGS: usize = 64;
+
+pub fn valid_container_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 63 || !name.is_ascii() {
+        return false;
+    }
+    let bytes = name.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return false;
+    }
+    if !(bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+pub fn valid_pinned_image_ref(image: &str) -> bool {
+    if image.is_empty()
+        || image.len() > 512
+        || !image.is_ascii()
+        || image
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        || image.contains("..")
+        || image.contains("//")
+    {
+        return false;
+    }
+
+    let Some((repo_and_tag, digest)) = image.split_once("@sha256:") else {
+        return false;
+    };
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return false;
+    }
+    if repo_and_tag.is_empty() || repo_and_tag.contains('@') {
+        return false;
+    }
+
+    let mut segments = repo_and_tag.split('/');
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    if first.is_empty() {
+        return false;
+    }
+
+    // Validate all path segments; only the first segment may carry a registry :port,
+    // and only the last segment may carry a :tag.
+    let all_segments: Vec<&str> = std::iter::once(first).chain(segments).collect();
+    for (idx, seg) in all_segments.iter().enumerate() {
+        if seg.is_empty() {
+            return false;
+        }
+        let is_first = idx == 0;
+        let is_last = idx + 1 == all_segments.len();
+        if let Some((left, right)) = seg.split_once(':') {
+            if left.is_empty() || right.is_empty() || right.contains(':') {
+                return false;
+            }
+            if !valid_image_name_segment(left) {
+                return false;
+            }
+            if is_last && !is_first {
+                if !valid_image_tag(right) {
+                    return false;
+                }
+            } else if is_first && !is_last {
+                // Registry port (digits) or tag if single-segment
+                if !right.bytes().all(|b| b.is_ascii_digit()) {
+                    return false;
+                }
+            } else if is_first && is_last {
+                if !valid_image_tag(right) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else if !valid_image_name_segment(seg) {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn valid_image_name_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && !seg.starts_with('.')
+        && !seg.starts_with('-')
+        && !seg.ends_with('.')
+        && !seg.ends_with('-')
+        && seg.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
+}
+
+fn valid_image_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 128
+        && !tag.starts_with('.')
+        && !tag.starts_with('-')
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn normalize_container_ports(
+    ports: &[ContainerPortMapping],
+) -> Result<Vec<ContainerPortMapping>, ValidationError> {
+    if ports.len() > MAX_CONTAINER_PORTS {
+        return Err(ValidationError::InvalidContainerPorts);
+    }
+    let mut seen_host_bindings = BTreeSet::new();
+    let mut normalized = Vec::with_capacity(ports.len());
+    for port in ports {
+        if port.host_port == 0 || port.container_port == 0 {
+            return Err(ValidationError::InvalidContainerPorts);
+        }
+        if !seen_host_bindings.insert((port.host_port, port.protocol)) {
+            return Err(ValidationError::InvalidContainerPorts);
+        }
+        normalized.push(*port);
+    }
+    normalized.sort();
+    Ok(normalized)
+}
+
+impl ContainerApplyPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.container_id.is_nil() {
+            return Err(ValidationError::InvalidContainerId);
+        }
+        if self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidTenantId);
+        }
+        if !valid_container_name(&self.name) {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        if !valid_pinned_image_ref(&self.image) {
+            return Err(ValidationError::InvalidContainerImage);
+        }
+        normalize_container_ports(&self.ports)?;
+        self.resources.validate()?;
+        if self.env.len() > MAX_CONTAINER_ENV_VARS {
+            return Err(ValidationError::InvalidContainerEnv);
+        }
+        for (k, v) in &self.env {
+            if k.is_empty()
+                || k.len() > 128
+                || !k.is_ascii()
+                || k.bytes()
+                    .any(|b| b == b'\0' || b == b'\n' || b == b'\r' || b == b'=')
+                || v.len() > 4096
+                || v.contains('\0')
+            {
+                return Err(ValidationError::InvalidContainerEnv);
+            }
+            let mut chars = k.bytes();
+            let Some(first) = chars.next() else {
+                return Err(ValidationError::InvalidContainerEnv);
+            };
+            if !(first.is_ascii_alphabetic() || first == b'_')
+                || !chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err(ValidationError::InvalidContainerEnv);
+            }
+        }
+        if self.command.len() > MAX_CONTAINER_COMMAND_ARGS {
+            return Err(ValidationError::InvalidContainerCommand);
+        }
+        for arg in &self.command {
+            if arg.is_empty() || arg.len() > 1024 || arg.contains('\0') {
+                return Err(ValidationError::InvalidContainerCommand);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ContainerLifecyclePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.container_id.is_nil() {
+            return Err(ValidationError::InvalidContainerId);
+        }
+        if self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidTenantId);
+        }
+        if !valid_container_name(&self.name) {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        Ok(())
+    }
+}
+
+impl ContainerDeletePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.container_id.is_nil() {
+            return Err(ValidationError::InvalidContainerId);
+        }
+        if self.tenant_id.is_nil() {
+            return Err(ValidationError::InvalidTenantId);
+        }
+        if !valid_container_name(&self.name) {
+            return Err(ValidationError::InvalidContainerName);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1867,6 +2595,222 @@ mod tests {
         assert_eq!(
             bad_sched.validate(),
             Err(ValidationError::InvalidCronSchedule)
+        );
+    }
+
+    #[test]
+    fn test_container_pinned_image_and_port_normalization() {
+        let digest = "a".repeat(64);
+        assert!(valid_pinned_image_ref(&format!("nginx@sha256:{digest}")));
+        assert!(valid_pinned_image_ref(&format!(
+            "ghcr.io/fusionpanel/app:1.2.3@sha256:{digest}"
+        )));
+        assert!(valid_pinned_image_ref(&format!(
+            "localhost:5000/my-app@sha256:{digest}"
+        )));
+
+        // Unpinned or malformed images must be rejected
+        assert!(!valid_pinned_image_ref("nginx"));
+        assert!(!valid_pinned_image_ref("nginx:latest"));
+        assert!(!valid_pinned_image_ref("ghcr.io/fusionpanel/app:1.2.3"));
+        assert!(!valid_pinned_image_ref("nginx@sha256:short"));
+        assert!(!valid_pinned_image_ref(&format!(
+            "nginx@sha256:{}",
+            "A".repeat(64)
+        )));
+
+        let ports = vec![
+            ContainerPortMapping {
+                host_port: 8443,
+                container_port: 443,
+                protocol: ContainerPortProtocol::Tcp,
+            },
+            ContainerPortMapping {
+                host_port: 8080,
+                container_port: 80,
+                protocol: ContainerPortProtocol::Udp,
+            },
+            ContainerPortMapping {
+                host_port: 8080,
+                container_port: 80,
+                protocol: ContainerPortProtocol::Tcp,
+            },
+        ];
+        let normalized = normalize_container_ports(&ports).unwrap();
+        assert_eq!(normalized[0].host_port, 8080);
+        assert_eq!(normalized[0].protocol, ContainerPortProtocol::Tcp);
+        assert_eq!(normalized[1].host_port, 8080);
+        assert_eq!(normalized[1].protocol, ContainerPortProtocol::Udp);
+        assert_eq!(normalized[2].host_port, 8443);
+
+        // Duplicate (host_port, protocol) rejected
+        let dup_ports = vec![
+            ContainerPortMapping {
+                host_port: 8080,
+                container_port: 80,
+                protocol: ContainerPortProtocol::Tcp,
+            },
+            ContainerPortMapping {
+                host_port: 8080,
+                container_port: 81,
+                protocol: ContainerPortProtocol::Tcp,
+            },
+        ];
+        assert_eq!(
+            normalize_container_ports(&dup_ports),
+            Err(ValidationError::InvalidContainerPorts)
+        );
+    }
+
+    #[test]
+    fn test_container_payload_validation_and_roundtrip() {
+        let digest = "0123456789abcdef".repeat(4);
+        let container_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let req = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::ContainerApply(ContainerApplyPayload {
+                container_id,
+                tenant_id,
+                name: "web-app-1".to_string(),
+                image: format!("ghcr.io/org/web:1.0@sha256:{digest}"),
+                ports: vec![ContainerPortMapping {
+                    host_port: 8080,
+                    container_port: 80,
+                    protocol: ContainerPortProtocol::Tcp,
+                }],
+                resources: ContainerResourceLimits {
+                    cpu_millicores: 500,
+                    memory_bytes: 256 * 1024 * 1024,
+                    pids_limit: Some(128),
+                },
+                env: BTreeMap::from([("APP_ENV".to_string(), "production".to_string())]),
+                command: vec!["/bin/server".to_string()],
+                restart_policy: ContainerRestartPolicy::UnlessStopped,
+            }),
+        };
+        assert!(req.validate().is_ok());
+        let encoded = serde_json::to_string(&req).unwrap();
+        let decoded: Request = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, req);
+
+        // Out-of-bounds resources rejected
+        let mut bad_res = req.clone();
+        if let Operation::ContainerApply(ref mut p) = bad_res.operation {
+            p.resources.cpu_millicores = 0;
+        }
+        assert_eq!(
+            bad_res.validate(),
+            Err(ValidationError::InvalidContainerResources)
+        );
+
+        // Unpinned image rejected
+        let mut bad_img = req;
+        if let Operation::ContainerApply(ref mut p) = bad_img.operation {
+            p.image = "nginx:latest".to_string();
+        }
+        assert_eq!(
+            bad_img.validate(),
+            Err(ValidationError::InvalidContainerImage)
+        );
+    }
+
+    #[test]
+    fn test_mail_payload_validation_and_secret_redaction() {
+        let domain_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let node_id = Uuid::new_v4();
+        let mailbox_id = Uuid::new_v4();
+        let alias_id = Uuid::new_v4();
+
+        let valid = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::MailDomainApply(MailDomainApplyPayload {
+                domain_id,
+                tenant_id,
+                node_id,
+                domain: "example.com".to_string(),
+                revision: 1,
+                active: true,
+                dns_zone_id: None,
+                mailboxes: vec![MailMailboxSpec {
+                    mailbox_id,
+                    address: "alice@example.com".to_string(),
+                    local_part: "alice".to_string(),
+                    quota_bytes: 1024 * 1024 * 1024,
+                    active: true,
+                    password_hash: Some("$argon2id$v=19$m=19456,t=2,p=1$salt$hash".to_string()),
+                }],
+                aliases: vec![MailAliasSpec {
+                    alias_id,
+                    source: "support@example.com".to_string(),
+                    destinations: vec!["alice@example.com".to_string()],
+                    active: true,
+                }],
+                dkim: Some(MailDkimSpec {
+                    selector: "default".to_string(),
+                    enabled: true,
+                    dns_zone_id: None,
+                    txt_record: Some(
+                        "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A".to_string(),
+                    ),
+                }),
+            }),
+        };
+        assert!(valid.validate().is_ok());
+
+        let debug_str = format!("{:?}", valid);
+        assert!(!debug_str.contains("salt$hash"));
+        assert!(debug_str.contains("[REDACTED]"));
+
+        let bad_addr = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::MailDomainApply(MailDomainApplyPayload {
+                domain_id,
+                tenant_id,
+                node_id,
+                domain: "example.com".to_string(),
+                revision: 1,
+                active: true,
+                dns_zone_id: None,
+                mailboxes: vec![MailMailboxSpec {
+                    mailbox_id,
+                    address: "../bad@example.com".to_string(),
+                    local_part: "../bad".to_string(),
+                    quota_bytes: 0,
+                    active: true,
+                    password_hash: None,
+                }],
+                aliases: vec![],
+                dkim: None,
+            }),
+        };
+        assert_eq!(
+            bad_addr.validate(),
+            Err(ValidationError::InvalidMailAddress)
+        );
+
+        let bad_selector = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::MailDkimApply(MailDkimApplyPayload {
+                domain_id,
+                tenant_id,
+                node_id,
+                domain: "example.com".to_string(),
+                revision: 1,
+                selector: "bad.selector!".to_string(),
+                enabled: true,
+                dns_zone_id: None,
+                rotate: false,
+            }),
+        };
+        assert_eq!(
+            bad_selector.validate(),
+            Err(ValidationError::InvalidDkimSelector)
         );
     }
 }
