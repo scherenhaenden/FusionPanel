@@ -6,6 +6,7 @@ pub mod container_driver;
 pub mod cron_driver;
 pub mod daemon;
 pub mod database_driver;
+pub mod deploy_driver;
 pub mod dns_driver;
 pub mod executor;
 pub mod files;
