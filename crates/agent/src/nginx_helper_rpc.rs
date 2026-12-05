@@ -480,7 +480,9 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::ContainerDelete(_)
         | Operation::MailDomainApply(_)
         | Operation::MailDomainDelete(_)
-        | Operation::MailDkimApply(_) => {
+        | Operation::MailDkimApply(_)
+        | Operation::DeploymentPromote(_)
+        | Operation::DeploymentRollback(_) => {
             return error_response(
                 request_id,
                 "unsupported_operation",
