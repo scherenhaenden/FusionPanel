@@ -32,7 +32,10 @@ pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
     MailOperationReservation, MailResourceState, MailboxRecord,
 };
-pub use security::{ApiTokenRecord, AuditLogEntry, SecurityRuleRecord, UserMfaRecord};
+pub use security::{
+    ApiTokenRecord, AuditLogEntry, SecretRotationRecord, SecurityPolicyRevisionRecord,
+    SecurityRuleRecord, UserMfaRecord,
+};
 
 pub use databases::{
     DatabaseEngine, DatabaseOperation, DatabaseOperationReservation, DatabaseRecord, DatabaseState,
@@ -784,6 +787,40 @@ impl ControlStore {
             }
             tx.pragma_update(None, "user_version", 16)?;
         }
+        if user_version < 17 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS security_policy_revisions (
+                    revision_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    revision_number INTEGER NOT NULL,
+                    rules_json TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('preview', 'pending_confirm', 'confirmed', 'rolled_back', 'failed')),
+                    confirm_deadline TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, node_id, revision_number)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sec_policy_tenant_node ON security_policy_revisions (tenant_id, node_id);
+                CREATE TABLE IF NOT EXISTS secret_rotations (
+                    rotation_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    secret_scope TEXT NOT NULL,
+                    target_name TEXT NOT NULL,
+                    recovery_point_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('rotating', 'completed', 'rolled_back', 'failed')),
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_secret_rotations_tenant ON secret_rotations (tenant_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 17)?;
+        }
 
         tx.commit()?;
         Ok(())
@@ -1499,7 +1536,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 16);
+            assert_eq!(user_version, 17);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1559,7 +1596,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 16);
+        assert_eq!(user_version, 17);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

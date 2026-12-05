@@ -485,7 +485,10 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::DeploymentRollback(_)
         | Operation::WordPressInstall(_)
         | Operation::WordPressUpdate(_)
-        | Operation::WordPressDelete(_) => {
+        | Operation::WordPressDelete(_)
+        | Operation::SecurityPolicyApply(_)
+        | Operation::SecurityPolicyRollback(_)
+        | Operation::SecretRotate(_) => {
             return error_response(
                 request_id,
                 "unsupported_operation",
