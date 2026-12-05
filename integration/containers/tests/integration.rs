@@ -69,6 +69,7 @@ async fn setup_app() -> (axum::Router, Arc<SqliteContainerStore>, Arc<PortAlloca
 }
 
 #[tokio::test]
+#[ignore = "Pre-existing real-Docker test; real lifecycle E2E is covered by tests/e2e/containers"]
 async fn test_docker_lifecycle_real_integration() {
     let (app, _store, _) = setup_app().await;
 
