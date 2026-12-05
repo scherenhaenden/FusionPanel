@@ -632,6 +632,7 @@ async fn complete_job(
     super::deployments::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::mail::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::wordpress::record_completion(&state, &completed, request.result.as_ref()).await?;
+    super::migrations::record_completion(&state, &completed, request.result.as_ref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
