@@ -10,6 +10,7 @@ mod backups;
 mod containers;
 mod cron;
 mod databases;
+mod deployments;
 mod dns;
 mod mail;
 mod security;
@@ -31,6 +32,11 @@ pub use security::{ApiTokenRecord, AuditLogEntry, SecurityRuleRecord, UserMfaRec
 pub use databases::{
     DatabaseEngine, DatabaseOperation, DatabaseOperationReservation, DatabaseRecord, DatabaseState,
     DatabaseUserRecord, DatabaseUserState,
+};
+pub use deployments::{
+    DeploymentOperation, DeploymentOperationReservation, DeploymentProjectRecord,
+    DeploymentProjectState, DeploymentRevisionRecord, DeploymentRevisionState,
+    NewDeploymentProjectSpec, PromoteDeploymentSpec,
 };
 pub use dns::{
     DnsOperation, DnsOperationReservation, DnsRecordEntry, DnsRecordMutation, DnsZoneRecord,
@@ -602,6 +608,67 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 12)?;
+        }
+
+        if user_version < 13 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS deployment_projects (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    site_id TEXT,
+                    domain TEXT,
+                    container_port INTEGER NOT NULL,
+                    health_path TEXT NOT NULL,
+                    active_revision_id TEXT,
+                    active_revision_number INTEGER,
+                    active_host_port INTEGER,
+                    previous_revision_id TEXT,
+                    previous_revision_number INTEGER,
+                    state TEXT NOT NULL CHECK (state IN ('idle', 'promoting', 'rolling_back', 'ready', 'failed', 'uncertain')),
+                    pending_job_id TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_deployment_projects_tenant ON deployment_projects (tenant_id);
+                CREATE TABLE IF NOT EXISTS deployment_revisions (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    revision_number INTEGER NOT NULL,
+                    image_digest TEXT NOT NULL,
+                    source_ref TEXT,
+                    source_commit TEXT,
+                    env_json TEXT NOT NULL,
+                    cpu_millicores INTEGER NOT NULL,
+                    memory_bytes INTEGER NOT NULL,
+                    host_port INTEGER,
+                    container_name TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued', 'staging', 'active', 'retained', 'failed', 'rolled_back', 'uncertain')),
+                    job_id TEXT,
+                    error_text TEXT,
+                    created_at TEXT NOT NULL,
+                    promoted_at TEXT,
+                    UNIQUE (project_id, revision_number)
+                );
+                CREATE INDEX IF NOT EXISTS idx_deployment_revisions_project ON deployment_revisions (project_id);
+                CREATE TABLE IF NOT EXISTS deployment_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    revision_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    job_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 13)?;
         }
 
         tx.commit()?;
