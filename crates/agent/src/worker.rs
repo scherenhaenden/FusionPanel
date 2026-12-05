@@ -9,6 +9,9 @@ use crate::mail_driver::{
     execute_mail_dkim_apply, execute_mail_domain_apply, execute_mail_domain_delete,
 };
 use crate::metrics::{MetricsCollector, SystemMetrics};
+use crate::migration_driver::{
+    execute_migration_cutover, execute_migration_rollback, execute_migration_stage,
+};
 use crate::nginx_helper_rpc::NginxHelperClient;
 use crate::security_driver::{
     execute_secret_rotate, execute_security_policy_apply, execute_security_policy_rollback,
@@ -436,6 +439,9 @@ enum TypedOperation {
     SecurityPolicyApply(Box<fusionpanel_agent_protocol::SecurityPolicyApplyPayload>),
     SecurityPolicyRollback(Box<fusionpanel_agent_protocol::SecurityPolicyRollbackPayload>),
     SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
+    MigrationStage(Box<fusionpanel_agent_protocol::MigrationStagePayload>),
+    MigrationCutover(Box<fusionpanel_agent_protocol::MigrationCutoverPayload>),
+    MigrationRollback(Box<fusionpanel_agent_protocol::MigrationRollbackPayload>),
 }
 
 #[derive(Debug)]
@@ -1125,6 +1131,48 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::MigrationStage(payload)) => {
+                match execute_migration_stage(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.stage completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::MigrationCutover(payload)) => {
+                match execute_migration_cutover(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.cutover completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::MigrationRollback(payload)) => {
+                match execute_migration_rollback(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.rollback completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
             Ok(operation) => {
                 if let TypedOperation::TlsApply {
                     source:
@@ -1359,6 +1407,15 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::SecretRotate(payload) => {
             Ok(TypedOperation::SecretRotate(Box::new(payload)))
         }
+        ProtocolOperation::MigrationStage(payload) => {
+            Ok(TypedOperation::MigrationStage(Box::new(payload)))
+        }
+        ProtocolOperation::MigrationCutover(payload) => {
+            Ok(TypedOperation::MigrationCutover(Box::new(payload)))
+        }
+        ProtocolOperation::MigrationRollback(payload) => {
+            Ok(TypedOperation::MigrationRollback(Box::new(payload)))
+        }
     }
 }
 
@@ -1457,7 +1514,10 @@ fn execute_operation(
         | TypedOperation::WordPressDelete(_)
         | TypedOperation::SecurityPolicyApply(_)
         | TypedOperation::SecurityPolicyRollback(_)
-        | TypedOperation::SecretRotate(_) => {
+        | TypedOperation::SecretRotate(_)
+        | TypedOperation::MigrationStage(_)
+        | TypedOperation::MigrationCutover(_)
+        | TypedOperation::MigrationRollback(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }

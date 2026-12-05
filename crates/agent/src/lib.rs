@@ -13,6 +13,7 @@ pub mod files;
 pub mod heartbeat;
 pub mod mail_driver;
 pub mod metrics;
+pub mod migration_driver;
 pub mod mode;
 pub mod nginx_helper_rpc;
 pub mod protocol;

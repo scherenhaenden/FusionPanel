@@ -12,6 +12,7 @@ mod dns;
 mod files;
 mod mail;
 mod metrics;
+mod migrations;
 mod node_jobs;
 mod websites;
 mod wordpress;
@@ -287,6 +288,7 @@ fn app(state: AppState) -> Router {
         .merge(containers::routes())
         .merge(deployments::routes())
         .merge(wordpress::routes())
+        .merge(migrations::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())
