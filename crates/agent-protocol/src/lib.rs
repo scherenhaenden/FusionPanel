@@ -68,6 +68,10 @@ pub enum Operation {
     MailDomainDelete(MailDomainDeletePayload),
     #[serde(rename = "mail.dkim.apply")]
     MailDkimApply(MailDkimApplyPayload),
+    #[serde(rename = "deployment.promote")]
+    DeploymentPromote(DeploymentPromotePayload),
+    #[serde(rename = "deployment.rollback")]
+    DeploymentRollback(DeploymentRollbackPayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -572,6 +576,120 @@ pub struct MailOperationResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct DeploymentPromotePayload {
+    pub project_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub revision_id: Uuid,
+    pub revision_number: u64,
+    pub project_name: String,
+    pub container_name: String,
+    pub image_digest: String,
+    pub container_port: u16,
+    #[serde(default = "default_health_path")]
+    pub health_path: String,
+    pub resources: ContainerResourceLimits,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_revision_number: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_container_name: Option<String>,
+}
+
+fn default_health_path() -> String {
+    "/".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeploymentRollbackPayload {
+    pub project_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub target_revision_id: Uuid,
+    pub target_revision_number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_revision_number: Option<u64>,
+    pub project_name: String,
+    pub container_name: String,
+    pub image_digest: String,
+    pub container_port: u16,
+    #[serde(default = "default_health_path")]
+    pub health_path: String,
+    pub resources: ContainerResourceLimits,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_domain: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeploymentOperationResult {
+    pub project_id: Uuid,
+    pub revision_id: Uuid,
+    pub revision_number: u64,
+    pub active_container_name: String,
+    pub active_host_port: u16,
+    pub image_digest: String,
+    pub route_switched: bool,
+    pub previous_retained: bool,
+    #[serde(default)]
+    pub uncertain: bool,
+}
+
+fn validate_deployment_fields(
+    image_digest: &str,
+    container_port: u16,
+    container_name: &str,
+    health_path: &str,
+) -> Result<(), ValidationError> {
+    if !valid_pinned_image_ref(image_digest) {
+        return Err(ValidationError::InvalidContainerImage);
+    }
+    if container_port == 0 {
+        return Err(ValidationError::InvalidContainerPorts);
+    }
+    if container_name.is_empty() || container_name.len() > 63 {
+        return Err(ValidationError::InvalidContainerName);
+    }
+    if !health_path.starts_with('/') || health_path.contains(' ') {
+        return Err(ValidationError::InvalidUpstreamUrl);
+    }
+    Ok(())
+}
+
+impl DeploymentPromotePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        validate_deployment_fields(
+            &self.image_digest,
+            self.container_port,
+            &self.container_name,
+            &self.health_path,
+        )
+    }
+}
+
+impl DeploymentRollbackPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        validate_deployment_fields(
+            &self.image_digest,
+            self.container_port,
+            &self.container_name,
+            &self.health_path,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Response {
     pub version: u32,
     pub request_id: Uuid,
@@ -665,6 +783,8 @@ impl Request {
             Operation::MailDomainApply(payload) => payload.validate(),
             Operation::MailDomainDelete(payload) => payload.validate(),
             Operation::MailDkimApply(payload) => payload.validate(),
+            Operation::DeploymentPromote(payload) => payload.validate(),
+            Operation::DeploymentRollback(payload) => payload.validate(),
         }
     }
 }

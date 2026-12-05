@@ -3,6 +3,7 @@
 use crate::backup_driver::{execute_backup_create, execute_backup_restore};
 use crate::cron_driver::{execute_cron_apply, execute_cron_delete, execute_cron_run_now};
 use crate::database_driver::{DatabaseDriver, RealDatabaseDriver};
+use crate::deploy_driver::{execute_deployment_promote, execute_deployment_rollback};
 use crate::dns_driver::{execute_dns_probe, execute_dns_zone_apply, execute_dns_zone_delete};
 use crate::mail_driver::{
     execute_mail_dkim_apply, execute_mail_domain_apply, execute_mail_domain_delete,
@@ -421,6 +422,8 @@ enum TypedOperation {
     MailDomainApply(Box<fusionpanel_agent_protocol::MailDomainApplyPayload>),
     MailDomainDelete(fusionpanel_agent_protocol::MailDomainDeletePayload),
     MailDkimApply(fusionpanel_agent_protocol::MailDkimApplyPayload),
+    DeploymentPromote(Box<fusionpanel_agent_protocol::DeploymentPromotePayload>),
+    DeploymentRollback(Box<fusionpanel_agent_protocol::DeploymentRollbackPayload>),
 }
 
 #[derive(Debug)]
@@ -905,6 +908,68 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::DeploymentPromote(payload)) => {
+                for val in payload.env.values().filter(|s| !s.is_empty()) {
+                    extra_secrets.push(val.clone());
+                }
+                match execute_deployment_promote(&node.node_id.to_string(), &payload).await {
+                    Ok(dep_res) => {
+                        let result_val = serde_json::to_value(&dep_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "deployment.promote completed for {} (rev {})",
+                                payload.project_name, payload.revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        eprintln!(
+                            "deployment.promote failed for {} (rev {}): {safe_err}",
+                            payload.project_name, payload.revision_number
+                        );
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::DeploymentRollback(payload)) => {
+                for val in payload.env.values().filter(|s| !s.is_empty()) {
+                    extra_secrets.push(val.clone());
+                }
+                match execute_deployment_rollback(&node.node_id.to_string(), &payload).await {
+                    Ok(dep_res) => {
+                        let result_val = serde_json::to_value(&dep_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "deployment.rollback completed for {} (rev {})",
+                                payload.project_name, payload.target_revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        eprintln!(
+                            "deployment.rollback failed for {} (rev {}): {safe_err}",
+                            payload.project_name, payload.target_revision_number
+                        );
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
             Ok(operation) => {
                 if let TypedOperation::TlsApply {
                     source:
@@ -1117,6 +1182,12 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             Ok(TypedOperation::MailDomainDelete(payload))
         }
         ProtocolOperation::MailDkimApply(payload) => Ok(TypedOperation::MailDkimApply(payload)),
+        ProtocolOperation::DeploymentPromote(payload) => {
+            Ok(TypedOperation::DeploymentPromote(Box::new(payload)))
+        }
+        ProtocolOperation::DeploymentRollback(payload) => {
+            Ok(TypedOperation::DeploymentRollback(Box::new(payload)))
+        }
     }
 }
 
@@ -1207,7 +1278,9 @@ fn execute_operation(
         | TypedOperation::ContainerDelete(_)
         | TypedOperation::MailDomainApply(_)
         | TypedOperation::MailDomainDelete(_)
-        | TypedOperation::MailDkimApply(_) => {
+        | TypedOperation::MailDkimApply(_)
+        | TypedOperation::DeploymentPromote(_)
+        | TypedOperation::DeploymentRollback(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }
