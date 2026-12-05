@@ -89,10 +89,16 @@ impl UpdateVmEvidenceBundle {
             issues.push("schema_version must not be empty".to_string());
         }
         if !is_valid_git_sha(&self.head_sha) {
-            issues.push(format!("head_sha is not a valid hex SHA: {}", self.head_sha));
+            issues.push(format!(
+                "head_sha is not a valid hex SHA: {}",
+                self.head_sha
+            ));
         }
         if !is_valid_git_sha(&self.base_sha) {
-            issues.push(format!("base_sha is not a valid hex SHA: {}", self.base_sha));
+            issues.push(format!(
+                "base_sha is not a valid hex SHA: {}",
+                self.base_sha
+            ));
         }
 
         validate_artifact("old_artifact", &self.old_artifact, &mut issues);
@@ -180,14 +186,13 @@ fn is_valid_git_sha(value: &str) -> bool {
 }
 
 fn is_valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn validate_artifact(
-    label: &str,
-    artifact: &ArtifactMetadata,
-    issues: &mut Vec<String>,
-) {
+fn validate_artifact(label: &str, artifact: &ArtifactMetadata, issues: &mut Vec<String>) {
     if artifact.version.trim().is_empty() {
         issues.push(format!("{label}.version must not be empty"));
     }

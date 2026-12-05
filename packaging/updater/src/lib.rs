@@ -3,7 +3,7 @@
 pub mod preflight;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use preflight::{validate_paths, PreflightError, PreflightRequest, run_preflight};
+use preflight::{run_preflight, validate_paths, PreflightError, PreflightRequest};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
