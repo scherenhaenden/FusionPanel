@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::path::{Component, Path, PathBuf};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -29,11 +29,11 @@ pub fn validate_chroot_path(path: &Path) -> Result<(), SftpChrootError> {
     if path_str.contains('\0') {
         return Err(SftpChrootError::PathTraversal);
     }
-    
+
     // Check if any component is a ParentDir (..) or if there's a symlink
     let mut current = PathBuf::new();
     current.push("/");
-    
+
     for component in path.components() {
         if component == Component::ParentDir {
             return Err(SftpChrootError::PathTraversal);
@@ -49,7 +49,7 @@ pub fn validate_chroot_path(path: &Path) -> Result<(), SftpChrootError> {
             }
         }
     }
-    
+
     Ok(())
 }
 
@@ -77,7 +77,7 @@ impl SftpChrootBuilder {
     pub fn validate(&self) -> Result<(), SftpChrootError> {
         validate_chroot_path(&self.chroot_dir)?;
         validate_chroot_path(&self.user_dir)?;
-        
+
         if !self.user_dir.starts_with(&self.chroot_dir) {
             return Err(SftpChrootError::PathTraversal);
         }
@@ -88,7 +88,7 @@ impl SftpChrootBuilder {
                 "Chroot directory must be owned by root".into(),
             ));
         }
-        
+
         // Check for 0755
         let mode = chroot_meta.mode() & 0o777;
         if mode & 0o022 != 0 {
@@ -96,15 +96,16 @@ impl SftpChrootBuilder {
                 "Chroot directory must not be group or world writable".into(),
             ));
         }
-        
+
         if self.user_dir.exists() {
             let user_meta = fs::metadata(&self.user_dir)?;
             if user_meta.uid() != self.expected_uid {
-                return Err(SftpChrootError::InvalidPermissions(
-                    format!("User directory must be owned by uid {}", self.expected_uid),
-                ));
+                return Err(SftpChrootError::InvalidPermissions(format!(
+                    "User directory must be owned by uid {}",
+                    self.expected_uid
+                )));
             }
-            
+
             // Check for user writable
             let user_mode = user_meta.mode() & 0o777;
             if user_mode & 0o200 == 0 {
@@ -113,7 +114,7 @@ impl SftpChrootBuilder {
                 ));
             }
         }
-        
+
         Ok(())
     }
 }
@@ -121,11 +122,8 @@ impl SftpChrootBuilder {
 /// Formats the sshd Match block for a user or group
 pub fn format_sshd_match_block(is_group: bool, name: &str, chroot_dir: Option<&str>) -> String {
     let match_type = if is_group { "Group" } else { "User" };
-    let chroot_directive = match chroot_dir {
-        Some(dir) => dir,
-        None => "%h", // default to user's home directory
-    };
-    
+    let chroot_directive = chroot_dir.unwrap_or("%h"); // default to user's home directory
+
     format!(
         "Match {} {}\n\
         \tChrootDirectory {}\n\

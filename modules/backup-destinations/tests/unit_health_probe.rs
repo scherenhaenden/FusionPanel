@@ -3,7 +3,6 @@
 use async_trait::async_trait;
 use backup_destinations::health_probe::{HealthProbe, HealthStatus};
 use backup_destinations::traits::{MockStorageBackend, StorageBackend, StorageError};
-use std::sync::{Arc, Mutex};
 
 #[tokio::test]
 async fn test_healthy_probe() {

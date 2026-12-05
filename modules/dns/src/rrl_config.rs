@@ -59,7 +59,10 @@ impl RrlConfig {
     pub fn generate(&self) -> String {
         let mut config = String::new();
         config.push_str("rate-limit {\n");
-        config.push_str(&format!("    responses-per-second {};\n", self.responses_per_second));
+        config.push_str(&format!(
+            "    responses-per-second {};\n",
+            self.responses_per_second
+        ));
 
         if let Some(window) = self.window {
             config.push_str(&format!("    window {};\n", window));

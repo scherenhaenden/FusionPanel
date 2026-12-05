@@ -25,11 +25,19 @@ pub struct SpkiPin(String);
 impl SpkiPin {
     pub fn new(pin: &str) -> Result<Self, DotError> {
         if !pin.starts_with("pin-sha256=") {
-            return Err(DotError::InvalidSpkiPin("Must start with pin-sha256=".to_string()));
+            return Err(DotError::InvalidSpkiPin(
+                "Must start with pin-sha256=".to_string(),
+            ));
         }
         let b64 = &pin["pin-sha256=".len()..];
-        if b64.is_empty() || !b64.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=') {
-            return Err(DotError::InvalidSpkiPin("Invalid base64 payload".to_string()));
+        if b64.is_empty()
+            || !b64
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+        {
+            return Err(DotError::InvalidSpkiPin(
+                "Invalid base64 payload".to_string(),
+            ));
         }
         Ok(SpkiPin(pin.to_string()))
     }
@@ -142,14 +150,20 @@ impl DotForwarderPolicy {
 
         match self.fallback_policy {
             FallbackPolicy::Strict => {
-                let hostnames: Vec<_> = self.endpoints.iter().filter_map(|e| e.tls_auth_name.as_ref()).map(|s| s.as_str()).collect();
+                let hostnames: Vec<_> = self
+                    .endpoints
+                    .iter()
+                    .filter_map(|e| e.tls_auth_name.as_ref())
+                    .map(|s| s.as_str())
+                    .collect();
                 if !hostnames.is_empty() {
                     // Extract unique hostnames
                     let mut unique = hostnames;
                     unique.dedup();
-                    config.push_str(&format!("    tls_servername {}\n", unique[0])); // Simply take the first for the snippet
+                    config.push_str(&format!("    tls_servername {}\n", unique[0]));
+                    // Simply take the first for the snippet
                 }
-            },
+            }
             FallbackPolicy::Opportunistic => {
                 config.push_str("    tls_servername ignore\n"); // opportunistic fallback
             }
@@ -190,9 +204,11 @@ impl DotForwarderPolicy {
                     }
                     config.push_str(&line);
                     config.push('\n');
-                },
+                }
                 Protocol::DoH => {
-                    return Err(DotError::UnsupportedProtocol("Unbound configuration snippet does not support DoH directly".into()));
+                    return Err(DotError::UnsupportedProtocol(
+                        "Unbound configuration snippet does not support DoH directly".into(),
+                    ));
                 }
             }
         }

@@ -26,10 +26,7 @@ fn test_cloudflare_sync_planner_create() {
 
     let actions = CloudflareSyncPlanner::plan(&local, &remote);
     assert_eq!(actions.len(), 1);
-    assert_eq!(
-        actions[0],
-        SyncAction::Create(local[0].clone())
-    );
+    assert_eq!(actions[0], SyncAction::Create(local[0].clone()));
 }
 
 #[test]
@@ -49,7 +46,9 @@ fn test_cloudflare_sync_planner_delete() {
     assert_eq!(actions.len(), 1);
     assert_eq!(
         actions[0],
-        SyncAction::Delete { id: "id1".to_string() }
+        SyncAction::Delete {
+            id: "id1".to_string()
+        }
     );
 }
 

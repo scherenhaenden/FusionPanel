@@ -30,7 +30,9 @@ pub fn parse_list_object_versions_xml(xml: &str) -> Result<Vec<ObjectVersion>, &
             }
             (None, Some(d)) => {
                 remaining = &remaining[d..];
-                let end = remaining.find("</DeleteMarker>").ok_or("Missing </DeleteMarker>")?;
+                let end = remaining
+                    .find("</DeleteMarker>")
+                    .ok_or("Missing </DeleteMarker>")?;
                 versions.push(parse_element(&remaining[..end + 15], true)?);
                 remaining = &remaining[end + 15..];
             }
@@ -42,7 +44,9 @@ pub fn parse_list_object_versions_xml(xml: &str) -> Result<Vec<ObjectVersion>, &
                     remaining = &remaining[end + 10..];
                 } else {
                     remaining = &remaining[d..];
-                    let end = remaining.find("</DeleteMarker>").ok_or("Missing </DeleteMarker>")?;
+                    let end = remaining
+                        .find("</DeleteMarker>")
+                        .ok_or("Missing </DeleteMarker>")?;
                     versions.push(parse_element(&remaining[..end + 15], true)?);
                     remaining = &remaining[end + 15..];
                 }
@@ -185,7 +189,10 @@ pub fn generate_delete_objects_payloads(targets: &[ObjectVersion]) -> Vec<String
         for t in chunk {
             xml.push_str("  <Object>\n");
             xml.push_str(&format!("    <Key>{}</Key>\n", escape_xml(&t.key)));
-            xml.push_str(&format!("    <VersionId>{}</VersionId>\n", escape_xml(&t.version_id)));
+            xml.push_str(&format!(
+                "    <VersionId>{}</VersionId>\n",
+                escape_xml(&t.version_id)
+            ));
             xml.push_str("  </Object>\n");
         }
         xml.push_str("</Delete>");

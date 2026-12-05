@@ -226,6 +226,7 @@ impl CatalogInstaller {
         Self
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn deploy_template(
         &self,
         template: &AppTemplate,
@@ -252,7 +253,7 @@ impl CatalogInstaller {
         // Allocate missing ports and secrets based on naming conventions
         let mut allocated = HashMap::new();
 
-        for (var_name, _var_def) in &template.variables {
+        for var_name in template.variables.keys() {
             if !final_values.contains_key::<String>(var_name) {
                 if var_name.contains("PORT") {
                     if let Some(p) = Self::allocate_port(10000, 20000, used_ports) {
@@ -430,12 +431,7 @@ impl CatalogInstaller {
     }
 
     pub fn allocate_port(min: u16, max: u16, used_ports: &[u16]) -> Option<u16> {
-        for port in min..=max {
-            if !used_ports.contains(&port) {
-                return Some(port);
-            }
-        }
-        None
+        (min..=max).find(|port| !used_ports.contains(port))
     }
 
     pub fn generate_password(length: usize) -> Result<String, std::io::Error> {

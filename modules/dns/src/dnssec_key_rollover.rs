@@ -71,13 +71,13 @@ impl DnssecRolloverPlanner {
 
     /// Validates a key phase transition
     pub fn validate_transition(from: KeyPhase, to: KeyPhase) -> Result<(), RolloverError> {
-        let valid = match (from, to) {
-            (KeyPhase::Generated, KeyPhase::Published) => true,
-            (KeyPhase::Published, KeyPhase::Active) => true,
-            (KeyPhase::Active, KeyPhase::Retired) => true,
-            (KeyPhase::Retired, KeyPhase::Dead) => true,
-            _ => false,
-        };
+        let valid = matches!(
+            (from, to),
+            (KeyPhase::Generated, KeyPhase::Published)
+                | (KeyPhase::Published, KeyPhase::Active)
+                | (KeyPhase::Active, KeyPhase::Retired)
+                | (KeyPhase::Retired, KeyPhase::Dead)
+        );
         if valid {
             Ok(())
         } else {
@@ -93,9 +93,13 @@ impl DnssecRolloverPlanner {
     ) -> Result<Vec<RolloverStep>, RolloverError> {
         match (key_type, method) {
             (KeyType::ZSK, RolloverMethod::PrePublish) => Ok(self.zsk_pre_publish_schedule()),
-            (KeyType::ZSK, RolloverMethod::DoubleSignature) => Ok(self.zsk_double_signature_schedule()),
+            (KeyType::ZSK, RolloverMethod::DoubleSignature) => {
+                Ok(self.zsk_double_signature_schedule())
+            }
             (KeyType::KSK, RolloverMethod::DoubleDS) => Ok(self.ksk_double_ds_schedule()),
-            (KeyType::KSK, RolloverMethod::DoubleSignature) => Ok(self.ksk_double_signature_schedule()),
+            (KeyType::KSK, RolloverMethod::DoubleSignature) => {
+                Ok(self.ksk_double_signature_schedule())
+            }
             (kt, m) => Err(RolloverError::UnsupportedMethod(m, kt)),
         }
     }

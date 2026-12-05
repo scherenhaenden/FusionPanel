@@ -118,6 +118,7 @@ fn test_reconcile() {
 }
 
 #[test]
+#[allow(clippy::vec_init_then_push)]
 fn test_prune() {
     let policy = RetentionPolicy {
         keep_daily: 2,

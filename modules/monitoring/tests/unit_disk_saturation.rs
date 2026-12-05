@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
+use monitoring::disk_saturation::{DiskSaturationMonitor, DiskStatsEntry};
 use std::time::Duration;
-use monitoring::disk_saturation::{DiskStatsEntry, DiskSaturationMonitor};
 
 #[test]
 fn test_parse_diskstats() {
@@ -46,11 +46,11 @@ fn test_evaluate_metrics_saturation() {
         device_name: "sda".to_string(),
         reads_completed: 150, // +50
         sectors_read: 300,
-        read_time_ms: 100, // +50
+        read_time_ms: 100,     // +50
         writes_completed: 150, // +50
         sectors_written: 300,
         write_time_ms: 100, // +50
-        io_time_ms: 1050, // +950ms IO time over 1000ms elapsed = 95%
+        io_time_ms: 1050,   // +950ms IO time over 1000ms elapsed = 95%
     };
 
     let metrics = monitor.evaluate_metrics(&prev, &curr, elapsed);
