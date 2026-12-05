@@ -18,7 +18,11 @@ mod tls;
 mod websites;
 mod wordpress;
 
-pub use backups::{BackupOperation, BackupOperationReservation, BackupRecord, BackupState};
+pub use backups::{
+    BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
+    BackupScheduleRecord, BackupScheduleRunRecord, BackupScheduleRunStatus, BackupState,
+    NewBackupScheduleSpec, TriggerScheduleSlotResult,
+};
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
     ContainerResourceSpec, ContainerState, NewContainerSpec,
@@ -716,6 +720,48 @@ impl ControlStore {
             )?;
             tx.pragma_update(None, "user_version", 14)?;
         }
+        if user_version < 15 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS backup_schedules (
+                    schedule_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    cron_expr TEXT NOT NULL,
+                    timezone TEXT NOT NULL,
+                    target_json TEXT NOT NULL,
+                    destination_kind TEXT NOT NULL,
+                    destination_summary TEXT NOT NULL,
+                    retention_count INTEGER NOT NULL,
+                    overlap_policy TEXT NOT NULL CHECK (overlap_policy IN ('skip', 'queue', 'cancel_previous')),
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_run_at TEXT,
+                    next_run_at TEXT,
+                    last_status TEXT NOT NULL DEFAULT 'idle' CHECK (last_status IN ('idle', 'running', 'succeeded', 'failed', 'skipped', 'cancelled')),
+                    last_error TEXT,
+                    active_job_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_backup_schedules_tenant ON backup_schedules (tenant_id);
+                CREATE TABLE IF NOT EXISTS backup_schedule_runs (
+                    run_id TEXT PRIMARY KEY,
+                    schedule_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    slot_key TEXT NOT NULL,
+                    backup_id TEXT,
+                    job_id TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'skipped', 'cancelled')),
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    error_text TEXT,
+                    UNIQUE (schedule_id, slot_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_backup_schedule_runs_schedule ON backup_schedule_runs (schedule_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 15)?;
+        }
 
         tx.commit()?;
         Ok(())
@@ -1388,7 +1434,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 14);
+            assert_eq!(user_version, 15);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1448,7 +1494,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 14);
+        assert_eq!(user_version, 15);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
