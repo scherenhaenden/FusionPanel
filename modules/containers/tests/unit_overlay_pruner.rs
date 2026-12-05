@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use containers::overlay_pruner::{OverlayPruner, PrunePlan};
+use containers::overlay_pruner::OverlayPruner;
 use std::collections::HashSet;
 use std::fs;
 use tempfile::tempdir;

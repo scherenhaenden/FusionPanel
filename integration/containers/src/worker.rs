@@ -106,7 +106,11 @@ impl ContainerWorkerService {
             Err(err) => return Err(ContainerWorkerError::StoreFailure(err.to_string())),
         }
 
-        match self.adapter.apply(spec, Some(tenant_id), desired_running).await {
+        match self
+            .adapter
+            .apply(spec, Some(tenant_id), desired_running)
+            .await
+        {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
                 if newly_recorded {

@@ -39,7 +39,9 @@ impl TrafficShaper {
 
         // Clear existing rules on the main interface
         cmds.push(TcCommand::new(vec!["qdisc", "del", "dev", iface, "root"]));
-        cmds.push(TcCommand::new(vec!["qdisc", "del", "dev", iface, "ingress"]));
+        cmds.push(TcCommand::new(vec![
+            "qdisc", "del", "dev", iface, "ingress",
+        ]));
 
         // --- Egress ---
         if let Some(egress) = &policy.egress {
@@ -52,8 +54,8 @@ impl TrafficShaper {
             let limit = format!("{}mbit", egress.limit_mbit);
             let burst = format!("{}mbit", egress.burst_mbit);
             cmds.push(TcCommand::new(vec![
-                "class", "add", "dev", iface, "parent", "1:", "classid", "1:11",
-                "htb", "rate", &limit, "ceil", &burst,
+                "class", "add", "dev", iface, "parent", "1:", "classid", "1:11", "htb", "rate",
+                &limit, "ceil", &burst,
             ]));
 
             // Leaf qdisc (fq_codel)
@@ -76,11 +78,15 @@ impl TrafficShaper {
 
             // Redirect traffic from ingress to IFB
             cmds.push(TcCommand::new(vec![
-                "filter", "add", "dev", iface, "parent", "ffff:", "protocol", "all", "u32", "match", "u32", "0", "0", "action", "mirred", "egress", "redirect", "dev", &ifb_dev,
+                "filter", "add", "dev", iface, "parent", "ffff:", "protocol", "all", "u32",
+                "match", "u32", "0", "0", "action", "mirred", "egress", "redirect", "dev",
+                &ifb_dev,
             ]));
 
             // Clear existing rules on IFB
-            cmds.push(TcCommand::new(vec!["qdisc", "del", "dev", &ifb_dev, "root"]));
+            cmds.push(TcCommand::new(vec![
+                "qdisc", "del", "dev", &ifb_dev, "root",
+            ]));
 
             // Root qdisc (HTB) on IFB
             cmds.push(TcCommand::new(vec![
@@ -91,8 +97,8 @@ impl TrafficShaper {
             let limit = format!("{}mbit", ingress.limit_mbit);
             let burst = format!("{}mbit", ingress.burst_mbit);
             cmds.push(TcCommand::new(vec![
-                "class", "add", "dev", &ifb_dev, "parent", "1:", "classid", "1:11",
-                "htb", "rate", &limit, "ceil", &burst,
+                "class", "add", "dev", &ifb_dev, "parent", "1:", "classid", "1:11", "htb", "rate",
+                &limit, "ceil", &burst,
             ]));
 
             // Leaf qdisc (fq_codel) on IFB

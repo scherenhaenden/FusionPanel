@@ -203,7 +203,11 @@ impl NodeDockerAdapter {
         format!("{hash:016x}")
     }
 
-    fn prepare_spec(&self, spec: &ContainerSpec, tenant_id: Option<&str>) -> (ContainerSpec, String) {
+    fn prepare_spec(
+        &self,
+        spec: &ContainerSpec,
+        tenant_id: Option<&str>,
+    ) -> (ContainerSpec, String) {
         let spec_hash = Self::compute_spec_hash(spec, tenant_id);
         let mut prepared = spec.clone();
         for (k, v) in self.ownership_labels(&spec.id, tenant_id, &spec_hash) {
@@ -309,7 +313,10 @@ impl NodeDockerAdapter {
         Ok(RemoveOutcome::Removed)
     }
 
-    pub async fn inspect_owned(&self, id: &ContainerId) -> Result<ContainerStatus, DockerAdapterError> {
+    pub async fn inspect_owned(
+        &self,
+        id: &ContainerId,
+    ) -> Result<ContainerStatus, DockerAdapterError> {
         self.require_owned(id).await
     }
 
@@ -367,7 +374,10 @@ impl NodeDockerAdapter {
 
     /// Reconciles all managed containers on this node against `desired`.
     /// Unmanaged or sentinel containers are never listed, modified, or deleted.
-    pub async fn reconcile(&self, desired: &[DesiredContainer]) -> Result<ReconcileReport, DockerAdapterError> {
+    pub async fn reconcile(
+        &self,
+        desired: &[DesiredContainer],
+    ) -> Result<ReconcileReport, DockerAdapterError> {
         let mut report = ReconcileReport::default();
         let desired_ids: BTreeSet<String> = desired
             .iter()
@@ -401,7 +411,9 @@ impl NodeDockerAdapter {
                 Err(DockerAdapterError::UnmanagedContainer(id)) => {
                     report.skipped_unmanaged.push(id);
                 }
-                Err(err) => report.errors.push((existing_id.to_string(), err.to_string())),
+                Err(err) => report
+                    .errors
+                    .push((existing_id.to_string(), err.to_string())),
             }
         }
 

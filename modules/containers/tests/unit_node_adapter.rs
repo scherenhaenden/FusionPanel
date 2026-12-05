@@ -30,7 +30,12 @@ struct MockDockerRunner {
 }
 
 impl MockDockerRunner {
-    fn insert_unmanaged(&self, name: &str, status: ContainerStatus, labels: BTreeMap<String, String>) {
+    fn insert_unmanaged(
+        &self,
+        name: &str,
+        status: ContainerStatus,
+        labels: BTreeMap<String, String>,
+    ) {
         self.state.lock().unwrap().containers.insert(
             name.to_string(),
             FakeContainer {
@@ -139,7 +144,9 @@ impl DockerCommandRunner for MockDockerRunner {
                     return Ok(DockerCommandOutput {
                         success: false,
                         stdout: String::new(),
-                        stderr: format!("Conflict. The container name \"/{name}\" is already in use"),
+                        stderr: format!(
+                            "Conflict. The container name \"/{name}\" is already in use"
+                        ),
                     });
                 }
                 state.containers.insert(
@@ -307,8 +314,14 @@ async fn apply_attaches_ownership_labels_and_retries_without_duplicates() {
         let state = runner.state.lock().unwrap();
         let c = state.containers.get("tenant1_web").unwrap();
         assert_eq!(c.status, ContainerStatus::Running);
-        assert_eq!(c.labels.get(LABEL_MANAGED).map(String::as_str), Some("true"));
-        assert_eq!(c.labels.get(LABEL_NODE_ID).map(String::as_str), Some("node-1"));
+        assert_eq!(
+            c.labels.get(LABEL_MANAGED).map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            c.labels.get(LABEL_NODE_ID).map(String::as_str),
+            Some("node-1")
+        );
         assert_eq!(
             c.labels.get(LABEL_CONTAINER_ID).map(String::as_str),
             Some("tenant1_web")
@@ -334,7 +347,10 @@ async fn apply_attaches_ownership_labels_and_retries_without_duplicates() {
         .iter()
         .filter(|cmd| cmd.first().map(String::as_str) == Some("create"))
         .count();
-    assert_eq!(create_count, 1, "retry must never create duplicate containers");
+    assert_eq!(
+        create_count, 1,
+        "retry must never create duplicate containers"
+    );
 }
 
 #[tokio::test]

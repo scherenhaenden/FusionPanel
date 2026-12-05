@@ -65,12 +65,7 @@ impl ContainerEngine for MockContainerEngine {
         id: &ContainerId,
     ) -> Result<ContainerStatus, containers::domain::DomainError> {
         self.inspect_calls.lock().unwrap().push(id.clone());
-        Ok(self
-            .status_to_return
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or(ContainerStatus::Created))
+        Ok((*self.status_to_return.lock().unwrap()).unwrap_or(ContainerStatus::Created))
     }
 }
 
@@ -160,7 +155,7 @@ fn get_mock_user(tenant_id: &str) -> AuthenticatedUser {
     let uid: UserId = UserId::new_v4();
     let tid: TenantId = uuid::Uuid::parse_str(tenant_id).unwrap().into();
     AuthenticatedUser {
-        user_id: uid.clone(),
+        user_id: uid,
         bindings: vec![RoleBinding {
             user_id: uid,
             role: identity::rbac::Role {
