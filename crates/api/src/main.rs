@@ -7,6 +7,7 @@ mod backups;
 mod containers;
 mod cron;
 mod databases;
+mod deployments;
 mod dns;
 mod files;
 mod mail;
@@ -283,6 +284,7 @@ fn app(state: AppState) -> Router {
         .merge(metrics::routes())
         .merge(cron::routes())
         .merge(containers::routes())
+        .merge(deployments::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())
