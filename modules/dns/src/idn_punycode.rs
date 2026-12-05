@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use thiserror::Error;
 use idna::domain_to_ascii;
 use idna::domain_to_unicode;
+use thiserror::Error;
 
 #[derive(Error, Debug, PartialEq)]
 pub enum IdnaError {
@@ -27,19 +27,23 @@ impl IdnaConverter {
         // We'll check if it mixes characters from different scripts.
         // For simplicity, we check if it mixes Cyrillic and Latin in the same domain.
         // (A more comprehensive check would use Unicode Script properties, but we can do a basic check).
-        let has_latin = domain.chars().any(|c| matches!(c, 'a'..='z' | 'A'..='Z'));
+        let has_latin = domain.chars().any(|c| c.is_ascii_alphabetic());
         // Cyrillic block is U+0400 to U+04FF and U+0500 to U+052F
-        let has_cyrillic = domain.chars().any(|c| (c >= '\u{0400}' && c <= '\u{04FF}') || (c >= '\u{0500}' && c <= '\u{052F}'));
+        let has_cyrillic = domain.chars().any(|c| {
+            ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{0500}'..='\u{052F}').contains(&c)
+        });
 
-        let has_greek = domain.chars().any(|c| c >= '\u{0370}' && c <= '\u{03FF}');
+        let has_greek = domain
+            .chars()
+            .any(|c| ('\u{0370}'..='\u{03FF}').contains(&c));
 
         if has_latin && (has_cyrillic || has_greek) {
             return Err(IdnaError::HomoglyphDetected);
         }
 
         // Convert to ASCII using idna
-        let ascii_domain = domain_to_ascii(domain)
-            .map_err(|e| IdnaError::ConversionError(format!("{:?}", e)))?;
+        let ascii_domain =
+            domain_to_ascii(domain).map_err(|e| IdnaError::ConversionError(format!("{:?}", e)))?;
 
         // Total domain length check (RFC 5890)
         // Root domain trailing dot is not always included in string length, but typically
@@ -72,7 +76,11 @@ impl IdnaConverter {
             // Punycode prefixes (xn--) are allowed to have hyphens at 3 and 4, but otherwise
             // RFC 5890 restricts them depending on IDNA. For general labels, hyphens at 3 and 4
             // are disallowed unless it's xn--.
-            if label.len() >= 4 && &label[2..4] == "--" && !label.starts_with("xn--") && !label.starts_with("XN--") {
+            if label.len() >= 4
+                && &label[2..4] == "--"
+                && !label.starts_with("xn--")
+                && !label.starts_with("XN--")
+            {
                 return Err(IdnaError::InvalidHyphenPlacement);
             }
         }

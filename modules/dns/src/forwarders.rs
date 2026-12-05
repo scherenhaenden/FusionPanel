@@ -47,7 +47,14 @@ impl BindForwarderConfig {
     }
 
     fn check_syntax_injection(s: &str) -> Result<(), ConfigError> {
-        if s.contains('{') || s.contains('}') || s.contains(';') || s.contains('"') || s.contains('\'') || s.contains('\n') || s.contains('\r') {
+        if s.contains('{')
+            || s.contains('}')
+            || s.contains(';')
+            || s.contains('"')
+            || s.contains('\'')
+            || s.contains('\n')
+            || s.contains('\r')
+        {
             return Err(ConfigError::SyntaxInjection);
         }
         Ok(())

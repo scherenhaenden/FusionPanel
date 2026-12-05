@@ -76,15 +76,14 @@ impl FromStr for Cidr {
 pub fn is_internal_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            v4.is_private() || 
-            v4.is_loopback() || 
-            // CGNAT 100.64.0.0/10
-            (u32::from(v4) & 0xFFC0_0000) == 0x6440_0000
+            v4.is_private()
+                || v4.is_loopback()
+                // CGNAT 100.64.0.0/10
+                || (u32::from(v4) & 0xFFC0_0000) == 0x6440_0000
         }
         IpAddr::V6(v6) => {
             // Unique Local Address (ULA) fc00::/7
-            (v6.segments()[0] & 0xfe00) == 0xfc00 ||
-            v6.is_loopback()
+            (v6.segments()[0] & 0xfe00) == 0xfc00 || v6.is_loopback()
         }
     }
 }
@@ -144,9 +143,11 @@ impl SplitHorizonResolver {
     }
 
     pub fn resolve(&self, client_ip: IpAddr, domain: &str) -> Option<Vec<IpAddr>> {
-        let matched_view = self.views.iter().find(|view| {
-            view.acls.iter().any(|acl| acl.contains(client_ip))
-        }).or(self.default_view.as_ref());
+        let matched_view = self
+            .views
+            .iter()
+            .find(|view| view.acls.iter().any(|acl| acl.contains(client_ip)))
+            .or(self.default_view.as_ref());
 
         let view = matched_view?;
 

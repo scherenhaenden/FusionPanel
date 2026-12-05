@@ -6,6 +6,7 @@
 // A blocked/unrun case is not a pass."
 
 #[test]
+#[allow(clippy::assertions_on_constants)]
 fn test_e2e_provisioning_flow() {
     println!("BLOCKED: Requires Node agent runtime capabilities (S26) to actually provision files and bind ports.");
 

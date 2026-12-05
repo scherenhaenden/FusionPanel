@@ -17,24 +17,22 @@ pub enum CaaError {
 pub struct CaaRecordFormatter;
 
 impl CaaRecordFormatter {
-    pub fn format(
-        domain: &str,
-        flags: u8,
-        tag: &str,
-        value: &str,
-    ) -> Result<String, CaaError> {
+    pub fn format(domain: &str, flags: u8, tag: &str, value: &str) -> Result<String, CaaError> {
         if flags != 0 && flags != 128 {
             return Err(CaaError::InvalidFlag(flags));
         }
 
         match tag {
             "issue" | "issuewild" => {
-                if let Err(_) = DomainName::parse(value) {
+                if DomainName::parse(value).is_err() {
                     return Err(CaaError::InvalidCaDomain(value.to_string()));
                 }
             }
             "iodef" => {
-                if !value.starts_with("mailto:") && !value.starts_with("https:") && !value.starts_with("http:") {
+                if !value.starts_with("mailto:")
+                    && !value.starts_with("https:")
+                    && !value.starts_with("http:")
+                {
                     return Err(CaaError::InvalidUri(value.to_string()));
                 }
             }

@@ -49,18 +49,18 @@ fn test_parse_list_object_versions_xml() {
 
     assert_eq!(versions[0].key, "file1.txt");
     assert_eq!(versions[0].version_id, "v1");
-    assert_eq!(versions[0].is_latest, true);
-    assert_eq!(versions[0].is_delete_marker, false);
+    assert!(versions[0].is_latest);
+    assert!(!versions[0].is_delete_marker);
 
     assert_eq!(versions[1].key, "file1.txt");
     assert_eq!(versions[1].version_id, "v2");
-    assert_eq!(versions[1].is_latest, false);
-    assert_eq!(versions[1].is_delete_marker, true);
+    assert!(!versions[1].is_latest);
+    assert!(versions[1].is_delete_marker);
 
     assert_eq!(versions[2].key, "test&amp;.txt");
     assert_eq!(versions[2].version_id, "v3");
-    assert_eq!(versions[2].is_latest, true);
-    assert_eq!(versions[2].is_delete_marker, false);
+    assert!(versions[2].is_latest);
+    assert!(!versions[2].is_delete_marker);
 }
 
 #[test]
@@ -137,12 +137,18 @@ fn test_identify_prune_targets() {
 
     assert_eq!(prune_targets.len(), 3);
 
-    let k1 = prune_targets.iter().find(|p| p.key == "file1" && p.version_id == "v1");
+    let k1 = prune_targets
+        .iter()
+        .find(|p| p.key == "file1" && p.version_id == "v1");
     assert!(k1.is_some());
-    let k1dm = prune_targets.iter().find(|p| p.key == "file1" && p.version_id == "v2");
+    let k1dm = prune_targets
+        .iter()
+        .find(|p| p.key == "file1" && p.version_id == "v2");
     assert!(k1dm.is_some());
 
-    let k3 = prune_targets.iter().find(|p| p.key == "file3" && p.version_id == "v1");
+    let k3 = prune_targets
+        .iter()
+        .find(|p| p.key == "file3" && p.version_id == "v1");
     assert!(k3.is_some());
 }
 
