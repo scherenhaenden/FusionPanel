@@ -467,4 +467,316 @@ mod tests {
         assert_eq!(store.list_security_rules(tenant_id).unwrap().len(), 1);
         assert!(store.delete_security_rule(tenant_id, rule.id).unwrap());
     }
+
+    #[test]
+    fn policy_revisions_enforce_expected_revision_and_secret_rotations_never_store_secrets() {
+        let mut store = ControlStore::new_in_memory().unwrap();
+        let tenant_id = Uuid::new_v4();
+        let node_id = Uuid::new_v4();
+
+        let rev1 = store
+            .create_security_policy_revision(
+                tenant_id,
+                node_id,
+                0,
+                serde_json::json!([{"port": 443, "protocol": "tcp", "source_cidr": "0.0.0.0/0", "action": "allow"}]),
+                "pending_confirm",
+                Some("2026-12-05T22:01:00Z"),
+                "2026-12-05T22:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(rev1.revision_number, 1);
+
+        // Stale expected_revision = 0 must conflict
+        let conflict = store.create_security_policy_revision(
+            tenant_id,
+            node_id,
+            0,
+            serde_json::json!([]),
+            "pending_confirm",
+            None,
+            "2026-12-05T22:00:05Z",
+        );
+        assert!(matches!(
+            conflict,
+            Err(StoreError::Conflict {
+                expected: 0,
+                actual: 1
+            })
+        ));
+
+        // Confirm rev1 -> confirmed
+        let confirmed = store
+            .transition_security_policy_revision(
+                rev1.revision_id,
+                tenant_id,
+                "confirmed",
+                None,
+                "2026-12-05T22:00:10Z",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(confirmed.state, "confirmed");
+
+        // Record secret rotation without raw secret
+        let rot = store
+            .create_secret_rotation(
+                tenant_id,
+                node_id,
+                "service_token",
+                "node-webhook",
+                Uuid::new_v4(),
+                "2026-12-05T22:00:20Z",
+            )
+            .unwrap();
+        assert_eq!(rot.state, "rotating");
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecurityPolicyRevisionRecord {
+    pub revision_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub revision_number: u64,
+    pub rules: serde_json::Value,
+    pub state: String,
+    pub confirm_deadline: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecretRotationRecord {
+    pub rotation_id: Uuid,
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub secret_scope: String,
+    pub target_name: String,
+    pub recovery_point_id: Uuid,
+    pub state: String,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl ControlStore {
+    pub fn list_security_policy_revisions(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<SecurityPolicyRevisionRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT revision_id, tenant_id, node_id, revision_number, rules_json, state, confirm_deadline, last_error, created_at, updated_at
+             FROM security_policy_revisions
+             WHERE tenant_id = ?1
+             ORDER BY revision_number DESC, created_at DESC LIMIT 50",
+        )?;
+        let rows = stmt.query_map([tenant_id.to_string()], |row| {
+            let rev_raw: String = row.get(0)?;
+            let ten_raw: String = row.get(1)?;
+            let node_raw: String = row.get(2)?;
+            let rev_num: i64 = row.get(3)?;
+            let rules_raw: String = row.get(4)?;
+            Ok(SecurityPolicyRevisionRecord {
+                revision_id: Uuid::parse_str(&rev_raw).unwrap_or_else(|_| Uuid::nil()),
+                tenant_id: Uuid::parse_str(&ten_raw).unwrap_or_else(|_| Uuid::nil()),
+                node_id: Uuid::parse_str(&node_raw).unwrap_or_else(|_| Uuid::nil()),
+                revision_number: u64::try_from(rev_num).unwrap_or(0),
+                rules: serde_json::from_str(&rules_raw).unwrap_or(serde_json::Value::Null),
+                state: row.get(5)?,
+                confirm_deadline: row.get(6)?,
+                last_error: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_security_policy_revision(
+        &mut self,
+        tenant_id: Uuid,
+        node_id: Uuid,
+        expected_revision: u64,
+        rules: serde_json::Value,
+        state: &str,
+        confirm_deadline: Option<&str>,
+        now: &str,
+    ) -> Result<SecurityPolicyRevisionRecord, StoreError> {
+        let tx = self.conn.transaction()?;
+        let current_rev_i64: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(revision_number), 0) FROM security_policy_revisions WHERE tenant_id = ?1 AND node_id = ?2",
+            params![tenant_id.to_string(), node_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let current_rev = u64::try_from(current_rev_i64).unwrap_or(0);
+        if current_rev != expected_revision {
+            return Err(StoreError::Conflict {
+                expected: expected_revision,
+                actual: current_rev,
+            });
+        }
+        let next_rev = current_rev + 1;
+        let revision_id = Uuid::new_v4();
+        let rules_json = serde_json::to_string(&rules)?;
+        tx.execute(
+            "INSERT INTO security_policy_revisions (
+                revision_id, tenant_id, node_id, revision_number, rules_json, state, confirm_deadline, last_error, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?8)",
+            params![
+                revision_id.to_string(),
+                tenant_id.to_string(),
+                node_id.to_string(),
+                i64::try_from(next_rev).unwrap_or(i64::MAX),
+                rules_json,
+                state,
+                confirm_deadline,
+                now,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(SecurityPolicyRevisionRecord {
+            revision_id,
+            tenant_id,
+            node_id,
+            revision_number: next_rev,
+            rules,
+            state: state.to_string(),
+            confirm_deadline: confirm_deadline.map(ToOwned::to_owned),
+            last_error: None,
+            created_at: now.to_string(),
+            updated_at: now.to_string(),
+        })
+    }
+
+    pub fn transition_security_policy_revision(
+        &mut self,
+        revision_id: Uuid,
+        tenant_id: Uuid,
+        new_state: &str,
+        last_error: Option<&str>,
+        now: &str,
+    ) -> Result<Option<SecurityPolicyRevisionRecord>, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE security_policy_revisions
+             SET state = ?1, last_error = ?2, updated_at = ?3
+             WHERE revision_id = ?4 AND tenant_id = ?5",
+            params![
+                new_state,
+                last_error,
+                now,
+                revision_id.to_string(),
+                tenant_id.to_string(),
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(self
+            .list_security_policy_revisions(tenant_id)?
+            .into_iter()
+            .find(|r| r.revision_id == revision_id))
+    }
+
+    pub fn list_secret_rotations(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<SecretRotationRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT rotation_id, tenant_id, node_id, secret_scope, target_name, recovery_point_id, state, last_error, created_at, updated_at
+             FROM secret_rotations
+             WHERE tenant_id = ?1
+             ORDER BY created_at DESC LIMIT 50",
+        )?;
+        let rows = stmt.query_map([tenant_id.to_string()], |row| {
+            let rot_raw: String = row.get(0)?;
+            let ten_raw: String = row.get(1)?;
+            let node_raw: String = row.get(2)?;
+            let rp_raw: String = row.get(5)?;
+            Ok(SecretRotationRecord {
+                rotation_id: Uuid::parse_str(&rot_raw).unwrap_or_else(|_| Uuid::nil()),
+                tenant_id: Uuid::parse_str(&ten_raw).unwrap_or_else(|_| Uuid::nil()),
+                node_id: Uuid::parse_str(&node_raw).unwrap_or_else(|_| Uuid::nil()),
+                secret_scope: row.get(3)?,
+                target_name: row.get(4)?,
+                recovery_point_id: Uuid::parse_str(&rp_raw).unwrap_or_else(|_| Uuid::nil()),
+                state: row.get(6)?,
+                last_error: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    pub fn create_secret_rotation(
+        &mut self,
+        tenant_id: Uuid,
+        node_id: Uuid,
+        secret_scope: &str,
+        target_name: &str,
+        recovery_point_id: Uuid,
+        now: &str,
+    ) -> Result<SecretRotationRecord, StoreError> {
+        let rotation_id = Uuid::new_v4();
+        self.conn.execute(
+            "INSERT INTO secret_rotations (
+                rotation_id, tenant_id, node_id, secret_scope, target_name, recovery_point_id, state, last_error, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'rotating', NULL, ?7, ?7)",
+            params![
+                rotation_id.to_string(),
+                tenant_id.to_string(),
+                node_id.to_string(),
+                secret_scope,
+                target_name,
+                recovery_point_id.to_string(),
+                now,
+            ],
+        )?;
+        Ok(SecretRotationRecord {
+            rotation_id,
+            tenant_id,
+            node_id,
+            secret_scope: secret_scope.to_string(),
+            target_name: target_name.to_string(),
+            recovery_point_id,
+            state: "rotating".to_string(),
+            last_error: None,
+            created_at: now.to_string(),
+            updated_at: now.to_string(),
+        })
+    }
+
+    pub fn complete_secret_rotation(
+        &mut self,
+        rotation_id: Uuid,
+        tenant_id: Uuid,
+        new_state: &str,
+        last_error: Option<&str>,
+        now: &str,
+    ) -> Result<Option<SecretRotationRecord>, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE secret_rotations
+             SET state = ?1, last_error = ?2, updated_at = ?3
+             WHERE rotation_id = ?4 AND tenant_id = ?5",
+            params![
+                new_state,
+                last_error,
+                now,
+                rotation_id.to_string(),
+                tenant_id.to_string(),
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(self
+            .list_secret_rotations(tenant_id)?
+            .into_iter()
+            .find(|r| r.rotation_id == rotation_id))
+    }
 }

@@ -7,20 +7,46 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod backups;
+mod containers;
 mod cron;
 mod databases;
+mod deployments;
 mod dns;
+mod mail;
+mod migrations;
 mod security;
 mod tls;
 mod websites;
+mod wordpress;
 
-pub use backups::{BackupOperation, BackupOperationReservation, BackupRecord, BackupState};
+pub use backups::{
+    BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
+    BackupScheduleRecord, BackupScheduleRunRecord, BackupScheduleRunStatus, BackupState,
+    NewBackupScheduleSpec, TriggerScheduleSlotResult,
+};
+pub use containers::{
+    ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
+    ContainerResourceSpec, ContainerState, NewContainerSpec,
+};
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
-pub use security::{ApiTokenRecord, AuditLogEntry, SecurityRuleRecord, UserMfaRecord};
+pub use mail::{
+    MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
+    MailOperationReservation, MailResourceState, MailboxRecord,
+};
+pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
+pub use security::{
+    ApiTokenRecord, AuditLogEntry, SecretRotationRecord, SecurityPolicyRevisionRecord,
+    SecurityRuleRecord, UserMfaRecord,
+};
 
 pub use databases::{
     DatabaseEngine, DatabaseOperation, DatabaseOperationReservation, DatabaseRecord, DatabaseState,
     DatabaseUserRecord, DatabaseUserState,
+};
+pub use deployments::{
+    DeploymentOperation, DeploymentOperationReservation, DeploymentProjectRecord,
+    DeploymentProjectState, DeploymentRevisionRecord, DeploymentRevisionState,
+    NewDeploymentProjectSpec, PromoteDeploymentSpec,
 };
 pub use dns::{
     DnsOperation, DnsOperationReservation, DnsRecordEntry, DnsRecordMutation, DnsZoneRecord,
@@ -32,6 +58,10 @@ pub use tls::{
 };
 pub use websites::{
     WebsiteOperation, WebsiteOperationReservation, WebsiteRecord, WebsiteSpec, WebsiteState,
+};
+pub use wordpress::{
+    NewWordPressInstallSpec, UpdateWordPressSpec, WordPressInstanceRecord, WordPressOperation,
+    WordPressReservation, WordPressState,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +87,10 @@ pub struct NodeRecord {
     pub name: String,
     pub created_at: String,
     pub last_heartbeat: String,
+    pub revoked: bool,
+    pub revoked_at: Option<String>,
+    pub eligible: bool,
+    pub scope: String,
 }
 
 #[derive(Debug, Error)]
@@ -83,6 +117,16 @@ pub enum StoreError {
     DatabaseConflict(String),
     #[error("Database operation is still in progress")]
     DatabaseOperationInProgress,
+    #[error("Container not found: {0}")]
+    ContainerNotFound(Uuid),
+    #[error("Container request conflicts with existing state: {0}")]
+    ContainerConflict(String),
+    #[error("Container operation is still in progress")]
+    ContainerOperationInProgress,
+    #[error("Mail request conflicts with existing state: {0}")]
+    MailConflict(String),
+    #[error("Mail operation is still in progress")]
+    MailOperationInProgress,
 }
 
 pub struct ControlStore {
@@ -444,6 +488,369 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 10)?;
         }
 
+        if user_version < 11 {
+            let has_nodes_table: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes')",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_nodes_table {
+                let has_nodes_tenant_id: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name = 'tenant_id')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if !has_nodes_tenant_id {
+                    tx.execute("ALTER TABLE nodes ADD COLUMN tenant_id TEXT", [])?;
+                }
+            }
+            tx.execute_batch(
+                r#"
+                CREATE TABLE mail_domains (
+                    domain_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    domain TEXT NOT NULL UNIQUE,
+                    dns_zone_id TEXT,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    state TEXT NOT NULL CHECK (state IN ('provisioning', 'ready', 'failed', 'deleting')),
+                    desired_revision INTEGER NOT NULL DEFAULT 1,
+                    queued_revision INTEGER,
+                    applied_revision INTEGER,
+                    failed_revision INTEGER,
+                    pending_job_id TEXT,
+                    last_error TEXT,
+                    operation_request_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX idx_mail_domains_tenant_id ON mail_domains (tenant_id);
+                CREATE INDEX idx_mail_domains_node_id ON mail_domains (node_id);
+
+                CREATE TABLE mail_mailboxes (
+                    mailbox_id TEXT PRIMARY KEY,
+                    domain_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    address TEXT NOT NULL UNIQUE,
+                    local_part TEXT NOT NULL,
+                    quota_bytes INTEGER NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX idx_mail_mailboxes_domain_id ON mail_mailboxes (domain_id);
+                CREATE INDEX idx_mail_mailboxes_tenant_id ON mail_mailboxes (tenant_id);
+
+                CREATE TABLE mail_aliases (
+                    alias_id TEXT PRIMARY KEY,
+                    domain_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    source TEXT NOT NULL UNIQUE,
+                    destinations_json TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX idx_mail_aliases_domain_id ON mail_aliases (domain_id);
+                CREATE INDEX idx_mail_aliases_tenant_id ON mail_aliases (tenant_id);
+
+                CREATE TABLE mail_dkim_keys (
+                    domain_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    selector TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    dns_zone_id TEXT,
+                    public_key_pem TEXT,
+                    txt_record TEXT,
+                    state TEXT NOT NULL CHECK (state IN ('provisioning', 'ready', 'failed', 'deleting')),
+                    queued_revision INTEGER,
+                    applied_revision INTEGER,
+                    failed_revision INTEGER,
+                    pending_job_id TEXT,
+                    last_error TEXT,
+                    operation_request_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX idx_mail_dkim_keys_tenant_id ON mail_dkim_keys (tenant_id);
+
+                CREATE TABLE mail_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK (operation IN ('mail.domain.apply', 'mail.domain.delete', 'mail.dkim.apply')),
+                    domain_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    job_id TEXT
+                );
+                CREATE INDEX idx_mail_operations_request_id ON mail_operations (request_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 11)?;
+        }
+
+        if user_version < 12 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS containers (
+                    container_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT,
+                    name TEXT NOT NULL,
+                    image TEXT NOT NULL,
+                    ports TEXT NOT NULL,
+                    resources TEXT NOT NULL,
+                    env TEXT NOT NULL,
+                    command TEXT NOT NULL,
+                    restart_policy TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('provisioning', 'starting', 'running', 'stopping', 'stopped', 'restarting', 'deleting', 'failed')),
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    operation_request_id TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_containers_tenant ON containers (tenant_id);
+                CREATE INDEX IF NOT EXISTS idx_containers_state ON containers (state);
+                CREATE TABLE IF NOT EXISTS container_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    container_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL UNIQUE,
+                    job_id TEXT,
+                    snapshot TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 12)?;
+        }
+
+        if user_version < 13 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS deployment_projects (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    site_id TEXT,
+                    domain TEXT,
+                    container_port INTEGER NOT NULL,
+                    health_path TEXT NOT NULL,
+                    active_revision_id TEXT,
+                    active_revision_number INTEGER,
+                    active_host_port INTEGER,
+                    previous_revision_id TEXT,
+                    previous_revision_number INTEGER,
+                    state TEXT NOT NULL CHECK (state IN ('idle', 'promoting', 'rolling_back', 'ready', 'failed', 'uncertain')),
+                    pending_job_id TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_deployment_projects_tenant ON deployment_projects (tenant_id);
+                CREATE TABLE IF NOT EXISTS deployment_revisions (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    revision_number INTEGER NOT NULL,
+                    image_digest TEXT NOT NULL,
+                    source_ref TEXT,
+                    source_commit TEXT,
+                    env_json TEXT NOT NULL,
+                    cpu_millicores INTEGER NOT NULL,
+                    memory_bytes INTEGER NOT NULL,
+                    host_port INTEGER,
+                    container_name TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued', 'staging', 'active', 'retained', 'failed', 'rolled_back', 'uncertain')),
+                    job_id TEXT,
+                    error_text TEXT,
+                    created_at TEXT NOT NULL,
+                    promoted_at TEXT,
+                    UNIQUE (project_id, revision_number)
+                );
+                CREATE INDEX IF NOT EXISTS idx_deployment_revisions_project ON deployment_revisions (project_id);
+                CREATE TABLE IF NOT EXISTS deployment_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    revision_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    job_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 13)?;
+        }
+        if user_version < 14 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS wordpress_instances (
+                    instance_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    site_id TEXT NOT NULL,
+                    database_id TEXT NOT NULL,
+                    domain TEXT NOT NULL COLLATE NOCASE,
+                    title TEXT NOT NULL,
+                    admin_user TEXT NOT NULL,
+                    admin_email TEXT NOT NULL,
+                    runtime_version TEXT NOT NULL,
+                    container_image TEXT NOT NULL,
+                    container_name TEXT NOT NULL,
+                    host_port INTEGER NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('provisioning', 'active', 'updating', 'restoring', 'failed', 'deleted')),
+                    last_restore_point_id TEXT,
+                    wp_admin_url TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    operation_request_id TEXT NOT NULL,
+                    job_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_wordpress_instances_tenant ON wordpress_instances (tenant_id);
+                CREATE INDEX IF NOT EXISTS idx_wordpress_instances_domain ON wordpress_instances (domain);
+                CREATE TABLE IF NOT EXISTS wordpress_operations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    instance_id TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK (operation IN ('install', 'update', 'delete')),
+                    job_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 14)?;
+        }
+        if user_version < 15 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS backup_schedules (
+                    schedule_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    cron_expr TEXT NOT NULL,
+                    timezone TEXT NOT NULL,
+                    target_json TEXT NOT NULL,
+                    destination_kind TEXT NOT NULL,
+                    destination_summary TEXT NOT NULL,
+                    retention_count INTEGER NOT NULL,
+                    overlap_policy TEXT NOT NULL CHECK (overlap_policy IN ('skip', 'queue', 'cancel_previous')),
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_run_at TEXT,
+                    next_run_at TEXT,
+                    last_status TEXT NOT NULL DEFAULT 'idle' CHECK (last_status IN ('idle', 'running', 'succeeded', 'failed', 'skipped', 'cancelled')),
+                    last_error TEXT,
+                    active_job_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_backup_schedules_tenant ON backup_schedules (tenant_id);
+                CREATE TABLE IF NOT EXISTS backup_schedule_runs (
+                    run_id TEXT PRIMARY KEY,
+                    schedule_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    slot_key TEXT NOT NULL,
+                    backup_id TEXT,
+                    job_id TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'skipped', 'cancelled')),
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    error_text TEXT,
+                    UNIQUE (schedule_id, slot_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_backup_schedule_runs_schedule ON backup_schedule_runs (schedule_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 15)?;
+        }
+        if user_version < 16 {
+            let has_nodes: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes')",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_nodes {
+                tx.execute_batch(
+                    r#"
+                    ALTER TABLE nodes ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE nodes ADD COLUMN revoked_at TEXT;
+                    ALTER TABLE nodes ADD COLUMN eligible INTEGER NOT NULL DEFAULT 1;
+                    ALTER TABLE nodes ADD COLUMN scope TEXT NOT NULL DEFAULT 'general';
+                    "#,
+                )?;
+            }
+            tx.pragma_update(None, "user_version", 16)?;
+        }
+        if user_version < 17 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS security_policy_revisions (
+                    revision_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    revision_number INTEGER NOT NULL,
+                    rules_json TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('preview', 'pending_confirm', 'confirmed', 'rolled_back', 'failed')),
+                    confirm_deadline TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, node_id, revision_number)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sec_policy_tenant_node ON security_policy_revisions (tenant_id, node_id);
+                CREATE TABLE IF NOT EXISTS secret_rotations (
+                    rotation_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    secret_scope TEXT NOT NULL,
+                    target_name TEXT NOT NULL,
+                    recovery_point_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('rotating', 'completed', 'rolled_back', 'failed')),
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_secret_rotations_tenant ON secret_rotations (tenant_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 17)?;
+        }
+        if user_version < 18 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS migration_plans (
+                    plan_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    source_profile TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    database_name TEXT NOT NULL,
+                    expected_sha256 TEXT NOT NULL,
+                    preflight_json TEXT NOT NULL,
+                    unsupported_count INTEGER NOT NULL DEFAULT 0,
+                    approved INTEGER NOT NULL DEFAULT 0,
+                    plan_revision INTEGER NOT NULL DEFAULT 1,
+                    state TEXT NOT NULL CHECK (state IN ('draft', 'approved', 'staging', 'staged', 'cutting_over', 'active', 'rolled_back', 'failed')),
+                    checkpoint TEXT NOT NULL,
+                    last_error TEXT,
+                    job_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_migration_plans_tenant ON migration_plans (tenant_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 18)?;
+        }
+
         tx.commit()?;
         Ok(())
     }
@@ -455,33 +862,46 @@ impl ControlStore {
         token_hash: &str,
         now: &str,
     ) -> Result<Uuid, StoreError> {
-        // Serialize lookup and insert/update so concurrent API instances using
-        // the same SQLite database cannot create duplicate rows for one name.
+        self.register_node_with_scope(proposed_node_id, name, token_hash, "general", now)
+    }
+
+    pub fn register_node_with_scope(
+        &mut self,
+        proposed_node_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scope: &str,
+        now: &str,
+    ) -> Result<Uuid, StoreError> {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing_id = tx
+        let existing: Option<(String, i64)> = tx
             .query_row(
-                "SELECT node_id FROM nodes WHERE name = ?1 ORDER BY created_at, node_id LIMIT 1",
+                "SELECT node_id, revoked FROM nodes WHERE name = ?1 ORDER BY created_at, node_id LIMIT 1",
                 [name],
-                |row| row.get::<_, String>(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
 
-        if let Some(existing_id) = existing_id {
+        if let Some((existing_id, revoked)) = existing {
+            if revoked != 0 {
+                return Err(StoreError::WebsiteConflict);
+            }
             let existing_id = Uuid::parse_str(&existing_id)
                 .map_err(|error| StoreError::Parse(error.to_string()))?;
             tx.execute(
-                "UPDATE nodes SET token_hash = ?1, last_heartbeat = ?2 WHERE node_id = ?3",
-                params![token_hash, now, existing_id.to_string()],
+                "UPDATE nodes SET token_hash = ?1, last_heartbeat = ?2, scope = ?3 WHERE node_id = ?4",
+                params![token_hash, now, scope, existing_id.to_string()],
             )?;
             tx.commit()?;
             return Ok(existing_id);
         }
 
         tx.execute(
-            "INSERT INTO nodes (node_id, name, token_hash, created_at, last_heartbeat) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![proposed_node_id.to_string(), name, token_hash, now],
+            "INSERT INTO nodes (node_id, name, token_hash, created_at, last_heartbeat, revoked, revoked_at, eligible, scope)
+             VALUES (?1, ?2, ?3, ?4, ?4, 0, NULL, 1, ?5)",
+            params![proposed_node_id.to_string(), name, token_hash, now, scope],
         )?;
         tx.commit()?;
         Ok(proposed_node_id)
@@ -489,7 +909,8 @@ impl ControlStore {
 
     pub fn list_nodes(&self) -> Result<Vec<NodeRecord>, StoreError> {
         let mut statement = self.conn.prepare(
-            "SELECT node_id, name, created_at, last_heartbeat FROM nodes ORDER BY created_at, node_id",
+            "SELECT node_id, name, created_at, last_heartbeat, revoked, revoked_at, eligible, scope
+             FROM nodes ORDER BY created_at, node_id",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -497,18 +918,26 @@ impl ControlStore {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, String>(7)?,
             ))
         })?;
 
         let mut nodes = Vec::new();
         for row in rows {
-            let (id, name, created_at, last_heartbeat) = row?;
+            let (id, name, created_at, last_heartbeat, revoked, revoked_at, eligible, scope) = row?;
             nodes.push(NodeRecord {
                 node_id: Uuid::parse_str(&id)
                     .map_err(|error| StoreError::Parse(error.to_string()))?,
                 name,
                 created_at,
                 last_heartbeat,
+                revoked: revoked != 0,
+                revoked_at,
+                eligible: eligible != 0,
+                scope,
             });
         }
         Ok(nodes)
@@ -518,17 +947,80 @@ impl ControlStore {
         Ok(self
             .conn
             .query_row(
-                "SELECT token_hash FROM nodes WHERE node_id = ?1",
+                "SELECT token_hash FROM nodes WHERE node_id = ?1 AND revoked = 0",
                 [node_id.to_string()],
                 |row| row.get(0),
             )
             .optional()?)
     }
 
+    pub fn revoke_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET revoked = 1, revoked_at = ?1, eligible = 0 WHERE node_id = ?2",
+            params![now, node_id.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn set_node_eligibility(
+        &mut self,
+        node_id: Uuid,
+        eligible: bool,
+        scope: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET eligible = ?1, scope = COALESCE(?2, scope) WHERE node_id = ?3 AND revoked = 0",
+            params![if eligible { 1 } else { 0 }, scope, node_id.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn node_exists(&self, node_id: Uuid) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE node_id = ?1)",
+            [node_id.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn touch_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
         let changed = self.conn.execute(
             "UPDATE nodes SET last_heartbeat = ?1 WHERE node_id = ?2",
             params![now, node_id.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Returns `None` if the node does not exist, `Some(None)` if global/shared,
+    /// or `Some(Some(tenant_id))` if bound to a specific tenant.
+    pub fn get_node_tenant(&self, node_id: Uuid) -> Result<Option<Option<Uuid>>, StoreError> {
+        let row: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT tenant_id FROM nodes WHERE node_id = ?1",
+                [node_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match row {
+            None => Ok(None),
+            Some(None) => Ok(Some(None)),
+            Some(Some(tid)) => {
+                let parsed =
+                    Uuid::parse_str(&tid).map_err(|error| StoreError::Parse(error.to_string()))?;
+                Ok(Some(Some(parsed)))
+            }
+        }
+    }
+
+    pub fn set_node_tenant(
+        &mut self,
+        node_id: Uuid,
+        tenant_id: Option<Uuid>,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2",
+            params![tenant_id.map(|t| t.to_string()), node_id.to_string()],
         )?;
         Ok(changed == 1)
     }
@@ -1073,7 +1565,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 10);
+            assert_eq!(user_version, 18);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1133,7 +1625,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 10);
+        assert_eq!(user_version, 18);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

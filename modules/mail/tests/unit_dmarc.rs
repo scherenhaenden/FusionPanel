@@ -2,7 +2,6 @@
 
 use mail::dmarc::*;
 use mail::dmarc::{check_alignment, evaluate_dmarc, is_subdomain_or_exact};
-use serde_json;
 
 #[test]
 fn test_is_subdomain_or_exact() {

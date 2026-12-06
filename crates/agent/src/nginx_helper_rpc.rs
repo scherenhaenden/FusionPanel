@@ -472,7 +472,26 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::DnsProbe(_)
         | Operation::CronApply(_)
         | Operation::CronDelete(_)
-        | Operation::CronRunNow(_) => {
+        | Operation::CronRunNow(_)
+        | Operation::ContainerApply(_)
+        | Operation::ContainerStart(_)
+        | Operation::ContainerStop(_)
+        | Operation::ContainerRestart(_)
+        | Operation::ContainerDelete(_)
+        | Operation::MailDomainApply(_)
+        | Operation::MailDomainDelete(_)
+        | Operation::MailDkimApply(_)
+        | Operation::DeploymentPromote(_)
+        | Operation::DeploymentRollback(_)
+        | Operation::WordPressInstall(_)
+        | Operation::WordPressUpdate(_)
+        | Operation::WordPressDelete(_)
+        | Operation::SecurityPolicyApply(_)
+        | Operation::SecurityPolicyRollback(_)
+        | Operation::SecretRotate(_)
+        | Operation::MigrationStage(_)
+        | Operation::MigrationCutover(_)
+        | Operation::MigrationRollback(_) => {
             return error_response(
                 request_id,
                 "unsupported_operation",

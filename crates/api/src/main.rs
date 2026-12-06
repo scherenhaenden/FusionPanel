@@ -4,13 +4,18 @@ mod admin;
 mod alerts;
 mod audit_mfa;
 mod backups;
+mod containers;
 mod cron;
 mod databases;
+mod deployments;
 mod dns;
 mod files;
+mod mail;
 mod metrics;
+mod migrations;
 mod node_jobs;
 mod websites;
+mod wordpress;
 
 use axum::{
     body::Body,
@@ -276,9 +281,14 @@ fn app(state: AppState) -> Router {
         .merge(databases::routes())
         .merge(backups::routes())
         .merge(dns::routes())
+        .merge(mail::routes())
         .merge(files::routes())
         .merge(metrics::routes())
         .merge(cron::routes())
+        .merge(containers::routes())
+        .merge(deployments::routes())
+        .merge(wordpress::routes())
+        .merge(migrations::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())

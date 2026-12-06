@@ -52,8 +52,13 @@ impl EphemeralStorageValidator {
         let mut total_tmpfs_requested = 0u64;
         let mut total_ephemeral_requested = 0u64;
 
-        let max_tmpfs_bytes = (self.host_config.total_memory_bytes as u128 * self.host_config.max_tmpfs_percentage as u128 / 100) as u64;
-        let available_ephemeral = self.host_config.total_ephemeral_storage_limit_bytes.saturating_sub(self.host_config.allocated_ephemeral_storage_bytes);
+        let max_tmpfs_bytes = (self.host_config.total_memory_bytes as u128
+            * self.host_config.max_tmpfs_percentage as u128
+            / 100) as u64;
+        let available_ephemeral = self
+            .host_config
+            .total_ephemeral_storage_limit_bytes
+            .saturating_sub(self.host_config.allocated_ephemeral_storage_bytes);
 
         for mount in mounts {
             match mount.mount_type {

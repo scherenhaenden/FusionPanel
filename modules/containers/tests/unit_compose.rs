@@ -246,7 +246,7 @@ services:
 "#;
 
     let env = HashMap::new();
-    let result = parse_and_validate_with_env(yaml, &env).expect("Should parse and validate");
+    let _result = parse_and_validate_with_env(yaml, &env).expect("Should parse and validate");
 
     // We don't have environment modeled in Service, but we just verify it doesn't fail parsing.
     // However, the test itself ensures no panic or error during parsing due to substitution logic
