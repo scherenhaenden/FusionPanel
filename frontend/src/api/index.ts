@@ -265,11 +265,92 @@ export interface CreateBackupRequest {
 
 export interface RestoreBackupRequest {
   destination?: BackupDestination;
+  target_database_name?: string;
+  target_document_root?: string;
+}
+
+export type BackupOverlapPolicy = 'skip' | 'queue' | 'cancel_previous';
+
+export interface BackupScheduleRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination_kind: string;
+  destination_summary: string;
+  retention_count: number;
+  overlap_policy: BackupOverlapPolicy;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_status: 'idle' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
+  last_error: string | null;
+  active_job_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBackupScheduleRequest {
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination: BackupDestination;
+  retention_count: number;
+  overlap_policy?: BackupOverlapPolicy;
 }
 
 export interface BackupOperationResponse {
   backup: BackupRecord;
   job: JobRecord;
+}
+
+export interface SecurityPolicyRevisionRecord {
+  revision_id: string;
+  tenant_id: string;
+  node_id: string;
+  revision_number: number;
+  rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+  state: 'preview' | 'pending_confirm' | 'confirmed' | 'rolled_back' | 'failed';
+  confirm_deadline: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecretRotationRecord {
+  rotation_id: string;
+  tenant_id: string;
+  node_id: string;
+  secret_scope: string;
+  target_name: string;
+  recovery_point_id: string;
+  state: 'rotating' | 'completed' | 'rolled_back' | 'failed';
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MigrationPlanRecord {
+  plan_id: string;
+  tenant_id: string;
+  node_id: string;
+  source_profile: string;
+  domain: string;
+  database_name: string;
+  expected_sha256: string;
+  preflight: Record<string, unknown>;
+  unsupported_count: number;
+  approved: boolean;
+  plan_revision: number;
+  state: string;
+  checkpoint: string;
+  last_error: string | null;
+  job_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type DnsZoneState = 'provisioning' | 'ready' | 'failed' | 'deleting';
@@ -337,6 +418,80 @@ export interface ProbeDnsRequest {
   expected_substring?: string;
 }
 
+export type ContainerState =
+  | 'creating'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'restarting'
+  | 'failed'
+  | 'deleting'
+  | 'unknown';
+
+export interface ContainerCatalogApp {
+  id: string;
+  name: string;
+  image: string;
+  description?: string;
+  default_port?: number | null;
+  pinned?: boolean;
+}
+
+export interface ContainerPortMapping {
+  host_port: number;
+  container_port: number;
+  protocol?: string;
+}
+
+export interface ContainerRecord {
+  id: string;
+  tenant_id?: string;
+  name: string;
+  app_id?: string | null;
+  image: string;
+  state: ContainerState;
+  status_text?: string | null;
+  ports?: Array<string | ContainerPortMapping>;
+  stale?: boolean;
+  status_updated_at?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateContainerRequest {
+  name: string;
+  app_id: string;
+  image?: string;
+  port?: number | null;
+}
+
+export interface ContainerOperationResponse {
+  container: ContainerRecord;
+  job?: JobRecord;
+}
+
+export interface ContainerLogEntry {
+  sequence?: number;
+  timestamp?: string;
+  stream?: 'stdout' | 'stderr' | 'system' | string;
+  text: string;
+}
+
+export interface ContainerLogsResponse {
+  logs: ContainerLogEntry[];
+  truncated?: boolean;
+}
+
+export const MAX_CONTAINER_LOG_LINES = 500;
+export const DEFAULT_CONTAINER_LOG_LINES = 200;
+
+export const clampContainerLogLimit = (limit: number): number => {
+  if (!Number.isFinite(limit) || limit <= 0) return DEFAULT_CONTAINER_LOG_LINES;
+  return Math.min(Math.floor(limit), MAX_CONTAINER_LOG_LINES);
+};
+
 export const createIdempotencyKey = (): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -344,6 +499,21 @@ export const createIdempotencyKey = (): string => {
 
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 };
+
+import type {
+  CreateDeploymentProjectRequest,
+  DeploymentOperationResponse,
+  DeploymentProjectRecord,
+  DeploymentRevisionRecord,
+  PromoteDeploymentRequest,
+} from '../types/deployments';
+import type {
+  InstallWordPressRequest,
+  UpdateWordPressRequest,
+  WordPressInstanceRecord,
+  WordPressOperationResponse,
+  WordPressVersionsResponse,
+} from '../types/wordpress';
 
 export const api = {
   getHealth: async (): Promise<HealthResponse> => {
@@ -828,6 +998,100 @@ export const api = {
     return response.data;
   },
 
+  // Containers
+  getContainerCatalog: async (): Promise<ContainerCatalogApp[]> => {
+    const response = await apiClient.get<{ apps: ContainerCatalogApp[] } | ContainerCatalogApp[]>(
+      '/v1/containers/catalog',
+    );
+    return Array.isArray(response.data) ? response.data : (response.data.apps ?? []);
+  },
+
+  getContainers: async (): Promise<ContainerRecord[]> => {
+    const response = await apiClient.get<{ containers: ContainerRecord[] } | ContainerRecord[]>(
+      '/v1/containers',
+    );
+    return Array.isArray(response.data) ? response.data : (response.data.containers ?? []);
+  },
+
+  createContainer: async (
+    data: CreateContainerRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      '/v1/containers',
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  startContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/start`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  stopContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/stop`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  restartContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/restart`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  removeContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<void> => {
+    await apiClient.delete(`/v1/containers/${encodeURIComponent(id)}`, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+
+  getContainerLogs: async (
+    id: string,
+    tail = DEFAULT_CONTAINER_LOG_LINES,
+  ): Promise<ContainerLogsResponse> => {
+    const boundedTail = clampContainerLogLimit(tail);
+    const response = await apiClient.get<ContainerLogsResponse | ContainerLogEntry[]>(
+      `/v1/containers/${encodeURIComponent(id)}/logs`,
+      { params: { tail: boundedTail } },
+    );
+    if (Array.isArray(response.data)) {
+      return {
+        logs: response.data.slice(-boundedTail),
+        truncated: response.data.length > boundedTail,
+      };
+    }
+    const entries = response.data.logs ?? [];
+    return {
+      logs: entries.slice(-boundedTail),
+      truncated: Boolean(response.data.truncated) || entries.length > boundedTail,
+    };
+  },
+
   // Mail
   getMailDomains: async (): Promise<MailDomainRecord[]> => {
     const response = await apiClient.get<{ domains: MailDomainRecord[] }>('/v1/mail/domains');
@@ -996,6 +1260,275 @@ export const api = {
       { headers: { 'Idempotency-Key': idempotencyKey } },
     );
     return response.data;
+  },
+
+  getDeploymentProjects: async (): Promise<DeploymentProjectRecord[]> => {
+    const response = await apiClient.get<{ projects: DeploymentProjectRecord[] }>('/v1/deployments');
+    return response.data.projects;
+  },
+
+  createDeploymentProject: async (
+    data: CreateDeploymentProjectRequest,
+  ): Promise<DeploymentProjectRecord> => {
+    const response = await apiClient.post<{ project: DeploymentProjectRecord }>(
+      '/v1/deployments',
+      data,
+    );
+    return response.data.project;
+  },
+
+  getDeploymentProject: async (
+    projectId: string,
+  ): Promise<{ project: DeploymentProjectRecord; revisions: DeploymentRevisionRecord[] }> => {
+    const response = await apiClient.get<{
+      project: DeploymentProjectRecord;
+      revisions: DeploymentRevisionRecord[];
+    }>(`/v1/deployments/${encodeURIComponent(projectId)}`);
+    return response.data;
+  },
+
+  promoteDeployment: async (
+    projectId: string,
+    data: PromoteDeploymentRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/promote`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  rollbackDeployment: async (
+    projectId: string,
+    targetRevisionId?: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/rollback`,
+      targetRevisionId ? { target_revision_id: targetRevisionId } : {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  listWordPressInstances: async (): Promise<WordPressInstanceRecord[]> => {
+    const response = await apiClient.get<{ instances: WordPressInstanceRecord[] }>('/v1/wordpress');
+    return response.data.instances ?? [];
+  },
+
+  getWordPressVersions: async (): Promise<WordPressVersionsResponse> => {
+    const response = await apiClient.get<WordPressVersionsResponse>('/v1/wordpress/versions');
+    return response.data;
+  },
+
+  installWordPress: async (
+    payload: InstallWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      '/v1/wordpress',
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  updateWordPress: async (
+    instanceId: string,
+    payload: UpdateWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}/update`,
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteWordPress: async (
+    instanceId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.delete<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  listBackupSchedules: async (): Promise<BackupScheduleRecord[]> => {
+    const response = await apiClient.get<{ schedules: BackupScheduleRecord[] }>(
+      '/v1/backups/schedules',
+    );
+    return response.data.schedules ?? [];
+  },
+
+  createBackupSchedule: async (
+    payload: CreateBackupScheduleRequest,
+  ): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      '/v1/backups/schedules',
+      payload,
+    );
+    return response.data.schedule;
+  },
+
+  triggerBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/trigger`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  cancelBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/cancel`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  deleteBackupSchedule: async (scheduleId: string): Promise<void> => {
+    await apiClient.delete(`/v1/backups/schedules/${encodeURIComponent(scheduleId)}`);
+  },
+
+  revokeNode: async (nodeId: string): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`, {});
+  },
+
+  setNodeEligibility: async (
+    nodeId: string,
+    eligible: boolean,
+    scope?: string,
+  ): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/eligibility`, {
+      eligible,
+      ...(scope ? { scope } : {}),
+    });
+  },
+
+  reconcileJob: async (
+    jobId: string,
+    reconciled: boolean,
+    retry: boolean,
+  ): Promise<JobRecord> => {
+    const response = await apiClient.post<{ job: JobRecord }>(
+      `/v1/jobs/${encodeURIComponent(jobId)}/reconcile`,
+      { reconciled, retry },
+    );
+    return response.data.job;
+  },
+
+  listSecurityPolicies: async (): Promise<SecurityPolicyRevisionRecord[]> => {
+    const response = await apiClient.get<{ revisions: SecurityPolicyRevisionRecord[] }>(
+      '/v1/security/policies',
+    );
+    return response.data.revisions ?? [];
+  },
+
+  applySecurityPolicy: async (payload: {
+    node_id: string;
+    expected_revision: number;
+    rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+    confirm_timeout_secs?: number;
+  }): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      '/v1/security/policies/apply',
+      payload,
+    );
+    return response.data.revision;
+  },
+
+  confirmSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/confirm`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  rollbackSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/rollback`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  listSecretRotations: async (): Promise<SecretRotationRecord[]> => {
+    const response = await apiClient.get<{ rotations: SecretRotationRecord[] }>(
+      '/v1/security/rotations',
+    );
+    return response.data.rotations ?? [];
+  },
+
+  rotateScopedSecret: async (payload: {
+    node_id: string;
+    secret_scope: string;
+    target_name: string;
+    new_secret: string;
+  }): Promise<SecretRotationRecord> => {
+    const response = await apiClient.post<{ rotation: SecretRotationRecord }>(
+      '/v1/security/rotations',
+      payload,
+    );
+    return response.data.rotation;
+  },
+
+  listMigrationPlans: async (): Promise<MigrationPlanRecord[]> => {
+    const response = await apiClient.get<{ plans: MigrationPlanRecord[] }>('/v1/migrations');
+    return response.data.plans ?? [];
+  },
+
+  createMigrationPlan: async (payload: {
+    source_profile: string;
+    domain: string;
+    database_name: string;
+    expected_sha256: string;
+    unsupported_count?: number;
+  }): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>('/v1/migrations', payload);
+    return response.data.plan;
+  },
+
+  approveMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/approve`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  stageMigrationPlan: async (
+    planId: string,
+    expectedRevision: number,
+    sourceArchivePath: string,
+  ): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/stage`,
+      { expected_revision: expectedRevision, source_archive_path: sourceArchivePath },
+    );
+    return response.data.plan;
+  },
+
+  cutoverMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/cutover`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  rollbackMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/rollback`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
   },
 };
 

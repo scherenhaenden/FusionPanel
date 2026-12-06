@@ -3,12 +3,22 @@
 use crate::backup_driver::{execute_backup_create, execute_backup_restore};
 use crate::cron_driver::{execute_cron_apply, execute_cron_delete, execute_cron_run_now};
 use crate::database_driver::{DatabaseDriver, RealDatabaseDriver};
+use crate::deploy_driver::{execute_deployment_promote, execute_deployment_rollback};
 use crate::dns_driver::{execute_dns_probe, execute_dns_zone_apply, execute_dns_zone_delete};
 use crate::mail_driver::{
     execute_mail_dkim_apply, execute_mail_domain_apply, execute_mail_domain_delete,
 };
 use crate::metrics::{MetricsCollector, SystemMetrics};
+use crate::migration_driver::{
+    execute_migration_cutover, execute_migration_rollback, execute_migration_stage,
+};
 use crate::nginx_helper_rpc::NginxHelperClient;
+use crate::security_driver::{
+    execute_secret_rotate, execute_security_policy_apply, execute_security_policy_rollback,
+};
+use crate::wordpress_driver::{
+    execute_wordpress_delete, execute_wordpress_install, execute_wordpress_update,
+};
 use fusionpanel_agent_protocol::{
     BackupCreatePayload, BackupDestination, BackupRestorePayload, DatabaseEngineKind,
     Operation as ProtocolOperation, Request as ProtocolRequest,
@@ -413,9 +423,25 @@ enum TypedOperation {
     CronApply(fusionpanel_agent_protocol::CronApplyPayload),
     CronDelete(fusionpanel_agent_protocol::CronDeletePayload),
     CronRunNow(fusionpanel_agent_protocol::CronRunNowPayload),
+    ContainerApply(Box<fusionpanel_agent_protocol::ContainerApplyPayload>),
+    ContainerStart(fusionpanel_agent_protocol::ContainerLifecyclePayload),
+    ContainerStop(fusionpanel_agent_protocol::ContainerLifecyclePayload),
+    ContainerRestart(fusionpanel_agent_protocol::ContainerLifecyclePayload),
+    ContainerDelete(fusionpanel_agent_protocol::ContainerDeletePayload),
     MailDomainApply(Box<fusionpanel_agent_protocol::MailDomainApplyPayload>),
     MailDomainDelete(fusionpanel_agent_protocol::MailDomainDeletePayload),
     MailDkimApply(fusionpanel_agent_protocol::MailDkimApplyPayload),
+    DeploymentPromote(Box<fusionpanel_agent_protocol::DeploymentPromotePayload>),
+    DeploymentRollback(Box<fusionpanel_agent_protocol::DeploymentRollbackPayload>),
+    WordPressInstall(Box<fusionpanel_agent_protocol::WordPressInstallPayload>),
+    WordPressUpdate(Box<fusionpanel_agent_protocol::WordPressUpdatePayload>),
+    WordPressDelete(fusionpanel_agent_protocol::WordPressDeletePayload),
+    SecurityPolicyApply(Box<fusionpanel_agent_protocol::SecurityPolicyApplyPayload>),
+    SecurityPolicyRollback(Box<fusionpanel_agent_protocol::SecurityPolicyRollbackPayload>),
+    SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
+    MigrationStage(Box<fusionpanel_agent_protocol::MigrationStagePayload>),
+    MigrationCutover(Box<fusionpanel_agent_protocol::MigrationCutoverPayload>),
+    MigrationRollback(Box<fusionpanel_agent_protocol::MigrationRollbackPayload>),
 }
 
 #[derive(Debug)]
@@ -780,6 +806,51 @@ impl AgentWorker {
                     OperationOutcome::failure("cron.run_now failed")
                 }
             },
+            Ok(TypedOperation::ContainerApply(payload)) => {
+                match execute_container_apply(&node.node_id, &payload).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(err) => {
+                        eprintln!("container.apply failed for {}: {err}", payload.name);
+                        OperationOutcome::failure("container.apply failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::ContainerStart(payload)) => {
+                match execute_container_lifecycle(&node.node_id, "start", &payload.name).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(err) => {
+                        eprintln!("container.start failed for {}: {err}", payload.name);
+                        OperationOutcome::failure("container.start failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::ContainerStop(payload)) => {
+                match execute_container_lifecycle(&node.node_id, "stop", &payload.name).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(err) => {
+                        eprintln!("container.stop failed for {}: {err}", payload.name);
+                        OperationOutcome::failure("container.stop failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::ContainerRestart(payload)) => {
+                match execute_container_lifecycle(&node.node_id, "restart", &payload.name).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(err) => {
+                        eprintln!("container.restart failed for {}: {err}", payload.name);
+                        OperationOutcome::failure("container.restart failed")
+                    }
+                }
+            }
+            Ok(TypedOperation::ContainerDelete(payload)) => {
+                match execute_container_lifecycle(&node.node_id, "delete", &payload.name).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(err) => {
+                        eprintln!("container.delete failed for {}: {err}", payload.name);
+                        OperationOutcome::failure("container.delete failed")
+                    }
+                }
+            }
             Ok(TypedOperation::MailDomainApply(payload)) => {
                 for mb in &payload.mailboxes {
                     if let Some(hash) = mb.password_hash.as_ref().filter(|s| !s.is_empty()) {
@@ -853,6 +924,253 @@ impl AgentWorker {
                         );
                         OperationOutcome::failure("mail.dkim.apply failed")
                     }
+                }
+            }
+            Ok(TypedOperation::DeploymentPromote(payload)) => {
+                for val in payload.env.values().filter(|s| !s.is_empty()) {
+                    extra_secrets.push(val.clone());
+                }
+                match execute_deployment_promote(&node.node_id.to_string(), &payload).await {
+                    Ok(dep_res) => {
+                        let result_val = serde_json::to_value(&dep_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "deployment.promote completed for {} (rev {})",
+                                payload.project_name, payload.revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        eprintln!(
+                            "deployment.promote failed for {} (rev {}): {safe_err}",
+                            payload.project_name, payload.revision_number
+                        );
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::DeploymentRollback(payload)) => {
+                for val in payload.env.values().filter(|s| !s.is_empty()) {
+                    extra_secrets.push(val.clone());
+                }
+                match execute_deployment_rollback(&node.node_id.to_string(), &payload).await {
+                    Ok(dep_res) => {
+                        let result_val = serde_json::to_value(&dep_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "deployment.rollback completed for {} (rev {})",
+                                payload.project_name, payload.target_revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        eprintln!(
+                            "deployment.rollback failed for {} (rev {}): {safe_err}",
+                            payload.project_name, payload.target_revision_number
+                        );
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::WordPressInstall(payload)) => {
+                if !payload.admin_password.is_empty() {
+                    extra_secrets.push(payload.admin_password.clone());
+                }
+                if !payload.db_password.is_empty() {
+                    extra_secrets.push(payload.db_password.clone());
+                }
+                match execute_wordpress_install(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!("wordpress.install completed for {}", payload.domain),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::WordPressUpdate(payload)) => {
+                if !payload.db_password.is_empty() {
+                    extra_secrets.push(payload.db_password.clone());
+                }
+                match execute_wordpress_update(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "wordpress.update completed for {} -> {}",
+                                payload.domain, payload.target_version
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err((err, rolled_res)) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        let result_val = serde_json::to_value(&rolled_res).unwrap_or(Value::Null);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: Some(result_val),
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::WordPressDelete(payload)) => {
+                match execute_wordpress_delete(&payload).await {
+                    Ok(wp_res) => {
+                        let result_val = serde_json::to_value(&wp_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!("wordpress.delete completed for {}", payload.domain),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::SecurityPolicyApply(payload)) => {
+                match execute_security_policy_apply(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "security.policy.apply completed for rev {}",
+                                payload.revision_number
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::SecurityPolicyRollback(payload)) => {
+                match execute_security_policy_rollback(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "security.policy.rollback completed to rev {}",
+                                payload.target_revision
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::SecretRotate(payload)) => {
+                if !payload.new_secret.is_empty() {
+                    extra_secrets.push(payload.new_secret.clone());
+                }
+                match execute_secret_rotate(&payload).await {
+                    Ok(sec_res) => {
+                        let result_val = serde_json::to_value(&sec_res).unwrap_or(Value::Null);
+                        OperationOutcome::success_with_result(
+                            format!(
+                                "secret.rotate completed for {}:{}",
+                                payload.secret_scope, payload.target_name
+                            ),
+                            result_val,
+                        )
+                    }
+                    Err(err) => {
+                        let refs: Vec<&str> = extra_secrets.iter().map(String::as_str).collect();
+                        let safe_err = sanitize_bounded(&err.message, &refs);
+                        OperationOutcome {
+                            succeeded: false,
+                            log_text: safe_err.clone(),
+                            error_text: Some(safe_err),
+                            result: None,
+                        }
+                    }
+                }
+            }
+            Ok(TypedOperation::MigrationStage(payload)) => {
+                match execute_migration_stage(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.stage completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::MigrationCutover(payload)) => {
+                match execute_migration_cutover(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.cutover completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
+                }
+            }
+            Ok(TypedOperation::MigrationRollback(payload)) => {
+                match execute_migration_rollback(&payload).await {
+                    Ok(mig_res) => OperationOutcome::success_with_result(
+                        format!("migration.rollback completed for {}", payload.domain),
+                        serde_json::to_value(&mig_res).unwrap_or(Value::Null),
+                    ),
+                    Err(err) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.message.clone(),
+                        error_text: Some(err.message),
+                        result: None,
+                    },
                 }
             }
             Ok(operation) => {
@@ -1051,6 +1369,15 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::CronApply(payload) => Ok(TypedOperation::CronApply(payload)),
         ProtocolOperation::CronDelete(payload) => Ok(TypedOperation::CronDelete(payload)),
         ProtocolOperation::CronRunNow(payload) => Ok(TypedOperation::CronRunNow(payload)),
+        ProtocolOperation::ContainerApply(payload) => {
+            Ok(TypedOperation::ContainerApply(Box::new(payload)))
+        }
+        ProtocolOperation::ContainerStart(payload) => Ok(TypedOperation::ContainerStart(payload)),
+        ProtocolOperation::ContainerStop(payload) => Ok(TypedOperation::ContainerStop(payload)),
+        ProtocolOperation::ContainerRestart(payload) => {
+            Ok(TypedOperation::ContainerRestart(payload))
+        }
+        ProtocolOperation::ContainerDelete(payload) => Ok(TypedOperation::ContainerDelete(payload)),
         ProtocolOperation::MailDomainApply(payload) => {
             Ok(TypedOperation::MailDomainApply(Box::new(payload)))
         }
@@ -1058,6 +1385,37 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             Ok(TypedOperation::MailDomainDelete(payload))
         }
         ProtocolOperation::MailDkimApply(payload) => Ok(TypedOperation::MailDkimApply(payload)),
+        ProtocolOperation::DeploymentPromote(payload) => {
+            Ok(TypedOperation::DeploymentPromote(Box::new(payload)))
+        }
+        ProtocolOperation::DeploymentRollback(payload) => {
+            Ok(TypedOperation::DeploymentRollback(Box::new(payload)))
+        }
+        ProtocolOperation::WordPressInstall(payload) => {
+            Ok(TypedOperation::WordPressInstall(Box::new(payload)))
+        }
+        ProtocolOperation::WordPressUpdate(payload) => {
+            Ok(TypedOperation::WordPressUpdate(Box::new(payload)))
+        }
+        ProtocolOperation::WordPressDelete(payload) => Ok(TypedOperation::WordPressDelete(payload)),
+        ProtocolOperation::SecurityPolicyApply(payload) => {
+            Ok(TypedOperation::SecurityPolicyApply(Box::new(payload)))
+        }
+        ProtocolOperation::SecurityPolicyRollback(payload) => {
+            Ok(TypedOperation::SecurityPolicyRollback(Box::new(payload)))
+        }
+        ProtocolOperation::SecretRotate(payload) => {
+            Ok(TypedOperation::SecretRotate(Box::new(payload)))
+        }
+        ProtocolOperation::MigrationStage(payload) => {
+            Ok(TypedOperation::MigrationStage(Box::new(payload)))
+        }
+        ProtocolOperation::MigrationCutover(payload) => {
+            Ok(TypedOperation::MigrationCutover(Box::new(payload)))
+        }
+        ProtocolOperation::MigrationRollback(payload) => {
+            Ok(TypedOperation::MigrationRollback(Box::new(payload)))
+        }
     }
 }
 
@@ -1141,9 +1499,25 @@ fn execute_operation(
         | TypedOperation::CronApply(_)
         | TypedOperation::CronDelete(_)
         | TypedOperation::CronRunNow(_)
+        | TypedOperation::ContainerApply(_)
+        | TypedOperation::ContainerStart(_)
+        | TypedOperation::ContainerStop(_)
+        | TypedOperation::ContainerRestart(_)
+        | TypedOperation::ContainerDelete(_)
         | TypedOperation::MailDomainApply(_)
         | TypedOperation::MailDomainDelete(_)
-        | TypedOperation::MailDkimApply(_) => {
+        | TypedOperation::MailDkimApply(_)
+        | TypedOperation::DeploymentPromote(_)
+        | TypedOperation::DeploymentRollback(_)
+        | TypedOperation::WordPressInstall(_)
+        | TypedOperation::WordPressUpdate(_)
+        | TypedOperation::WordPressDelete(_)
+        | TypedOperation::SecurityPolicyApply(_)
+        | TypedOperation::SecurityPolicyRollback(_)
+        | TypedOperation::SecretRotate(_)
+        | TypedOperation::MigrationStage(_)
+        | TypedOperation::MigrationCutover(_)
+        | TypedOperation::MigrationRollback(_) => {
             OperationOutcome::failure("async operation requires async worker execution")
         }
     }
@@ -1211,6 +1585,78 @@ pub fn sanitize_bounded(input: &str, secrets: &[&str]) -> String {
         bounded.push(character);
     }
     bounded
+}
+
+async fn execute_container_apply(
+    node_id: &str,
+    payload: &fusionpanel_agent_protocol::ContainerApplyPayload,
+) -> Result<String, crate::container_driver::ContainerDriverError> {
+    let driver = crate::container_driver::NodeContainerDriver::new(node_id)?;
+    let driver_payload = crate::container_driver::ContainerApplyPayload {
+        container_id: payload.name.clone(),
+        tenant_id: Some(payload.tenant_id),
+        image: payload.image.clone(),
+        ports: payload
+            .ports
+            .iter()
+            .map(|p| crate::container_driver::ContainerPortSpec {
+                host_port: p.host_port,
+                container_port: p.container_port,
+            })
+            .collect(),
+        mounts: Vec::new(),
+        network: None,
+        env: payload.env.clone(),
+        command: payload.command.clone(),
+        restart_policy: Some(
+            match payload.restart_policy {
+                fusionpanel_agent_protocol::ContainerRestartPolicy::No => "no",
+                fusionpanel_agent_protocol::ContainerRestartPolicy::Always => "always",
+                fusionpanel_agent_protocol::ContainerRestartPolicy::OnFailure => "on-failure",
+                fusionpanel_agent_protocol::ContainerRestartPolicy::UnlessStopped => {
+                    "unless-stopped"
+                }
+            }
+            .to_string(),
+        ),
+        desired_running: true,
+    };
+    let outcome = driver.apply(&driver_payload).await?;
+    Ok(format!(
+        "container.apply completed for {} ({:?})",
+        payload.name, outcome
+    ))
+}
+
+async fn execute_container_lifecycle(
+    node_id: &str,
+    action: &str,
+    container_name: &str,
+) -> Result<String, crate::container_driver::ContainerDriverError> {
+    let driver = crate::container_driver::NodeContainerDriver::new(node_id)?;
+    match action {
+        "start" => {
+            driver.start(container_name).await?;
+            Ok(format!("container.start completed for {container_name}"))
+        }
+        "stop" => {
+            driver.stop(container_name).await?;
+            Ok(format!("container.stop completed for {container_name}"))
+        }
+        "restart" => {
+            driver.restart(container_name).await?;
+            Ok(format!("container.restart completed for {container_name}"))
+        }
+        "delete" => {
+            let removed = driver.remove(container_name).await?;
+            Ok(format!(
+                "container.delete completed for {container_name} (removed={removed})"
+            ))
+        }
+        other => Err(crate::container_driver::ContainerDriverError::InvalidInput(
+            format!("unsupported container action '{other}'"),
+        )),
+    }
 }
 
 #[cfg(test)]

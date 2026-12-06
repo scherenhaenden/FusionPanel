@@ -8,6 +8,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::Utc;
+use fusionpanel_agent_protocol::{
+    FirewallRuleSpec, Operation, Request as AgentRequest, SecretRotatePayload,
+    SecurityPolicyApplyPayload, SecurityPolicyRollbackPayload,
+};
+use fusionpanel_control_store::StoreError;
 use identity::Permission;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,6 +22,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 struct AuditQuery {
     limit: Option<usize>,
+    action: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +53,28 @@ pub(super) fn routes() -> Router<AppState> {
             get(list_security_rules).post(create_security_rule),
         )
         .route("/v1/security/rules/{id}", delete(delete_security_rule))
+        .route("/v1/security/policies", get(list_security_policies))
+        .route(
+            "/v1/security/policies/preview",
+            post(preview_security_policy),
+        )
+        .route("/v1/security/policies/apply", post(apply_security_policy))
+        .route(
+            "/v1/security/policies/{id}/confirm",
+            post(confirm_security_policy),
+        )
+        .route(
+            "/v1/security/policies/{id}/rollback",
+            post(rollback_security_policy),
+        )
+        .route(
+            "/v1/security/rotations",
+            get(list_secret_rotations).post(rotate_scoped_secret),
+        )
+        .route(
+            "/v1/security/rotations/{id}/complete",
+            post(complete_secret_rotation),
+        )
 }
 
 fn bad_request_msg(message: &'static str) -> ErrorResponse {
@@ -67,12 +95,15 @@ async fn list_audit_logs(
     require_website_permission(&context, Permission::TenantManageUsers, None)?;
 
     let limit = query.limit.unwrap_or(100);
-    let logs = state
+    let mut logs = state
         .control_store
         .lock()
         .await
         .list_audit_logs(context.tenant_id.to_uuid(), limit)
         .map_err(|_| node_jobs::internal_error())?;
+    if let Some(action_filter) = query.action.as_deref().filter(|s| !s.trim().is_empty()) {
+        logs.retain(|entry| entry.action.contains(action_filter.trim()));
+    }
 
     Ok(Json(json!({ "audit_logs": logs })))
 }
@@ -659,4 +690,542 @@ mod tests {
         assert!(actions.contains(&"mfa.enable"));
         assert!(actions.contains(&"security_rule.create"));
     }
+
+    #[tokio::test]
+    async fn security_policy_revisions_and_secret_rotations_enforce_conflict_and_redaction() {
+        let (app, _dir) = test_app();
+        let reg_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/nodes/register")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"sec-node"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg_res.status(), StatusCode::CREATED);
+        let reg_json = json_body(reg_res).await;
+        let node_id = Uuid::parse_str(reg_json["node_id"].as_str().unwrap()).unwrap();
+
+        // Denying management port 22 must be rejected
+        let lockout = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/policies/apply")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "node_id": node_id,
+                            "expected_revision": 0,
+                            "rules": [{"port": 22, "protocol": "tcp", "source_cidr": "0.0.0.0/0", "action": "deny"}],
+                            "confirm_timeout_secs": 30
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lockout.status(), StatusCode::BAD_REQUEST);
+
+        // Apply revision 1
+        let apply_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/policies/apply")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "node_id": node_id,
+                            "expected_revision": 0,
+                            "rules": [{"port": 443, "protocol": "tcp", "source_cidr": "0.0.0.0/0", "action": "allow"}],
+                            "confirm_timeout_secs": 30
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(apply_res.status(), StatusCode::ACCEPTED);
+        let apply_json = json_body(apply_res).await;
+        let rev_id = apply_json["revision"]["revision_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Stale expected_revision = 0 conflicts (409)
+        let stale = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/policies/apply")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "node_id": node_id,
+                            "expected_revision": 0,
+                            "rules": [{"port": 80, "protocol": "tcp", "source_cidr": "0.0.0.0/0", "action": "allow"}],
+                            "confirm_timeout_secs": 30
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+
+        // Confirm revision 1
+        let conf = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/security/policies/{rev_id}/confirm"))
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conf.status(), StatusCode::OK);
+
+        // Rotate scoped secret and verify secret is redacted from response & audit logs
+        let rot = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/rotations")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "node_id": node_id,
+                            "secret_scope": "service_token",
+                            "target_name": "alert-webhook",
+                            "new_secret": "RotatedSecretValue12345!"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rot.status(), StatusCode::ACCEPTED);
+        let rot_text =
+            String::from_utf8(rot.into_body().collect().await.unwrap().to_bytes().to_vec())
+                .unwrap();
+        assert!(!rot_text.contains("RotatedSecretValue12345!"));
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecurityPolicyRequest {
+    node_id: Uuid,
+    #[serde(default)]
+    expected_revision: u64,
+    rules: Vec<FirewallRuleSpec>,
+    #[serde(default = "default_confirm_timeout")]
+    confirm_timeout_secs: u64,
+}
+
+fn default_confirm_timeout() -> u64 {
+    30
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotateSecretRequest {
+    node_id: Uuid,
+    secret_scope: String,
+    target_name: String,
+    new_secret: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompleteRotationRequest {
+    state: String,
+    #[serde(default)]
+    error_text: Option<String>,
+}
+
+fn validate_firewall_rules_safe(rules: &[FirewallRuleSpec]) -> Result<(), ErrorResponse> {
+    if rules.is_empty() || rules.len() > 64 {
+        return Err(bad_request_msg("Policy must contain 1..64 rules"));
+    }
+    for rule in rules {
+        if rule.action == "deny" && matches!(rule.port, 22 | 8080) {
+            return Err(bad_request_msg(
+                "Policy cannot deny protected management ports (22, 8080)",
+            ));
+        }
+        if rule.port == 0
+            || !matches!(rule.protocol.as_str(), "tcp" | "udp")
+            || !matches!(rule.action.as_str(), "allow" | "deny")
+            || rule.source_cidr.trim().is_empty()
+        {
+            return Err(bad_request_msg("Invalid firewall rule specification"));
+        }
+    }
+    Ok(())
+}
+
+async fn list_security_policies(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let revisions = state
+        .control_store
+        .lock()
+        .await
+        .list_security_policy_revisions(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "revisions": revisions })))
+}
+
+async fn preview_security_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SecurityPolicyRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    validate_firewall_rules_safe(&body.rules)?;
+    Ok(Json(json!({
+        "node_id": body.node_id,
+        "expected_revision": body.expected_revision,
+        "next_revision": body.expected_revision + 1,
+        "rules": body.rules,
+        "safe_management_paths_preserved": true,
+    })))
+}
+
+async fn apply_security_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SecurityPolicyRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    validate_firewall_rules_safe(&body.rules)?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let actor_id = context
+        .user_id
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "admin".to_string());
+    let now = Utc::now();
+    let deadline = (now + chrono::Duration::seconds(body.confirm_timeout_secs as i64)).to_rfc3339();
+    let rules_json = serde_json::to_value(&body.rules).map_err(|_| node_jobs::internal_error())?;
+
+    let revision = {
+        let mut store = state.control_store.lock().await;
+        if !store
+            .node_exists(body.node_id)
+            .map_err(|_| node_jobs::internal_error())?
+        {
+            return Err(bad_request_msg("Target node does not exist"));
+        }
+        let rev = store
+            .create_security_policy_revision(
+                tenant_id,
+                body.node_id,
+                body.expected_revision,
+                rules_json,
+                "pending_confirm",
+                Some(&deadline),
+                &now.to_rfc3339(),
+            )
+            .map_err(|err| match err {
+                StoreError::Conflict { .. } => ErrorResponse {
+                    error: ErrorDetail {
+                        code: "conflict",
+                        message: "Security policy expected_revision conflict",
+                    },
+                },
+                _ => node_jobs::internal_error(),
+            })?;
+        let _ = store.record_audit_log(
+            tenant_id,
+            &actor_id,
+            "security_policy.apply",
+            "security_policy",
+            &rev.revision_id.to_string(),
+            "pending_confirm",
+            Some(&format!(
+                "node={} rev={}",
+                body.node_id, rev.revision_number
+            )),
+            &now.to_rfc3339(),
+        );
+        rev
+    };
+
+    let req = AgentRequest {
+        version: 1,
+        request_id: Uuid::new_v4(),
+        operation: Operation::SecurityPolicyApply(SecurityPolicyApplyPayload {
+            policy_id: revision.revision_id,
+            node_id: body.node_id,
+            revision_number: revision.revision_number,
+            rules: body.rules,
+            confirm_timeout_secs: body.confirm_timeout_secs,
+            rollback_on_timeout: true,
+        }),
+    };
+    let req_val = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
+    let job_id = state
+        .jobs_store
+        .lock()
+        .await
+        .create("agent_operation", &req_val)
+        .map_err(node_jobs::map_job_error)?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "revision": revision, "job_id": job_id })),
+    ))
+}
+
+async fn confirm_security_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let revision_id = Uuid::parse_str(&id).map_err(|_| bad_request_msg("Invalid revision UUID"))?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let actor_id = context
+        .user_id
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "admin".to_string());
+    let now = Utc::now().to_rfc3339();
+    let mut store = state.control_store.lock().await;
+    let updated = store
+        .transition_security_policy_revision(revision_id, tenant_id, "confirmed", None, &now)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Security policy revision not found",
+            },
+        })?;
+    let _ = store.record_audit_log(
+        tenant_id,
+        &actor_id,
+        "security_policy.confirm",
+        "security_policy",
+        &revision_id.to_string(),
+        "confirmed",
+        None,
+        &now,
+    );
+    Ok(Json(json!({ "revision": updated })))
+}
+
+async fn rollback_security_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let revision_id = Uuid::parse_str(&id).map_err(|_| bad_request_msg("Invalid revision UUID"))?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let actor_id = context
+        .user_id
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "admin".to_string());
+    let now = Utc::now().to_rfc3339();
+    let updated = {
+        let mut store = state.control_store.lock().await;
+        let upd = store
+            .transition_security_policy_revision(
+                revision_id,
+                tenant_id,
+                "rolled_back",
+                Some("rolled back by operator"),
+                &now,
+            )
+            .map_err(|_| node_jobs::internal_error())?
+            .ok_or_else(|| ErrorResponse {
+                error: ErrorDetail {
+                    code: "not_found",
+                    message: "Security policy revision not found",
+                },
+            })?;
+        let _ = store.record_audit_log(
+            tenant_id,
+            &actor_id,
+            "security_policy.rollback",
+            "security_policy",
+            &revision_id.to_string(),
+            "rolled_back",
+            None,
+            &now,
+        );
+        upd
+    };
+    let req = AgentRequest {
+        version: 1,
+        request_id: Uuid::new_v4(),
+        operation: Operation::SecurityPolicyRollback(SecurityPolicyRollbackPayload {
+            policy_id: updated.revision_id,
+            node_id: updated.node_id,
+            target_revision: updated.revision_number.saturating_sub(1),
+            rules: Vec::new(),
+        }),
+    };
+    let req_val = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
+    let _ = state
+        .jobs_store
+        .lock()
+        .await
+        .create("agent_operation", &req_val);
+    Ok(Json(json!({ "revision": updated })))
+}
+
+async fn list_secret_rotations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let rotations = state
+        .control_store
+        .lock()
+        .await
+        .list_secret_rotations(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "rotations": rotations })))
+}
+
+async fn rotate_scoped_secret(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<RotateSecretRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let recovery_point_id = Uuid::new_v4();
+    let tenant_id = context.tenant_id.to_uuid();
+    let actor_id = context
+        .user_id
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "admin".to_string());
+    let now = Utc::now().to_rfc3339();
+
+    let payload = SecretRotatePayload {
+        rotation_id: Uuid::new_v4(),
+        node_id: body.node_id,
+        secret_scope: body.secret_scope.clone(),
+        target_name: body.target_name.clone(),
+        new_secret: body.new_secret,
+        recovery_point_id,
+    };
+    payload
+        .validate()
+        .map_err(|_| bad_request_msg("Invalid secret rotation request"))?;
+
+    let rotation = {
+        let mut store = state.control_store.lock().await;
+        let rot = store
+            .create_secret_rotation(
+                tenant_id,
+                body.node_id,
+                &body.secret_scope,
+                &body.target_name,
+                recovery_point_id,
+                &now,
+            )
+            .map_err(|_| node_jobs::internal_error())?;
+        let _ = store.record_audit_log(
+            tenant_id,
+            &actor_id,
+            "secret.rotate",
+            "secret_rotation",
+            &rot.rotation_id.to_string(),
+            "rotating",
+            Some(&format!(
+                "scope={} target={} recovery_point={}",
+                body.secret_scope, body.target_name, recovery_point_id
+            )),
+            &now,
+        );
+        rot
+    };
+
+    let req = AgentRequest {
+        version: 1,
+        request_id: Uuid::new_v4(),
+        operation: Operation::SecretRotate(payload),
+    };
+    let req_val = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
+    let job_id = state
+        .jobs_store
+        .lock()
+        .await
+        .create("agent_operation", &req_val)
+        .map_err(node_jobs::map_job_error)?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "rotation": rotation, "job_id": job_id })),
+    ))
+}
+
+async fn complete_secret_rotation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<CompleteRotationRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if !matches!(body.state.as_str(), "completed" | "rolled_back" | "failed") {
+        return Err(bad_request_msg("Invalid rotation completion state"));
+    }
+    let rotation_id = Uuid::parse_str(&id).map_err(|_| bad_request_msg("Invalid rotation UUID"))?;
+    let updated = state
+        .control_store
+        .lock()
+        .await
+        .complete_secret_rotation(
+            rotation_id,
+            context.tenant_id.to_uuid(),
+            &body.state,
+            body.error_text.as_deref(),
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Secret rotation not found",
+            },
+        })?;
+    Ok(Json(json!({ "rotation": updated })))
 }

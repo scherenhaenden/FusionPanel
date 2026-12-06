@@ -43,12 +43,16 @@ export const RestoreWizard: React.FC<RestoreWizardProps> = ({
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [prefix, setPrefix] = useState('');
+  const [targetDatabaseName, setTargetDatabaseName] = useState('');
+  const [targetDocumentRoot, setTargetDocumentRoot] = useState('');
   const [isRestoring, setIsRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setConfirmText('');
     setSecretKey('');
+    setTargetDatabaseName('');
+    setTargetDocumentRoot('');
     setError(null);
     if (backup?.destination_kind === 's3') {
       if (backup.destination_summary.startsWith('http://') || backup.destination_summary.startsWith('https://')) {
@@ -93,19 +97,27 @@ export const RestoreWizard: React.FC<RestoreWizardProps> = ({
     setError(null);
     setIsRestoring(true);
     try {
-      const payload: RestoreBackupRequest = isS3
-        ? {
-            destination: {
-              kind: 's3',
-              endpoint: endpoint.trim(),
-              bucket: bucket.trim(),
-              region: region.trim(),
-              access_key: accessKey.trim(),
-              secret_key: secretKey,
-              ...(prefix.trim() ? { prefix: prefix.trim() } : {}),
-            },
-          }
-        : {};
+      const payload: RestoreBackupRequest = {
+        ...(isS3
+          ? {
+              destination: {
+                kind: 's3',
+                endpoint: endpoint.trim(),
+                bucket: bucket.trim(),
+                region: region.trim(),
+                access_key: accessKey.trim(),
+                secret_key: secretKey,
+                ...(prefix.trim() ? { prefix: prefix.trim() } : {}),
+              },
+            }
+          : {}),
+        ...(targetDatabaseName.trim()
+          ? { target_database_name: targetDatabaseName.trim() }
+          : {}),
+        ...(targetDocumentRoot.trim()
+          ? { target_document_root: targetDocumentRoot.trim() }
+          : {}),
+      };
       await onConfirmRestore(backup.id, payload);
       setSecretKey('');
       setConfirmText('');
@@ -240,6 +252,42 @@ export const RestoreWizard: React.FC<RestoreWizardProps> = ({
               </div>
             </div>
           )}
+
+          <div className="space-y-3 rounded border border-slate-800 bg-slate-950/50 p-3">
+            <div className="text-xs font-medium text-slate-300">
+              Independent Restore Target (optional — leaves original source untouched)
+            </div>
+            {(backup.target.kind === 'database' || backup.target.kind === 'bundle') && (
+              <div>
+                <label htmlFor="restore-target-db" className="block text-xs text-slate-400 mb-1">
+                  Independent Database Name
+                </label>
+                <input
+                  id="restore-target-db"
+                  type="text"
+                  value={targetDatabaseName}
+                  onChange={(e) => setTargetDatabaseName(e.target.value)}
+                  placeholder="e.g. appdb_restored"
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded text-slate-200 text-xs font-mono"
+                />
+              </div>
+            )}
+            {(backup.target.kind === 'site' || backup.target.kind === 'bundle') && (
+              <div>
+                <label htmlFor="restore-target-root" className="block text-xs text-slate-400 mb-1">
+                  Independent Document Root
+                </label>
+                <input
+                  id="restore-target-root"
+                  type="text"
+                  value={targetDocumentRoot}
+                  onChange={(e) => setTargetDocumentRoot(e.target.value)}
+                  placeholder="e.g. /srv/fusionpanel/sites/restored.local"
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded text-slate-200 text-xs font-mono"
+                />
+              </div>
+            )}
+          </div>
 
           <div>
             <label htmlFor="restore-confirm-input" className="block text-sm font-medium text-slate-300 mb-2">
