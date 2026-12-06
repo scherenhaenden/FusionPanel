@@ -50,7 +50,9 @@ pub struct ContainerCircuitBreaker {
 impl ContainerCircuitBreaker {
     pub fn new(config: CircuitBreakerConfig) -> Result<Self, CircuitBreakerError> {
         if config.failure_threshold == 0 {
-            return Err(CircuitBreakerError::InvalidConfig("failure_threshold must be > 0".to_string()));
+            return Err(CircuitBreakerError::InvalidConfig(
+                "failure_threshold must be > 0".to_string(),
+            ));
         }
         Ok(Self {
             config,
@@ -124,9 +126,7 @@ impl ContainerCircuitBreaker {
                     Ok(())
                 }
             }
-            CircuitBreakerState::HalfOpen => {
-                Ok(())
-            }
+            CircuitBreakerState::HalfOpen => Ok(()),
         }
     }
 
@@ -146,7 +146,8 @@ impl ContainerCircuitBreaker {
 
     fn clean_old_failures(&mut self, now: u64) {
         let window_secs = self.config.failure_window.as_secs();
-        self.failure_timestamps.retain(|&ts| now.saturating_sub(ts) <= window_secs);
+        self.failure_timestamps
+            .retain(|&ts| now.saturating_sub(ts) <= window_secs);
     }
 
     fn calculate_backoff(&self, now: u64) -> Duration {
@@ -161,7 +162,7 @@ impl ContainerCircuitBreaker {
         let backoff = Duration::from_secs(backoff_secs);
 
         // Pseudo-random jitter based on the provided timestamp
-        let jitter_factor = (now % 21) as u64; // 0 to 20 percent
+        let jitter_factor = now % 21; // 0 to 20 percent
         let jitter = backoff.as_secs() * jitter_factor / 100;
         let mut final_backoff = Duration::from_secs(backoff.as_secs() + jitter);
 

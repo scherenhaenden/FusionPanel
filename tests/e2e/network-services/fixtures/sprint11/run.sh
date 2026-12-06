@@ -50,8 +50,11 @@ cleanup() {
     compose logs --no-color >"$log_file" 2>&1 || true
     compose down -v --remove-orphans || rc=1
   fi
+  if ! rm -rf -- "$state_dir" 2>/dev/null; then
+    docker run --rm --entrypoint rm -v "${state_dir}:/cleanup" "$FUSIONPANEL_S11_MAIL_IMAGE" -rf /cleanup/mail >/dev/null 2>&1 || true
+    rm -rf -- "$state_dir" || true
+  fi
   docker image rm -f "$FUSIONPANEL_S11_API_IMAGE" "$FUSIONPANEL_S11_NODE_IMAGE" "$FUSIONPANEL_S11_MAIL_IMAGE" >/dev/null 2>&1 || true
-  rm -rf -- "$state_dir"
   docker system df || true
   printf 'Sprint 11 Mail E2E log: %s\n' "$log_file"
   exit "$rc"
@@ -89,6 +92,8 @@ npm --prefix "$repo_root/frontend" run build
 DOCKER_BUILDKIT=0 docker build --file "$api_ctx/Dockerfile" --tag "$FUSIONPANEL_S11_API_IMAGE" "$api_ctx"
 DOCKER_BUILDKIT=0 docker build --file "$node_ctx/Dockerfile" --tag "$FUSIONPANEL_S11_NODE_IMAGE" "$node_ctx"
 DOCKER_BUILDKIT=0 docker build --file "$mail_ctx/Dockerfile" --tag "$FUSIONPANEL_S11_MAIL_IMAGE" "$mail_ctx"
+
+export FUSIONPANEL_S11_API_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 
 compose config --quiet
 compose_invoked=1

@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../../api';
+import {
+  api,
+  SecretRotationRecord,
+  SecurityPolicyRevisionRecord,
+} from '../../api';
 
 interface SecurityRule {
   id?: number | string;
@@ -21,18 +25,50 @@ export default function SecurityRulesUI() {
   const [mfaUri, setMfaUri] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaStatusMsg, setMfaStatusMsg] = useState<string | null>(null);
+  const [policyRevisions, setPolicyRevisions] = useState<SecurityPolicyRevisionRecord[]>([]);
+  const [rotations, setRotations] = useState<SecretRotationRecord[]>([]);
+  const [rotNodeId, setRotNodeId] = useState('');
+  const [rotScope, setRotScope] = useState('service_token');
+  const [rotTarget, setRotTarget] = useState('');
+  const [rotSecret, setRotSecret] = useState('');
 
   const loadRules = async () => {
     setIsLoading(true);
     setApiError(null);
     try {
-      const [data, mfa] = await Promise.all([api.getSecurityRules(), api.getMfaStatus()]);
+      const [data, mfa, policies, rots] = await Promise.all([
+        api.getSecurityRules(),
+        api.getMfaStatus(),
+        api.listSecurityPolicies().catch(() => [] as SecurityPolicyRevisionRecord[]),
+        api.listSecretRotations().catch(() => [] as SecretRotationRecord[]),
+      ]);
       setRules(data || []);
       setMfaEnabled(Boolean(mfa?.enabled));
+      setPolicyRevisions(policies || []);
+      setRotations(rots || []);
     } catch (e: any) {
       setApiError(e?.response?.data?.error?.message || e.message || 'Failed to load security rules');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRotateSecret = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setApiError(null);
+    const submittedSecret = rotSecret;
+    setRotSecret('');
+    try {
+      await api.rotateScopedSecret({
+        node_id: rotNodeId.trim(),
+        secret_scope: rotScope,
+        target_name: rotTarget.trim(),
+        new_secret: submittedSecret,
+      });
+      setRotTarget('');
+      await loadRules();
+    } catch (err: any) {
+      setApiError(err?.response?.data?.error?.message || err.message || 'Secret rotation failed');
     }
   };
 
@@ -315,6 +351,61 @@ export default function SecurityRulesUI() {
           </tbody>
         </table>
       )}
+
+      <div style={{ marginTop: '28px', padding: '16px', border: '1px solid #ddd', borderRadius: '6px' }}>
+        <h3 style={{ marginTop: 0 }}>Firewall Policy Revisions</h3>
+        {policyRevisions.length === 0 ? (
+          <p style={{ color: '#666', fontSize: '0.9em' }}>No policy revisions applied yet.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {policyRevisions.map((rev) => (
+              <div key={rev.revision_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px', border: '1px solid #eee', borderRadius: '4px' }}>
+                <div>
+                  <strong>Rev #{rev.revision_number}</strong> &middot; <span>{rev.state}</span> &middot; <span style={{ fontSize: '0.85em', color: '#666' }}>Node {rev.node_id}</span>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  {rev.state === 'pending_confirm' && (
+                    <button type="button" onClick={() => void api.confirmSecurityPolicy(rev.revision_id).then(loadRules)}>
+                      Confirm Policy
+                    </button>
+                  )}
+                  {(rev.state === 'pending_confirm' || rev.state === 'confirmed') && (
+                    <button type="button" onClick={() => void api.rollbackSecurityPolicy(rev.revision_id).then(loadRules)}>
+                      Rollback Policy
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={{ marginTop: '20px', padding: '16px', border: '1px solid #ddd', borderRadius: '6px' }}>
+        <h3 style={{ marginTop: 0 }}>Scoped Secret Rotation</h3>
+        <form onSubmit={handleRotateSecret} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+          <input aria-label="Node ID" placeholder="Node UUID" value={rotNodeId} onChange={(e) => setRotNodeId(e.target.value)} required />
+          <select aria-label="Secret Scope" value={rotScope} onChange={(e) => setRotScope(e.target.value)}>
+            <option value="service_token">service_token</option>
+            <option value="db_credential">db_credential</option>
+            <option value="webhook_secret">webhook_secret</option>
+          </select>
+          <input aria-label="Target Name" placeholder="alert-webhook" value={rotTarget} onChange={(e) => setRotTarget(e.target.value)} required />
+          <input aria-label="New Secret" type="password" placeholder="New secret (min 12 chars)" value={rotSecret} onChange={(e) => setRotSecret(e.target.value)} required minLength={12} />
+          <button type="submit">Rotate Secret</button>
+        </form>
+        {rotations.length === 0 ? (
+          <p style={{ color: '#666', fontSize: '0.9em' }}>No secret rotations recorded.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {rotations.map((rot) => (
+              <div key={rot.rotation_id} style={{ fontSize: '0.9em', padding: '6px', border: '1px solid #eee' }}>
+                <strong>{rot.secret_scope}:{rot.target_name}</strong> &middot; {rot.state} &middot; Recovery point: <code>{rot.recovery_point_id.slice(0, 8)}</code>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

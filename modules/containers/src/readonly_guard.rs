@@ -70,8 +70,10 @@ impl Default for ReadOnlyGuard {
         let mut mounts = BTreeMap::new();
         mounts.insert("/tmp".to_string(), TmpfsConfig::default());
 
-        let mut run_config = TmpfsConfig::default();
-        run_config.mode = Some(0o755);
+        let run_config = TmpfsConfig {
+            mode: Some(0o755),
+            ..TmpfsConfig::default()
+        };
         mounts.insert("/run".to_string(), run_config);
 
         Self {
@@ -119,10 +121,16 @@ impl ReadOnlyGuard {
                 return Err(format!("Tmpfs path must be absolute: {}", path));
             }
             if !config.nodev {
-                return Err(format!("Tmpfs mount for {} must have nodev option enabled", path));
+                return Err(format!(
+                    "Tmpfs mount for {} must have nodev option enabled",
+                    path
+                ));
             }
             if !config.nosuid {
-                return Err(format!("Tmpfs mount for {} must have nosuid option enabled", path));
+                return Err(format!(
+                    "Tmpfs mount for {} must have nosuid option enabled",
+                    path
+                ));
             }
         }
 

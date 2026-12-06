@@ -89,7 +89,11 @@ async fn login_handler(
             identity::rbac::Scope::Site { tenant_id, .. } => Some(*tenant_id),
             _ => None,
         })
-        .unwrap_or_else(TenantId::new_v4);
+        .unwrap_or_else(|| {
+            "00000000-0000-0000-0000-000000000001"
+                .parse::<TenantId>()
+                .expect("valid default tenant id")
+        });
     let session = Session::new(user.id(), tenant_id, 86400, 3600).map_err(|_| ErrorResponse {
         error: "Internal error creating session".into(),
     })?;

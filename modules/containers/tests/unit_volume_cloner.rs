@@ -62,6 +62,16 @@ fn test_calculate_difference() {
     let new_root = temp_dir_new.path();
 
     fs::write(new_root.join("file_kept.txt"), "kept").unwrap();
+    let kept_mtime = fs::metadata(old_root.join("file_kept.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(new_root.join("file_kept.txt"))
+        .unwrap()
+        .set_modified(kept_mtime)
+        .unwrap();
     // sleep briefly so modified time changes (or we rely on size diff)
     std::thread::sleep(Duration::from_millis(10));
     fs::write(new_root.join("file_modified.txt"), "new_content_bigger").unwrap();
