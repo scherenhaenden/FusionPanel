@@ -953,6 +953,195 @@ impl ControlStore {
         )?;
         Ok(affected > 0)
     }
+
+    fn ensure_ssh_sbom_tables(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ssh_hardening_revisions (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                policy_json TEXT NOT NULL,
+                sshd_config TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS container_sboms (
+                image TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                sbom_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS container_cve_waivers (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                image TEXT NOT NULL,
+                cve_id TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(tenant_id, image, cve_id)
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn create_ssh_hardening_revision(
+        &self,
+        tenant_id: Uuid,
+        policy_json: &serde_json::Value,
+        sshd_config: &str,
+        now: &str,
+    ) -> Result<serde_json::Value, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let next_rev: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(revision), 0) + 1 FROM ssh_hardening_revisions WHERE tenant_id = ?1",
+                [tenant_id.to_string()],
+                |r| r.get(0),
+            )?;
+        let id = Uuid::new_v4();
+        self.conn.execute(
+            "INSERT INTO ssh_hardening_revisions (id, tenant_id, revision, state, policy_json, sshd_config, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'pending_confirm', ?4, ?5, ?6, ?6)",
+            params![
+                id.to_string(),
+                tenant_id.to_string(),
+                next_rev,
+                policy_json.to_string(),
+                sshd_config,
+                now
+            ],
+        )?;
+        Ok(serde_json::json!({
+            "id": id,
+            "tenant_id": tenant_id,
+            "revision": next_rev,
+            "state": "pending_confirm",
+            "policy": policy_json,
+            "sshd_config": sshd_config,
+            "created_at": now,
+            "updated_at": now,
+        }))
+    }
+
+    pub fn transition_ssh_hardening_revision(
+        &self,
+        id: Uuid,
+        tenant_id: Uuid,
+        next_state: &str,
+        now: &str,
+    ) -> Result<bool, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let affected = self.conn.execute(
+            "UPDATE ssh_hardening_revisions SET state = ?1, updated_at = ?2 WHERE id = ?3 AND tenant_id = ?4",
+            params![next_state, now, id.to_string(), tenant_id.to_string()],
+        )?;
+        Ok(affected == 1)
+    }
+
+    pub fn list_ssh_hardening_revisions(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<serde_json::Value>, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, revision, state, policy_json, sshd_config, created_at, updated_at
+             FROM ssh_hardening_revisions WHERE tenant_id = ?1 ORDER BY revision DESC LIMIT 20",
+        )?;
+        let rows = stmt.query_map([tenant_id.to_string()], |r| {
+            let id: String = r.get(0)?;
+            let rev: i64 = r.get(1)?;
+            let state: String = r.get(2)?;
+            let pol_raw: String = r.get(3)?;
+            let cfg: String = r.get(4)?;
+            let created_at: String = r.get(5)?;
+            let updated_at: String = r.get(6)?;
+            let policy: serde_json::Value = serde_json::from_str(&pol_raw).unwrap_or(serde_json::json!({}));
+            Ok(serde_json::json!({
+                "id": id,
+                "revision": rev,
+                "state": state,
+                "policy": policy,
+                "sshd_config": cfg,
+                "created_at": created_at,
+                "updated_at": updated_at,
+            }))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    pub fn upsert_container_sbom(
+        &self,
+        tenant_id: Uuid,
+        image: &str,
+        sbom_json: &serde_json::Value,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        self.conn.execute(
+            "INSERT INTO container_sboms (image, tenant_id, sbom_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(image) DO UPDATE SET sbom_json = excluded.sbom_json, updated_at = excluded.updated_at",
+            params![image, tenant_id.to_string(), sbom_json.to_string(), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_container_sbom(
+        &self,
+        tenant_id: Uuid,
+        image: &str,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT sbom_json FROM container_sboms WHERE image = ?1 AND tenant_id = ?2",
+                params![image, tenant_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        raw.map(|s| serde_json::from_str(&s).map_err(|e| StoreError::Parse(e.to_string())))
+            .transpose()
+    }
+
+    pub fn add_cve_waiver(
+        &self,
+        tenant_id: Uuid,
+        image: &str,
+        cve_id: &str,
+        reason: &str,
+        now: &str,
+    ) -> Result<Uuid, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let id = Uuid::new_v4();
+        self.conn.execute(
+            "INSERT INTO container_cve_waivers (id, tenant_id, image, cve_id, reason, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(tenant_id, image, cve_id) DO UPDATE SET reason = excluded.reason",
+            params![id.to_string(), tenant_id.to_string(), image, cve_id, reason, now],
+        )?;
+        Ok(id)
+    }
+
+    pub fn has_cve_waiver(
+        &self,
+        tenant_id: Uuid,
+        image: &str,
+        cve_id: &str,
+    ) -> Result<bool, StoreError> {
+        self.ensure_ssh_sbom_tables()?;
+        let exists: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM container_cve_waivers WHERE tenant_id = ?1 AND image = ?2 AND cve_id = ?3",
+                params![tenant_id.to_string(), image, cve_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(exists.is_some())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
