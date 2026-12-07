@@ -301,6 +301,7 @@ impl ControlStore {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn reserve_deployment_promote(
         &mut self,
         idempotency_key: &str,
@@ -409,6 +410,7 @@ impl ControlStore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn reserve_deployment_rollback(
         &mut self,
         idempotency_key: &str,
