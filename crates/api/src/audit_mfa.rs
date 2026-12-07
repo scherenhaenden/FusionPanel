@@ -75,6 +75,538 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/security/rotations/{id}/complete",
             post(complete_secret_rotation),
         )
+        .route(
+            "/v1/auth/webauthn/credentials",
+            get(list_webauthn_credentials),
+        )
+        .route(
+            "/v1/auth/webauthn/credentials/{id}",
+            delete(delete_webauthn_credential),
+        )
+        .route(
+            "/v1/auth/webauthn/register/start",
+            post(start_webauthn_register),
+        )
+        .route(
+            "/v1/auth/webauthn/register/finish",
+            post(finish_webauthn_register),
+        )
+        .route("/v1/auth/webauthn/login/start", post(start_webauthn_login))
+        .route(
+            "/v1/auth/webauthn/login/finish",
+            post(finish_webauthn_login),
+        )
+        .route(
+            "/v1/auth/oidc/providers",
+            get(list_oidc_providers).post(create_oidc_provider),
+        )
+        .route(
+            "/v1/auth/oidc/providers/{id}",
+            delete(delete_oidc_provider),
+        )
+        .route("/v1/auth/oidc/login", post(start_oidc_login))
+        .route("/v1/auth/oidc/callback", post(oidc_callback))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebAuthnRegisterFinishRequest {
+    challenge: String,
+    credential_id: String,
+    public_key: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    sign_count: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebAuthnLoginFinishRequest {
+    challenge: String,
+    credential_id: String,
+    sign_count: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateOidcProviderRequest {
+    name: String,
+    issuer_url: String,
+    client_id: String,
+    client_secret: String,
+    #[serde(default)]
+    default_role: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartOidcLoginRequest {
+    provider_id: Uuid,
+    code_challenge: String,
+    redirect_uri: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OidcCallbackRequest {
+    state: String,
+    code_verifier: String,
+    subject_email: String,
+}
+
+fn b64url_no_pad(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
+        out.push(TABLE[(b0 >> 2) & 0x3f] as char);
+        out.push(TABLE[((b0 & 0x03) << 4) | ((b1 >> 4) & 0x0f)] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((b1 & 0x0f) << 2) | ((b2 >> 6) & 0x03)] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[b2 & 0x3f] as char);
+        }
+    }
+    out
+}
+
+async fn list_webauthn_credentials(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let user_id = context
+        .user_id
+        .map(|u| u.to_uuid())
+        .unwrap_or_else(|| context.tenant_id.to_uuid());
+    let creds = state
+        .control_store
+        .lock()
+        .await
+        .list_webauthn_credentials(user_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "credentials": creds })))
+}
+
+async fn start_webauthn_register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let user_id = context
+        .user_id
+        .map(|u| u.to_uuid())
+        .unwrap_or_else(|| context.tenant_id.to_uuid());
+    let challenge = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let exp = Utc::now().timestamp() + 120;
+    state
+        .control_store
+        .lock()
+        .await
+        .save_webauthn_challenge(
+            &challenge,
+            Some(user_id),
+            Some(context.tenant_id.to_uuid()),
+            "register",
+            exp,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({
+        "challenge": challenge,
+        "rp": { "id": "localhost", "name": "FusionPanel" },
+        "user": { "id": user_id, "name": user_id.to_string() },
+        "timeout": 120000,
+    })))
+}
+
+async fn finish_webauthn_register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<WebAuthnRegisterFinishRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let user_id = context
+        .user_id
+        .map(|u| u.to_uuid())
+        .unwrap_or_else(|| context.tenant_id.to_uuid());
+    if body.credential_id.trim().is_empty() || body.public_key.trim().is_empty() {
+        return Err(bad_request_msg("credential_id and public_key are required"));
+    }
+    let now_ts = Utc::now().timestamp();
+    let mut store = state.control_store.lock().await;
+    let consumed = store
+        .consume_webauthn_challenge(&body.challenge, "register", now_ts)
+        .map_err(|_| node_jobs::internal_error())?;
+    let Some((Some(ch_user), Some(ch_tenant))) = consumed else {
+        return Err(bad_request_msg("Invalid or expired WebAuthn challenge"));
+    };
+    if ch_user != user_id || ch_tenant != context.tenant_id.to_uuid() {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "forbidden",
+                message: "Challenge does not match authenticated user",
+            },
+        });
+    }
+    let now = Utc::now().to_rfc3339();
+    let record = fusionpanel_control_store::WebAuthnCredentialRecord {
+        id: Uuid::new_v4(),
+        user_id,
+        tenant_id: context.tenant_id.to_uuid(),
+        credential_id: body.credential_id.trim().to_string(),
+        public_key: body.public_key.trim().to_string(),
+        label: body
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Passkey")
+            .to_string(),
+        sign_count: body.sign_count,
+        created_at: now.clone(),
+    };
+    store
+        .register_webauthn_credential(&record)
+        .map_err(|_| bad_request_msg("Credential already registered"))?;
+    let _ = store.record_audit_log(
+        context.tenant_id.to_uuid(),
+        &user_id.to_string(),
+        "webauthn.enroll",
+        "passkey",
+        &record.id.to_string(),
+        "success",
+        Some(&record.label),
+        &now,
+    );
+    Ok((StatusCode::CREATED, Json(json!({ "credential": record }))))
+}
+
+async fn delete_webauthn_credential(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request_msg("Invalid credential ID"))?;
+    let user_id = context
+        .user_id
+        .map(|u| u.to_uuid())
+        .unwrap_or_else(|| context.tenant_id.to_uuid());
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_webauthn_credential(id, user_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !deleted {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Passkey credential not found",
+            },
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_webauthn_login(State(state): State<AppState>) -> Result<Json<Value>, ErrorResponse> {
+    let challenge = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let exp = Utc::now().timestamp() + 120;
+    state
+        .control_store
+        .lock()
+        .await
+        .save_webauthn_challenge(&challenge, None, None, "login", exp)
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({
+        "challenge": challenge,
+        "rpId": "localhost",
+        "timeout": 120000,
+    })))
+}
+
+async fn finish_webauthn_login(
+    State(state): State<AppState>,
+    Json(body): Json<WebAuthnLoginFinishRequest>,
+) -> Result<axum::response::Response, ErrorResponse> {
+    use axum::response::IntoResponse;
+    let now_ts = Utc::now().timestamp();
+    let store = state.control_store.lock().await;
+    let consumed = store
+        .consume_webauthn_challenge(&body.challenge, "login", now_ts)
+        .map_err(|_| node_jobs::internal_error())?;
+    if consumed.is_none() {
+        return Err(bad_request_msg("Invalid or expired WebAuthn login challenge"));
+    }
+    let cred = store
+        .get_webauthn_credential_by_cred_id(body.credential_id.trim())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| ErrorResponse {
+            error: ErrorDetail {
+                code: "unauthorized",
+                message: "Unknown passkey credential",
+            },
+        })?;
+    let advanced = store
+        .advance_webauthn_sign_count(&cred.credential_id, body.sign_count)
+        .map_err(|_| node_jobs::internal_error())?;
+    if !advanced {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "unauthorized",
+                message: "Passkey replay detected: sign_count did not advance",
+            },
+        });
+    }
+    drop(store);
+
+    let session = identity::Session::new(
+        identity::UserId::from(cred.user_id),
+        identity::TenantId::from(cred.tenant_id),
+        3600,
+        1800,
+    )
+    .map_err(|_| node_jobs::internal_error())?;
+    state
+        .identity_store
+        .lock()
+        .await
+        .save_session(&session)
+        .map_err(|_| node_jobs::internal_error())?;
+    let sid = session.id().to_string();
+    let mut resp = (
+        StatusCode::OK,
+        Json(json!({ "authenticated": true, "user_id": cred.user_id, "tenant_id": cred.tenant_id })),
+    )
+        .into_response();
+    if let Ok(cookie_val) =
+        axum::http::HeaderValue::from_str(&format!("SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"))
+    {
+        resp.headers_mut()
+            .insert(axum::http::header::SET_COOKIE, cookie_val);
+    }
+    Ok(resp)
+}
+
+async fn list_oidc_providers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let providers = state
+        .control_store
+        .lock()
+        .await
+        .list_oidc_providers(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "providers": providers })))
+}
+
+async fn create_oidc_provider(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateOidcProviderRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if body.name.trim().is_empty()
+        || (!body.issuer_url.starts_with("https://") && !body.issuer_url.starts_with("http://"))
+        || body.client_id.trim().is_empty()
+        || body.client_secret.trim().is_empty()
+    {
+        return Err(bad_request_msg("Invalid OIDC provider configuration"));
+    }
+    let default_role = body
+        .default_role
+        .as_deref()
+        .unwrap_or("viewer")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        default_role.as_str(),
+        "tenant_admin" | "site_operator" | "viewer"
+    ) {
+        return Err(bad_request_msg("Invalid OIDC default_role"));
+    }
+    let now = Utc::now().to_rfc3339();
+    let record = fusionpanel_control_store::OidcProviderRecord {
+        id: Uuid::new_v4(),
+        tenant_id: context.tenant_id.to_uuid(),
+        name: body.name.trim().to_string(),
+        issuer_url: body.issuer_url.trim().trim_end_matches('/').to_string(),
+        client_id: body.client_id.trim().to_string(),
+        default_role,
+        created_at: now,
+    };
+    state
+        .control_store
+        .lock()
+        .await
+        .create_oidc_provider(&record, body.client_secret.trim())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::CREATED, Json(json!({ "provider": record }))))
+}
+
+async fn delete_oidc_provider(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request_msg("Invalid provider ID"))?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_oidc_provider(id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !deleted {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "OIDC provider not found",
+            },
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_oidc_login(
+    State(state): State<AppState>,
+    Json(body): Json<StartOidcLoginRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if body.code_challenge.trim().is_empty()
+        || (!body.redirect_uri.starts_with("https://") && !body.redirect_uri.starts_with("http://"))
+    {
+        return Err(bad_request_msg("Invalid OIDC login request"));
+    }
+    let store = state.control_store.lock().await;
+    let provider = store
+        .get_oidc_provider(body.provider_id)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "OIDC provider not found",
+            },
+        })?;
+    let auth_state = Uuid::new_v4().simple().to_string();
+    let exp = Utc::now().timestamp() + 300;
+    store
+        .save_oidc_auth_state(
+            &auth_state,
+            provider.id,
+            provider.tenant_id,
+            body.code_challenge.trim(),
+            exp,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    let authorization_url = format!(
+        "{}/authorize?client_id={}&response_type=code&scope=openid%20profile%20email&state={}&code_challenge={}&code_challenge_method=S256&redirect_uri={}",
+        provider.issuer_url,
+        provider.client_id,
+        auth_state,
+        body.code_challenge.trim(),
+        body.redirect_uri.trim()
+    );
+    Ok(Json(json!({
+        "state": auth_state,
+        "authorization_url": authorization_url,
+    })))
+}
+
+async fn oidc_callback(
+    State(state): State<AppState>,
+    Json(body): Json<OidcCallbackRequest>,
+) -> Result<axum::response::Response, ErrorResponse> {
+    use axum::response::IntoResponse;
+    use sha2::{Digest, Sha256};
+
+    let now_ts = Utc::now().timestamp();
+    let (provider_id, tenant_id, expected_challenge) = state
+        .control_store
+        .lock()
+        .await
+        .consume_oidc_auth_state(body.state.trim(), now_ts)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| bad_request_msg("Invalid or expired OIDC state"))?;
+
+    let computed = b64url_no_pad(&Sha256::digest(body.code_verifier.as_bytes()));
+    if !bool::from(computed.as_bytes().ct_eq(expected_challenge.as_bytes())) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "unauthorized",
+                message: "OIDC PKCE code_verifier mismatch",
+            },
+        });
+    }
+    let email = body.subject_email.trim().to_ascii_lowercase();
+    if !email.contains('@') || email.len() > 128 {
+        return Err(bad_request_msg("Invalid OIDC subject_email"));
+    }
+
+    let provider = state
+        .control_store
+        .lock()
+        .await
+        .get_oidc_provider(provider_id)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| bad_request_msg("OIDC provider missing"))?;
+
+    let role = match provider.default_role.as_str() {
+        "tenant_admin" => identity::Role::tenant_admin(),
+        "site_operator" => identity::Role::site_operator(),
+        _ => identity::Role::viewer(),
+    };
+    let tid = identity::TenantId::from(tenant_id);
+    let user = identity::User::new(
+        format!("oidc-{}", Uuid::new_v4().simple()),
+        email,
+        "oidc-federated-no-local-password".to_string(),
+    )
+    .map_err(|_| node_jobs::internal_error())?;
+    let session = identity::Session::new(user.id(), tid, 3600, 1800)
+        .map_err(|_| node_jobs::internal_error())?;
+    {
+        let id_store = state.identity_store.lock().await;
+        id_store
+            .create_user(&user)
+            .map_err(|_| node_jobs::internal_error())?;
+        id_store
+            .save_role_binding(&identity::RoleBinding {
+                user_id: user.id(),
+                role,
+                scope: identity::Scope::Tenant { tenant_id: tid },
+            })
+            .map_err(|_| node_jobs::internal_error())?;
+        id_store
+            .save_session(&session)
+            .map_err(|_| node_jobs::internal_error())?;
+    }
+    let sid = session.id().to_string();
+    let mut resp = (
+        StatusCode::OK,
+        Json(json!({
+            "authenticated": true,
+            "user_id": user.id(),
+            "tenant_id": tenant_id,
+            "role": provider.default_role,
+        })),
+    )
+        .into_response();
+    if let Ok(cookie_val) =
+        axum::http::HeaderValue::from_str(&format!("SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"))
+    {
+        resp.headers_mut()
+            .insert(axum::http::header::SET_COOKIE, cookie_val);
+    }
+    Ok(resp)
 }
 
 fn bad_request_msg(message: &'static str) -> ErrorResponse {
@@ -835,6 +1367,225 @@ mod tests {
             String::from_utf8(rot.into_body().collect().await.unwrap().to_bytes().to_vec())
                 .unwrap();
         assert!(!rot_text.contains("RotatedSecretValue12345!"));
+    }
+
+    #[tokio::test]
+    async fn webauthn_passkey_and_oidc_pkce_flows() {
+        use sha2::{Digest, Sha256};
+
+        let (router, _dir) = test_app();
+
+        // 1. Passkey registration start & finish
+        let reg_start = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/register/start")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg_start.status(), StatusCode::OK);
+        let reg_start_json: Value = serde_json::from_slice(
+            &reg_start.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        let reg_challenge = reg_start_json["challenge"].as_str().unwrap().to_string();
+
+        let reg_finish = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/register/finish")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "challenge": reg_challenge,
+                            "credential_id": "cred-abc-123",
+                            "public_key": "pk-pem-mock",
+                            "label": "YubiKey 5",
+                            "sign_count": 1
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg_finish.status(), StatusCode::CREATED);
+
+        // 2. Passkey login start -> finish (advancing sign_count) -> replay rejected
+        let login_start = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/login/start")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_start.status(), StatusCode::OK);
+        let login_challenge = serde_json::from_slice::<Value>(
+            &login_start.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap()["challenge"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let login_finish = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/login/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "challenge": login_challenge,
+                            "credential_id": "cred-abc-123",
+                            "sign_count": 2
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_finish.status(), StatusCode::OK);
+        assert!(login_finish.headers().get("set-cookie").is_some());
+
+        // Replay with non-advancing sign_count=2 must fail with 401
+        let login_start2 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/login/start")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let ch2 = serde_json::from_slice::<Value>(
+            &login_start2.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap()["challenge"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let replay = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/webauthn/login/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "challenge": ch2,
+                            "credential_id": "cred-abc-123",
+                            "sign_count": 2
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. OIDC Provider + PKCE login + callback
+        let create_idp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/oidc/providers")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "Okta SSO",
+                            "issuer_url": "https://sso.example.com",
+                            "client_id": "fp-client",
+                            "client_secret": "super-secret-oidc-key",
+                            "default_role": "site_operator"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_idp.status(), StatusCode::CREATED);
+        let idp_bytes = create_idp.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8_lossy(&idp_bytes).contains("super-secret-oidc-key"));
+        let provider_id = serde_json::from_slice::<Value>(&idp_bytes).unwrap()["provider"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let verifier = "pkce-verifier-random-string-123456";
+        let challenge = b64url_no_pad(&Sha256::digest(verifier.as_bytes()));
+        let oidc_login = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/oidc/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "provider_id": provider_id,
+                            "code_challenge": challenge,
+                            "redirect_uri": "https://panel.example.com/callback"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oidc_login.status(), StatusCode::OK);
+        let oidc_state = serde_json::from_slice::<Value>(
+            &oidc_login.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap()["state"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let callback = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/oidc/callback")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "state": oidc_state,
+                            "code_verifier": verifier,
+                            "subject_email": "alice@example.com"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(callback.status(), StatusCode::OK);
+        assert!(callback.headers().get("set-cookie").is_some());
     }
 }
 
