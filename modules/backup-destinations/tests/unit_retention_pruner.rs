@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use backup_destinations::retention_pruner::{BackupArchive, RetentionPolicy, RetentionPolicyEngine};
+use backup_destinations::retention_pruner::{
+    BackupArchive, RetentionPolicy, RetentionPolicyEngine,
+};
 use chrono::{TimeZone, Utc};
 
 #[test]
@@ -13,10 +15,26 @@ fn test_retention_pruner_basic_daily() {
     };
 
     let backups = vec![
-        BackupArchive { id: "1".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "2".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "3".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 3, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "4".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 2, 12, 0, 0).unwrap(), destination: "local".into() },
+        BackupArchive {
+            id: "1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "2".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "3".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 3, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "4".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 2, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
     ];
 
     let result = RetentionPolicyEngine::evaluate(&policy, backups);
@@ -38,9 +56,21 @@ fn test_retention_pruner_multiple_per_day() {
     };
 
     let backups = vec![
-        BackupArchive { id: "1".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "2".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 10, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "3".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(), destination: "local".into() },
+        BackupArchive {
+            id: "1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "2".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 10, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "3".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
     ];
 
     let result = RetentionPolicyEngine::evaluate(&policy, backups);
@@ -62,9 +92,21 @@ fn test_retention_pruner_gfs_leap_year_and_boundaries() {
     };
 
     let backups = vec![
-        BackupArchive { id: "y2".into(), timestamp: Utc.with_ymd_and_hms(2024, 2, 29, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "y1".into(), timestamp: Utc.with_ymd_and_hms(2023, 12, 31, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "y0".into(), timestamp: Utc.with_ymd_and_hms(2022, 1, 1, 12, 0, 0).unwrap(), destination: "local".into() },
+        BackupArchive {
+            id: "y2".into(),
+            timestamp: Utc.with_ymd_and_hms(2024, 2, 29, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "y1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 12, 31, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "y0".into(),
+            timestamp: Utc.with_ymd_and_hms(2022, 1, 1, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
     ];
 
     let result = RetentionPolicyEngine::evaluate(&policy, backups);
@@ -89,13 +131,41 @@ fn test_retention_pruner_gfs_mixed() {
     };
 
     let backups = vec![
-        BackupArchive { id: "d1".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "d2".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "d3".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 3, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "w1".into(), timestamp: Utc.with_ymd_and_hms(2023, 9, 28, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "m1".into(), timestamp: Utc.with_ymd_and_hms(2023, 8, 15, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "y1".into(), timestamp: Utc.with_ymd_and_hms(2022, 5, 10, 12, 0, 0).unwrap(), destination: "local".into() },
-        BackupArchive { id: "old".into(), timestamp: Utc.with_ymd_and_hms(2021, 5, 10, 12, 0, 0).unwrap(), destination: "local".into() },
+        BackupArchive {
+            id: "d1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "d2".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 4, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "d3".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 10, 3, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "w1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 9, 28, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "m1".into(),
+            timestamp: Utc.with_ymd_and_hms(2023, 8, 15, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "y1".into(),
+            timestamp: Utc.with_ymd_and_hms(2022, 5, 10, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
+        BackupArchive {
+            id: "old".into(),
+            timestamp: Utc.with_ymd_and_hms(2021, 5, 10, 12, 0, 0).unwrap(),
+            destination: "local".into(),
+        },
     ];
 
     let result = RetentionPolicyEngine::evaluate(&policy, backups);
@@ -121,9 +191,11 @@ fn test_retention_pruner_zero_policy() {
         keep_yearly: 0,
     };
 
-    let backups = vec![
-        BackupArchive { id: "1".into(), timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(), destination: "local".into() }
-    ];
+    let backups = vec![BackupArchive {
+        id: "1".into(),
+        timestamp: Utc.with_ymd_and_hms(2023, 10, 5, 12, 0, 0).unwrap(),
+        destination: "local".into(),
+    }];
 
     let result = RetentionPolicyEngine::evaluate(&policy, backups);
     assert_eq!(result.retain.len(), 0);

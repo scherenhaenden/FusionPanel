@@ -23,6 +23,13 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
   const [kind, setKind] = useState<WebsiteKind>('static');
   const [documentRoot, setDocumentRoot] = useState('');
   const [upstreamUrl, setUpstreamUrl] = useState('');
+  const [runtime, setRuntime] = useState<'nodejs' | 'python'>('nodejs');
+  const [runtimeVersion, setRuntimeVersion] = useState('22-alpine');
+  const [entrypoint, setEntrypoint] = useState('server.js');
+  const [runtimePort, setRuntimePort] = useState('3000');
+  const [runtimeImage, setRuntimeImage] = useState(
+    'node:22-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000001',
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -113,6 +120,29 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
       return;
     }
 
+    if (kind === 'managed_runtime') {
+      const parsedPort = Number.parseInt(runtimePort, 10);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
+        setValidationError('Runtime port must be between 1024 and 65535.');
+        return;
+      }
+      if (!entrypoint.trim() || !runtimeVersion.trim() || !runtimeImage.includes('@sha256:')) {
+        setValidationError('Enter a runtime version, entrypoint, and sha256-pinned image.');
+        return;
+      }
+      setValidationError(null);
+      await onSubmit({
+        domain: canonicalDomain,
+        kind: 'managed_runtime',
+        runtime,
+        runtime_version: runtimeVersion.trim(),
+        entrypoint: entrypoint.trim(),
+        port: parsedPort,
+        image: runtimeImage.trim(),
+      });
+      return;
+    }
+
     const upstreamError = validateUpstreamUrl(upstreamUrl);
     if (upstreamError) {
       setValidationError(upstreamError);
@@ -182,6 +212,17 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
               />
               Reverse proxy
             </label>
+            <label htmlFor="website-kind-runtime" className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
+              <input
+                id="website-kind-runtime"
+                type="radio"
+                name="website-kind"
+                value="managed_runtime"
+                checked={kind === 'managed_runtime'}
+                onChange={() => { setKind('managed_runtime'); setValidationError(null); }}
+              />
+              Managed runtime (Node.js / Python)
+            </label>
           </fieldset>
 
           <div className="rounded border border-gray-200 px-3 py-2 dark:border-gray-700">
@@ -216,6 +257,83 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
                 required
               />
               <p id="website-document-root-help" className="mt-1 text-sm text-gray-600 dark:text-gray-300">Must stay under /srv/fusionpanel/sites/{domain.trim().toLowerCase() || 'domain'}.</p>
+            </div>
+          ) : kind === 'managed_runtime' ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="website-runtime-kind" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Runtime</label>
+                  <select
+                    id="website-runtime-kind"
+                    value={runtime}
+                    onChange={(event) => {
+                      const next = event.target.value as 'nodejs' | 'python';
+                      setRuntime(next);
+                      setRuntimeVersion(next === 'nodejs' ? '22-alpine' : '3.12-slim');
+                      setEntrypoint(next === 'nodejs' ? 'server.js' : 'app.py');
+                      setRuntimePort(next === 'nodejs' ? '3000' : '8000');
+                      setRuntimeImage(
+                        next === 'nodejs'
+                          ? 'node:22-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000001'
+                          : 'python:3.12-slim@sha256:0000000000000000000000000000000000000000000000000000000000000002',
+                      );
+                    }}
+                    disabled={isSubmitting}
+                    className="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  >
+                    <option value="nodejs">Node.js</option>
+                    <option value="python">Python</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="website-runtime-version" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Version</label>
+                  <input
+                    id="website-runtime-version"
+                    type="text"
+                    value={runtimeVersion}
+                    onChange={(event) => setRuntimeVersion(event.target.value)}
+                    disabled={isSubmitting}
+                    className="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="website-runtime-entrypoint" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Entrypoint</label>
+                  <input
+                    id="website-runtime-entrypoint"
+                    type="text"
+                    value={entrypoint}
+                    onChange={(event) => setEntrypoint(event.target.value)}
+                    disabled={isSubmitting}
+                    className="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="website-runtime-port" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Port</label>
+                  <input
+                    id="website-runtime-port"
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={runtimePort}
+                    onChange={(event) => setRuntimePort(event.target.value)}
+                    disabled={isSubmitting}
+                    className="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="website-runtime-image" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Pinned runtime image</label>
+                <input
+                  id="website-runtime-image"
+                  type="text"
+                  value={runtimeImage}
+                  onChange={(event) => setRuntimeImage(event.target.value)}
+                  disabled={isSubmitting}
+                  className="w-full rounded border border-gray-300 p-2 font-mono text-xs text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                />
+              </div>
             </div>
           ) : (
             <div>

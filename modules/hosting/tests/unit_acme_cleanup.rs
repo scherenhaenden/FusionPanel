@@ -46,8 +46,7 @@ fn test_clean_directory_with_expired_and_unexpired() {
 
     // set mtime to 20 seconds ago
     let past = SystemTime::now() - Duration::from_secs(20);
-    let ft = filetime::FileTime::from_system_time(past);
-    filetime::set_file_times(&expired_path, ft, ft).unwrap();
+    f.set_modified(past).unwrap();
 
     let summary = cleaner.clean_directory(dir.path()).unwrap();
 
@@ -110,8 +109,7 @@ fn test_invalid_files_not_scanned() {
     f.write_all(b"data").unwrap();
 
     let past = SystemTime::now() - Duration::from_secs(20);
-    let ft = filetime::FileTime::from_system_time(past);
-    filetime::set_file_times(&invalid_path, ft, ft).unwrap();
+    f.set_modified(past).unwrap();
 
     let summary = cleaner.clean_directory(dir.path()).unwrap();
 

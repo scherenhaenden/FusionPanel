@@ -37,6 +37,18 @@ enum CreateWebsiteRequest {
         domain: String,
         upstream_url: String,
     },
+    ManagedRuntime {
+        domain: String,
+        runtime: fusionpanel_agent_protocol::ManagedRuntimeKind,
+        runtime_version: String,
+        entrypoint: String,
+        port: u16,
+        image: String,
+        #[serde(default)]
+        healthcheck_path: Option<String>,
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,6 +135,45 @@ async fn create_website(
             let upstream_url = validate_upstream_url(&upstream_url)?;
             (domain, WebsiteSpec::ReverseProxy { upstream_url })
         }
+        CreateWebsiteRequest::ManagedRuntime {
+            domain,
+            runtime,
+            runtime_version,
+            entrypoint,
+            port,
+            image,
+            healthcheck_path,
+            env,
+        } => {
+            let domain = validate_domain(&domain)?;
+            let protocol_spec = fusionpanel_agent_protocol::SiteSpec::ManagedRuntime {
+                runtime,
+                runtime_version: runtime_version.clone(),
+                entrypoint: entrypoint.clone(),
+                port,
+                image: image.clone(),
+                healthcheck_path: healthcheck_path.clone(),
+                env: env.clone(),
+            };
+            let probe = fusionpanel_agent_protocol::SiteApplyPayload {
+                site_id: Uuid::new_v4(),
+                domain: domain.clone(),
+                spec: protocol_spec,
+            };
+            probe.validate().map_err(|_| node_jobs::bad_request())?;
+            (
+                domain,
+                WebsiteSpec::ManagedRuntime {
+                    runtime: runtime.as_str().to_string(),
+                    runtime_version,
+                    entrypoint,
+                    port,
+                    image,
+                    healthcheck_path,
+                    env,
+                },
+            )
+        }
     };
 
     let fingerprint = json!({
@@ -180,33 +231,65 @@ async fn delete_website(
     enqueue_and_respond(&state, &idempotency_key, reservation).await
 }
 
+fn website_spec_to_protocol(
+    spec: &WebsiteSpec,
+) -> Result<fusionpanel_agent_protocol::SiteSpec, ErrorResponse> {
+    match spec {
+        WebsiteSpec::Static { document_root } => Ok(fusionpanel_agent_protocol::SiteSpec::Static {
+            document_root: document_root.clone(),
+        }),
+        WebsiteSpec::ReverseProxy { upstream_url } => {
+            Ok(fusionpanel_agent_protocol::SiteSpec::ReverseProxy {
+                upstream_url: upstream_url.clone(),
+            })
+        }
+        WebsiteSpec::ManagedRuntime {
+            runtime,
+            runtime_version,
+            entrypoint,
+            port,
+            image,
+            healthcheck_path,
+            env,
+        } => {
+            let kind = match runtime.as_str() {
+                "nodejs" => fusionpanel_agent_protocol::ManagedRuntimeKind::Nodejs,
+                "python" => fusionpanel_agent_protocol::ManagedRuntimeKind::Python,
+                _ => return Err(node_jobs::bad_request()),
+            };
+            Ok(fusionpanel_agent_protocol::SiteSpec::ManagedRuntime {
+                runtime: kind,
+                runtime_version: runtime_version.clone(),
+                entrypoint: entrypoint.clone(),
+                port: *port,
+                image: image.clone(),
+                healthcheck_path: healthcheck_path.clone(),
+                env: env.clone(),
+            })
+        }
+    }
+}
+
 async fn enqueue_and_respond(
     state: &AppState,
     idempotency_key: &str,
     reservation: WebsiteOperationReservation,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    let payload = match (&reservation.operation, &reservation.site.spec) {
-        (WebsiteOperation::Apply, WebsiteSpec::Static { document_root }) => json!({
-            "version": 1,
-            "request_id": reservation.request_id,
-            "operation": "site.apply",
-            "payload": {
-                "site_id": reservation.site.id,
-                "domain": reservation.site.domain,
-                "spec": { "kind": "static", "document_root": document_root },
-            },
-        }),
-        (WebsiteOperation::Apply, WebsiteSpec::ReverseProxy { upstream_url }) => json!({
-            "version": 1,
-            "request_id": reservation.request_id,
-            "operation": "site.apply",
-            "payload": {
-                "site_id": reservation.site.id,
-                "domain": reservation.site.domain,
-                "spec": { "kind": "reverse_proxy", "upstream_url": upstream_url },
-            },
-        }),
-        (WebsiteOperation::Delete, _) => json!({
+    let payload = match reservation.operation {
+        WebsiteOperation::Apply => {
+            let spec = website_spec_to_protocol(&reservation.site.spec)?;
+            json!({
+                "version": 1,
+                "request_id": reservation.request_id,
+                "operation": "site.apply",
+                "payload": {
+                    "site_id": reservation.site.id,
+                    "domain": reservation.site.domain,
+                    "spec": spec,
+                },
+            })
+        }
+        WebsiteOperation::Delete => json!({
             "version": 1,
             "request_id": reservation.request_id,
             "operation": "site.delete",
@@ -348,14 +431,7 @@ async fn apply_website_tls(
         }
     };
 
-    let spec = match site.spec {
-        WebsiteSpec::Static { document_root } => {
-            fusionpanel_agent_protocol::SiteSpec::Static { document_root }
-        }
-        WebsiteSpec::ReverseProxy { upstream_url } => {
-            fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url }
-        }
-    };
+    let spec = website_spec_to_protocol(&site.spec)?;
 
     let protocol_req = fusionpanel_agent_protocol::Request {
         version: 1,
@@ -410,14 +486,7 @@ async fn delete_website_tls(
         .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
         .map_err(map_store_error)?;
 
-    let spec = match site.spec {
-        WebsiteSpec::Static { document_root } => {
-            fusionpanel_agent_protocol::SiteSpec::Static { document_root }
-        }
-        WebsiteSpec::ReverseProxy { upstream_url } => {
-            fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url }
-        }
-    };
+    let spec = website_spec_to_protocol(&site.spec)?;
 
     let fingerprint = json!({
         "operation": "tls.delete",

@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
 use std::fs;
 use std::io;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DiskStatsEntry {
@@ -58,7 +58,10 @@ impl DiskSaturationMonitor {
                 }
 
                 let parse_field = |index: usize| -> u64 {
-                    parts.get(index).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0)
+                    parts
+                        .get(index)
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0)
                 };
 
                 let entry = DiskStatsEntry {
@@ -95,11 +98,7 @@ impl DiskSaturationMonitor {
             let delta_io_time_ms = curr.io_time_ms.saturating_sub(prev.io_time_ms);
             utilization_pct = (delta_io_time_ms as f64 / elapsed_ms as f64) * 100.0;
             // Clamp 0.0..=100.0
-            if utilization_pct > 100.0 {
-                utilization_pct = 100.0;
-            } else if utilization_pct < 0.0 {
-                utilization_pct = 0.0;
-            }
+            utilization_pct = utilization_pct.clamp(0.0, 100.0);
         }
 
         let delta_reads = curr.reads_completed.saturating_sub(prev.reads_completed);

@@ -27,9 +27,7 @@ fn test_generate_and_validate_configs() {
         "/srv/fusionpanel/sites/example.com".into(),
         spec,
         8080,
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![],
     )
@@ -117,15 +115,13 @@ fn test_validation_rejects_injections() {
 
     // Test Document Root traversal/null byte injection
     let doc_res = SiteConfig::new(
-        site_id.clone(),
-        tenant_id.clone(),
+        site_id,
+        tenant_id,
         domain.clone(),
         "/srv/fusionpanel/sites/../etc/passwd\0".to_string(),
         HostingSpec::Static(hosting::domain::StaticConfig),
         8080,
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![],
     );
@@ -151,15 +147,13 @@ fn test_validation_rejects_injections() {
 
     // Test privileged port conflict/detection
     let port_res = SiteConfig::new(
-        site_id.clone(),
-        tenant_id.clone(),
+        site_id,
+        tenant_id,
         domain.clone(),
         "/srv/fusionpanel/sites/example.com".to_string(),
         HostingSpec::Static(hosting::domain::StaticConfig),
         80, // Privileged port
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![], // < 1024 should be rejected
     );
@@ -178,15 +172,13 @@ fn test_vhost_collision_and_socket_permissions() {
     });
 
     let site1 = SiteConfig::new(
-        site_id.clone(),
-        tenant_id.clone(),
+        site_id,
+        tenant_id,
         domain.clone(),
         "/srv/fusionpanel/sites/example.com".to_string(),
         spec.clone(),
         8080,
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![],
     )
@@ -198,14 +190,12 @@ fn test_vhost_collision_and_socket_permissions() {
     // Check vhost collision setup
     let site2 = SiteConfig::new(
         SiteId(Uuid::new_v4()),
-        tenant_id.clone(),
+        tenant_id,
         domain.clone(), // Same domain
         "/srv/fusionpanel/sites/example.com".to_string(),
         spec.clone(),
         8080,
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![], // Same port
     )
@@ -221,14 +211,12 @@ fn test_vhost_collision_and_socket_permissions() {
     // Check port allocation conflict
     let site3 = SiteConfig::new(
         SiteId(Uuid::new_v4()),
-        tenant_id.clone(),
+        tenant_id,
         DomainName::new("example.org").unwrap(), // Different domain
         "/srv/fusionpanel/sites/example.org".to_string(),
         spec.clone(),
         8080,
-        hosting::domain::ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        hosting::domain::ResourceOwner::PanelOwned { tenant_id },
         "test-user".to_string().try_into().unwrap(),
         vec![], // Same port
     )
@@ -260,9 +248,7 @@ fn test_external_binding_validation() {
         "/src/../secret",
         "/canon",
         "/target",
-        ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        ResourceOwner::PanelOwned { tenant_id },
         "test",
         BindingReadWritePolicy::ReadOnly,
         "REQ-123",
@@ -274,9 +260,7 @@ fn test_external_binding_validation() {
         "/src",
         "/etc/passwd",
         "/target",
-        ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        ResourceOwner::PanelOwned { tenant_id },
         "test",
         BindingReadWritePolicy::ReadOnly,
         "REQ-123",
@@ -288,9 +272,7 @@ fn test_external_binding_validation() {
         "/src",
         "/canon",
         "/target",
-        ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        ResourceOwner::PanelOwned { tenant_id },
         "test",
         BindingReadWritePolicy::ReadOnly,
         "",
@@ -302,9 +284,7 @@ fn test_external_binding_validation() {
         "/src",
         "/canon",
         "/target",
-        ResourceOwner::PanelOwned {
-            tenant_id: tenant_id.clone(),
-        },
+        ResourceOwner::PanelOwned { tenant_id },
         "test",
         BindingReadWritePolicy::ReadOnly,
         "REQ-123",

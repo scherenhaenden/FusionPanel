@@ -107,7 +107,8 @@ impl IoPsiMonitor {
 
     pub fn read_and_parse(path: &str) -> io::Result<IoPsiData> {
         let content = fs::read_to_string(path)?;
-        Self::parse_psi(&content).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid PSI data format"))
+        Self::parse_psi(&content)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid PSI data format"))
     }
 
     pub fn analyze(&self, data: &IoPsiData) -> IoPressureReport {

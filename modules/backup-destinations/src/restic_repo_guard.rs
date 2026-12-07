@@ -71,9 +71,13 @@ impl ResticLockGuard {
         }
     }
 
-    pub fn parse_lock(id: &str, json_data: &str, updated_at: DateTime<Utc>) -> Result<ResticLock, LockError> {
-        let metadata: ResticLockMetadata = serde_json::from_str(json_data)
-            .map_err(|e| LockError::ParseError(e.to_string()))?;
+    pub fn parse_lock(
+        id: &str,
+        json_data: &str,
+        updated_at: DateTime<Utc>,
+    ) -> Result<ResticLock, LockError> {
+        let metadata: ResticLockMetadata =
+            serde_json::from_str(json_data).map_err(|e| LockError::ParseError(e.to_string()))?;
 
         let lock_type = if metadata.exclusive {
             LockType::Exclusive
@@ -95,7 +99,7 @@ impl ResticLockGuard {
         self.cleanup_stale_locks(now);
 
         if !lock.is_stale(now, self.stale_ttl) {
-             self.locks.insert(lock.id.clone(), lock);
+            self.locks.insert(lock.id.clone(), lock);
         }
     }
 
@@ -103,14 +107,22 @@ impl ResticLockGuard {
         self.cleanup_stale_locks(now);
 
         if lock.lock_type == LockType::Exclusive {
-            if let Some(holder) = self.locks.values().find(|l| l.lock_type == LockType::Exclusive) {
+            if let Some(holder) = self
+                .locks
+                .values()
+                .find(|l| l.lock_type == LockType::Exclusive)
+            {
                 return Err(LockError::ExclusiveLockConflict(holder.id.clone()));
             }
             if self.locks.values().any(|l| l.lock_type == LockType::Shared) {
                 return Err(LockError::SharedLockConflict);
             }
         } else {
-            if let Some(holder) = self.locks.values().find(|l| l.lock_type == LockType::Exclusive) {
+            if let Some(holder) = self
+                .locks
+                .values()
+                .find(|l| l.lock_type == LockType::Exclusive)
+            {
                 return Err(LockError::ExclusiveLockConflict(holder.id.clone()));
             }
         }
@@ -132,7 +144,13 @@ impl ResticLockGuard {
         }
     }
 
-    pub fn refresh_lock(&mut self, id: &str, hostname: &str, pid: u32, now: DateTime<Utc>) -> Result<(), LockError> {
+    pub fn refresh_lock(
+        &mut self,
+        id: &str,
+        hostname: &str,
+        pid: u32,
+        now: DateTime<Utc>,
+    ) -> Result<(), LockError> {
         if let Some(lock) = self.locks.get_mut(id) {
             if lock.hostname == hostname && lock.pid == pid {
                 lock.updated_at = now;

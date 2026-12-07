@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use monitoring::psi_parser::{PsiParser, PsiData, PsiMetrics, PressureLevel, PressureTrend};
+use monitoring::psi_parser::{PressureLevel, PressureTrend, PsiData, PsiMetrics, PsiParser};
 use std::io::Write;
 use tempfile::NamedTempFile;
 
@@ -77,24 +77,69 @@ fn test_calculate_level() {
     let degraded = 10.0;
     let critical = 20.0;
 
-    let normal_metric = PsiMetrics { avg10: 5.0, avg60: 5.0, avg300: 5.0, total: 100 };
-    assert_eq!(PsiParser::calculate_level(&normal_metric, degraded, critical), PressureLevel::Normal);
+    let normal_metric = PsiMetrics {
+        avg10: 5.0,
+        avg60: 5.0,
+        avg300: 5.0,
+        total: 100,
+    };
+    assert_eq!(
+        PsiParser::calculate_level(&normal_metric, degraded, critical),
+        PressureLevel::Normal
+    );
 
-    let degraded_metric = PsiMetrics { avg10: 15.0, avg60: 5.0, avg300: 5.0, total: 100 };
-    assert_eq!(PsiParser::calculate_level(&degraded_metric, degraded, critical), PressureLevel::Degraded);
+    let degraded_metric = PsiMetrics {
+        avg10: 15.0,
+        avg60: 5.0,
+        avg300: 5.0,
+        total: 100,
+    };
+    assert_eq!(
+        PsiParser::calculate_level(&degraded_metric, degraded, critical),
+        PressureLevel::Degraded
+    );
 
-    let critical_metric = PsiMetrics { avg10: 25.0, avg60: 5.0, avg300: 5.0, total: 100 };
-    assert_eq!(PsiParser::calculate_level(&critical_metric, degraded, critical), PressureLevel::Critical);
+    let critical_metric = PsiMetrics {
+        avg10: 25.0,
+        avg60: 5.0,
+        avg300: 5.0,
+        total: 100,
+    };
+    assert_eq!(
+        PsiParser::calculate_level(&critical_metric, degraded, critical),
+        PressureLevel::Critical
+    );
 }
 
 #[test]
 fn test_calculate_trend() {
-    let increasing = PsiMetrics { avg10: 10.0, avg60: 5.0, avg300: 2.0, total: 100 };
-    assert_eq!(PsiParser::calculate_trend(&increasing), PressureTrend::Increasing);
+    let increasing = PsiMetrics {
+        avg10: 10.0,
+        avg60: 5.0,
+        avg300: 2.0,
+        total: 100,
+    };
+    assert_eq!(
+        PsiParser::calculate_trend(&increasing),
+        PressureTrend::Increasing
+    );
 
-    let decreasing = PsiMetrics { avg10: 2.0, avg60: 8.0, avg300: 10.0, total: 100 };
-    assert_eq!(PsiParser::calculate_trend(&decreasing), PressureTrend::Decreasing);
+    let decreasing = PsiMetrics {
+        avg10: 2.0,
+        avg60: 8.0,
+        avg300: 10.0,
+        total: 100,
+    };
+    assert_eq!(
+        PsiParser::calculate_trend(&decreasing),
+        PressureTrend::Decreasing
+    );
 
-    let stable = PsiMetrics { avg10: 5.2, avg60: 5.0, avg300: 5.1, total: 100 };
+    let stable = PsiMetrics {
+        avg10: 5.2,
+        avg60: 5.0,
+        avg300: 5.1,
+        total: 100,
+    };
     assert_eq!(PsiParser::calculate_trend(&stable), PressureTrend::Stable);
 }

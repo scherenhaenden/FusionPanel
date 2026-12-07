@@ -40,5 +40,5 @@ fn test_identify_throttle_candidates() {
 
     // 0 bytes threshold should return at least some processes in a typical system
     let candidates_0 = gov.identify_throttle_candidates(0).unwrap();
-    assert!(candidates_0.len() > 0);
+    assert!(!candidates_0.is_empty());
 }
