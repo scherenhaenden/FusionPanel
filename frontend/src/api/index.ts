@@ -51,6 +51,16 @@ import {
   ResticSnapshotRecord,
   RestoreVerificationRecord,
 } from '../types/backups';
+import {
+  DatabaseSchemaResponse,
+  DnssecKeyRecord,
+  DnsTemplateRecordSpec,
+  DnsZoneTemplate,
+  MailDeliveryLog,
+  MailSecurityPolicy,
+  ReadonlyQueryResponse,
+  UpdateMailPolicyRequest,
+} from '../types/net_db_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -1971,6 +1981,100 @@ export const api = {
       '/v1/backups/confidence',
     );
     return response.data.confidence;
+  },
+
+  getDatabaseSchema: async (databaseId: string): Promise<DatabaseSchemaResponse> => {
+    const response = await apiClient.get<DatabaseSchemaResponse>(
+      `/v1/databases/${encodeURIComponent(databaseId)}/schema`,
+    );
+    return response.data;
+  },
+
+  runReadonlyDatabaseQuery: async (
+    databaseId: string,
+    query: string,
+  ): Promise<ReadonlyQueryResponse> => {
+    const response = await apiClient.post<ReadonlyQueryResponse>(
+      `/v1/databases/${encodeURIComponent(databaseId)}/query`,
+      { query },
+    );
+    return response.data;
+  },
+
+  listDnssecKeys: async (zoneId: string): Promise<DnssecKeyRecord[]> => {
+    const response = await apiClient.get<{ keys: DnssecKeyRecord[] }>(
+      `/v1/dns/zones/${encodeURIComponent(zoneId)}/dnssec`,
+    );
+    return response.data.keys ?? [];
+  },
+
+  signDnsZone: async (zoneId: string, algorithm: string = 'ECDSAP256SHA256'): Promise<DnssecKeyRecord> => {
+    const response = await apiClient.post<{ key: DnssecKeyRecord }>(
+      `/v1/dns/zones/${encodeURIComponent(zoneId)}/dnssec/sign`,
+      { algorithm },
+    );
+    return response.data.key;
+  },
+
+  rolloverDnssecKey: async (
+    zoneId: string,
+    algorithm: string = 'ECDSAP256SHA256',
+  ): Promise<DnssecKeyRecord> => {
+    const response = await apiClient.post<{ key: DnssecKeyRecord }>(
+      `/v1/dns/zones/${encodeURIComponent(zoneId)}/dnssec/rollover`,
+      { algorithm },
+    );
+    return response.data.key;
+  },
+
+  listDnsTemplates: async (): Promise<DnsZoneTemplate[]> => {
+    const response = await apiClient.get<{ templates: DnsZoneTemplate[] }>('/v1/dns/templates');
+    return response.data.templates ?? [];
+  },
+
+  createDnsTemplate: async (payload: {
+    name: string;
+    description?: string;
+    records: DnsTemplateRecordSpec[];
+  }): Promise<DnsZoneTemplate> => {
+    const response = await apiClient.post<{ template: DnsZoneTemplate }>('/v1/dns/templates', payload);
+    return response.data.template;
+  },
+
+  applyDnsTemplate: async (
+    zoneId: string,
+    templateId: string,
+  ): Promise<{ applied: boolean; records_count: number }> => {
+    const response = await apiClient.post<{ applied: boolean; records_count: number }>(
+      `/v1/dns/zones/${encodeURIComponent(zoneId)}/apply-template`,
+      { template_id: templateId },
+    );
+    return response.data;
+  },
+
+  getMailPolicy: async (domainId: string): Promise<MailSecurityPolicy | null> => {
+    const response = await apiClient.get<{ policy: MailSecurityPolicy | null }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/policy`,
+    );
+    return response.data.policy ?? null;
+  },
+
+  updateMailPolicy: async (
+    domainId: string,
+    payload: UpdateMailPolicyRequest,
+  ): Promise<MailSecurityPolicy> => {
+    const response = await apiClient.put<{ policy: MailSecurityPolicy }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/policy`,
+      payload,
+    );
+    return response.data.policy;
+  },
+
+  listMailLogs: async (domainId: string): Promise<MailDeliveryLog[]> => {
+    const response = await apiClient.get<{ logs: MailDeliveryLog[] }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/logs`,
+    );
+    return response.data.logs ?? [];
   },
 };
 

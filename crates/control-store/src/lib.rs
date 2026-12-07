@@ -15,6 +15,7 @@ mod dns;
 mod backup_destinations;
 mod mail;
 mod migrations;
+mod net_db_ext;
 mod security;
 mod telemetry;
 mod tls;
@@ -40,6 +41,10 @@ pub use mail::{
     MailOperationReservation, MailResourceState, MailboxRecord,
 };
 pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
+pub use net_db_ext::{
+    is_safe_readonly_sql, DbColumnInfo, DbTableSchema, DnsTemplateRecordSpec, DnsZoneTemplate,
+    DnssecKeyRecord, MailDeliveryLog, MailSecurityPolicy,
+};
 pub use security::{
     valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry, OidcProviderRecord,
     SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord, UserMfaRecord,

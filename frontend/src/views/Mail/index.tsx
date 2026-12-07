@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MailPolicyLogsPanel } from '../../components/Sprint27Panels';
 import {
   api,
   createIdempotencyKey,
@@ -1350,6 +1351,8 @@ export const MailView: React.FC = () => {
           )}
         </div>
       )}
+
+      <MailPolicyLogsPanel domains={domains} />
     </div>
   );
 };

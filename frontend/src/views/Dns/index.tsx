@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { DnssecTemplatesPanel } from '../../components/Sprint27Panels';
 import {
   api,
   DnsRecordEntry,
@@ -646,6 +647,8 @@ export const DnsView: React.FC = () => {
           )}
         </div>
       )}
+
+      <DnssecTemplatesPanel zones={zones} />
     </div>
   );
 };
