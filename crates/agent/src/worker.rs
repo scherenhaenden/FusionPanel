@@ -1274,6 +1274,22 @@ fn classify_status(status: StatusCode) -> Result<(), WorkerError> {
     }
 }
 
+fn site_spec_to_managed(spec: fusionpanel_agent_protocol::SiteSpec) -> ManagedSiteSpec {
+    match spec {
+        fusionpanel_agent_protocol::SiteSpec::Static { document_root } => {
+            ManagedSiteSpec::Static { document_root }
+        }
+        fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url } => {
+            ManagedSiteSpec::ReverseProxy { upstream_url }
+        }
+        fusionpanel_agent_protocol::SiteSpec::ManagedRuntime { port, .. } => {
+            ManagedSiteSpec::ReverseProxy {
+                upstream_url: format!("http://127.0.0.1:{port}"),
+            }
+        }
+    }
+}
+
 fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> {
     let request: ProtocolRequest = serde_json::from_value(payload.clone())
         .map_err(|_| OperationOutcome::failure("Malformed agent operation request"))?;
@@ -1292,14 +1308,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             document_root: payload.document_root,
         }),
         ProtocolOperation::SiteApply(payload) => {
-            let spec = match payload.spec {
-                fusionpanel_agent_protocol::SiteSpec::Static { document_root } => {
-                    ManagedSiteSpec::Static { document_root }
-                }
-                fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             Ok(TypedOperation::SiteApply {
                 site_id: payload.site_id,
                 domain: payload.domain,
@@ -1311,14 +1320,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             domain: payload.domain,
         }),
         ProtocolOperation::TlsApply(payload) => {
-            let spec = match payload.spec {
-                fusionpanel_agent_protocol::SiteSpec::Static { document_root } => {
-                    ManagedSiteSpec::Static { document_root }
-                }
-                fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             Ok(TypedOperation::TlsApply {
                 site_id: payload.site_id,
                 domain: payload.domain,
@@ -1327,14 +1329,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             })
         }
         ProtocolOperation::TlsDelete(payload) => {
-            let spec = match payload.spec {
-                fusionpanel_agent_protocol::SiteSpec::Static { document_root } => {
-                    ManagedSiteSpec::Static { document_root }
-                }
-                fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             Ok(TypedOperation::TlsDelete {
                 site_id: payload.site_id,
                 domain: payload.domain,
