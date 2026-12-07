@@ -35,8 +35,9 @@ pub use mail::{
 };
 pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
 pub use security::{
-    ApiTokenRecord, AuditLogEntry, OidcProviderRecord, SecretRotationRecord,
-    SecurityPolicyRevisionRecord, SecurityRuleRecord, UserMfaRecord, WebAuthnCredentialRecord,
+    valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry, OidcProviderRecord,
+    SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord, UserMfaRecord,
+    WebAuthnCredentialRecord,
 };
 
 pub use databases::{
