@@ -854,6 +854,105 @@ impl ControlStore {
         }
         Ok(ApiTokenGovernanceVerdict::Allowed)
     }
+
+    fn ensure_jail_tables(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS security_jail_policies (
+                tenant_id TEXT NOT NULL,
+                jail_name TEXT NOT NULL,
+                enabled INTEGER NOT NULL,
+                max_retries INTEGER NOT NULL,
+                ban_seconds INTEGER NOT NULL,
+                allowlist_cidrs_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, jail_name)
+            );
+            CREATE TABLE IF NOT EXISTS security_jail_bans (
+                tenant_id TEXT NOT NULL,
+                jail_name TEXT NOT NULL,
+                ip TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                banned_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, jail_name, ip)
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_jail_policy(
+        &self,
+        tenant_id: Uuid,
+        jail_name: &str,
+        enabled: bool,
+        max_retries: u32,
+        ban_seconds: u32,
+        allowlist_cidrs: &[String],
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_jail_tables()?;
+        let cidrs_json =
+            serde_json::to_string(allowlist_cidrs).map_err(|e| StoreError::Parse(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO security_jail_policies (tenant_id, jail_name, enabled, max_retries, ban_seconds, allowlist_cidrs_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(tenant_id, jail_name) DO UPDATE SET
+                enabled = excluded.enabled,
+                max_retries = excluded.max_retries,
+                ban_seconds = excluded.ban_seconds,
+                allowlist_cidrs_json = excluded.allowlist_cidrs_json,
+                updated_at = excluded.updated_at",
+            params![
+                tenant_id.to_string(),
+                jail_name,
+                enabled as i64,
+                max_retries as i64,
+                ban_seconds as i64,
+                cidrs_json,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_jail_policies(&self, tenant_id: Uuid) -> Result<Vec<serde_json::Value>, StoreError> {
+        self.ensure_jail_tables()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT jail_name, enabled, max_retries, ban_seconds, allowlist_cidrs_json, updated_at
+             FROM security_jail_policies WHERE tenant_id = ?1 ORDER BY jail_name",
+        )?;
+        let rows = stmt.query_map([tenant_id.to_string()], |r| {
+            let jail_name: String = r.get(0)?;
+            let enabled: i64 = r.get(1)?;
+            let max_retries: i64 = r.get(2)?;
+            let ban_seconds: i64 = r.get(3)?;
+            let cidrs_json: String = r.get(4)?;
+            let updated_at: String = r.get(5)?;
+            let allowlist: Vec<String> = serde_json::from_str(&cidrs_json).unwrap_or_default();
+            Ok(serde_json::json!({
+                "jail_name": jail_name,
+                "enabled": enabled != 0,
+                "max_retries": max_retries,
+                "ban_seconds": ban_seconds,
+                "allowlist_cidrs": allowlist,
+                "updated_at": updated_at,
+            }))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    pub fn unban_jail_ip(
+        &self,
+        tenant_id: Uuid,
+        jail_name: &str,
+        ip: &str,
+    ) -> Result<bool, StoreError> {
+        self.ensure_jail_tables()?;
+        let affected = self.conn.execute(
+            "DELETE FROM security_jail_bans WHERE tenant_id = ?1 AND jail_name = ?2 AND ip = ?3",
+            params![tenant_id.to_string(), jail_name, ip],
+        )?;
+        Ok(affected > 0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
