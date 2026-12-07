@@ -27,6 +27,22 @@ import {
   UpsertMailDkimRequest,
   MailDkimOperationResponse,
 } from '../types';
+import {
+  ConnectorDeliveryRecord,
+  CreateConnectorRequest,
+  CreateNetworkCheckRequest,
+  DiagnosticsBundleResponse,
+  MetricHistoryPoint,
+  NetworkCheckRecord,
+  NotificationConnectorRecord,
+  PublicStatusPageResponse,
+  ResourceSampleRecord,
+  ResourceScopeKind,
+  RunNetworkCheckResponse,
+  StatusPageConfigRecord,
+  TelemetryIncidentRecord,
+  UpdateStatusPageRequest,
+} from '../types/telemetry';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -1765,6 +1781,112 @@ export const api = {
       { expected_revision: expectedRevision },
     );
     return response.data.plan;
+  },
+
+  getTelemetryHistory: async (
+    nodeId: string,
+    minutes: number = 60,
+    bucketSecs: number = 60,
+  ): Promise<MetricHistoryPoint[]> => {
+    const response = await apiClient.get<{ points: MetricHistoryPoint[] }>('/v1/telemetry/history', {
+      params: { node_id: nodeId, minutes, bucket_secs: bucketSecs },
+    });
+    return response.data.points ?? [];
+  },
+
+  getResourceBreakdown: async (kind: ResourceScopeKind = 'container'): Promise<ResourceSampleRecord[]> => {
+    const response = await apiClient.get<{ resources: ResourceSampleRecord[] }>('/v1/telemetry/resources', {
+      params: { kind },
+    });
+    return response.data.resources ?? [];
+  },
+
+  getResourceHistory: async (
+    kind: ResourceScopeKind,
+    id: string,
+    minutes: number = 60,
+  ): Promise<ResourceSampleRecord[]> => {
+    const response = await apiClient.get<{ samples: ResourceSampleRecord[] }>(
+      `/v1/telemetry/resources/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      { params: { minutes } },
+    );
+    return response.data.samples ?? [];
+  },
+
+  listNetworkChecks: async (): Promise<NetworkCheckRecord[]> => {
+    const response = await apiClient.get<{ checks: NetworkCheckRecord[] }>('/v1/telemetry/checks');
+    return response.data.checks ?? [];
+  },
+
+  createNetworkCheck: async (payload: CreateNetworkCheckRequest): Promise<NetworkCheckRecord> => {
+    const response = await apiClient.post<{ check: NetworkCheckRecord }>('/v1/telemetry/checks', payload);
+    return response.data.check;
+  },
+
+  deleteNetworkCheck: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/telemetry/checks/${encodeURIComponent(id)}`);
+  },
+
+  runNetworkCheck: async (id: string): Promise<RunNetworkCheckResponse> => {
+    const response = await apiClient.post<RunNetworkCheckResponse>(
+      `/v1/telemetry/checks/${encodeURIComponent(id)}/run`,
+      {},
+    );
+    return response.data;
+  },
+
+  listTelemetryIncidents: async (): Promise<TelemetryIncidentRecord[]> => {
+    const response = await apiClient.get<{ incidents: TelemetryIncidentRecord[] }>('/v1/telemetry/incidents');
+    return response.data.incidents ?? [];
+  },
+
+  listConnectors: async (): Promise<NotificationConnectorRecord[]> => {
+    const response = await apiClient.get<{ connectors: NotificationConnectorRecord[] }>('/v1/telemetry/connectors');
+    return response.data.connectors ?? [];
+  },
+
+  createConnector: async (payload: CreateConnectorRequest): Promise<NotificationConnectorRecord> => {
+    const response = await apiClient.post<{ connector: NotificationConnectorRecord }>(
+      '/v1/telemetry/connectors',
+      payload,
+    );
+    return response.data.connector;
+  },
+
+  deleteConnector: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/telemetry/connectors/${encodeURIComponent(id)}`);
+  },
+
+  listConnectorDeliveries: async (): Promise<ConnectorDeliveryRecord[]> => {
+    const response = await apiClient.get<{ deliveries: ConnectorDeliveryRecord[] }>(
+      '/v1/telemetry/connectors/deliveries',
+    );
+    return response.data.deliveries ?? [];
+  },
+
+  getDiagnosticsBundle: async (): Promise<DiagnosticsBundleResponse> => {
+    const response = await apiClient.get<DiagnosticsBundleResponse>('/v1/telemetry/diagnostics');
+    return response.data;
+  },
+
+  getStatusPageConfig: async (): Promise<StatusPageConfigRecord | null> => {
+    const response = await apiClient.get<{ status_page: StatusPageConfigRecord | null }>('/v1/telemetry/status-page');
+    return response.data.status_page ?? null;
+  },
+
+  updateStatusPageConfig: async (payload: UpdateStatusPageRequest): Promise<StatusPageConfigRecord> => {
+    const response = await apiClient.put<{ status_page: StatusPageConfigRecord }>(
+      '/v1/telemetry/status-page',
+      payload,
+    );
+    return response.data.status_page;
+  },
+
+  getPublicStatusPage: async (slug: string): Promise<PublicStatusPageResponse> => {
+    const response = await apiClient.get<PublicStatusPageResponse>(
+      `/v1/status/${encodeURIComponent(slug)}`,
+    );
+    return response.data;
   },
 };
 

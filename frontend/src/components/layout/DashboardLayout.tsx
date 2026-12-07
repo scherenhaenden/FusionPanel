@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
-import { Menu, Sun, Moon, LayoutDashboard, Globe, Database, Network, Mail, Archive, FolderOpen, Clock, Shield, LogOut, Settings, Server, ListChecks, Box } from 'lucide-react';
+import { Menu, Sun, Moon, LayoutDashboard, Globe, Database, Network, Mail, Archive, FolderOpen, Clock, Shield, LogOut, Settings, Server, ListChecks, Box, Activity } from 'lucide-react';
 import { SessionManager } from '../../auth/session';
 import { api } from '../../api';
 
@@ -184,6 +184,12 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
               <NavLink to="/migrations" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Box className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
                 <span className="flex-1 ms-3 whitespace-nowrap">Migrations</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/observability" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
+                <Activity className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
+                <span className="flex-1 ms-3 whitespace-nowrap">Observability</span>
               </NavLink>
             </li>
           </ul>
