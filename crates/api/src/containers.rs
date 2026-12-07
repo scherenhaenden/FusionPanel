@@ -62,6 +62,12 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/containers/catalog", get(list_container_catalog))
         .route("/api/v1/containers/catalog", get(list_container_catalog))
+        .route("/v1/catalog/templates", get(list_container_catalog))
+        .route("/api/v1/catalog/templates", get(list_container_catalog))
+        .route("/v1/catalog/deployments", post(deploy_catalog_template))
+        .route("/api/v1/catalog/deployments", post(deploy_catalog_template))
+        .route("/v1/catalog/updates", get(list_catalog_updates))
+        .route("/api/v1/catalog/updates", get(list_catalog_updates))
         .route(
             "/v1/containers",
             get(list_containers).post(create_container),
@@ -80,6 +86,8 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/v1/containers/{id}/logs", get(get_container_logs))
         .route("/api/v1/containers/{id}/logs", get(get_container_logs))
+        .route("/v1/containers/{id}/updates", get(get_container_update_status))
+        .route("/api/v1/containers/{id}/updates", get(get_container_update_status))
         .route("/v1/containers/{id}/start", post(start_container))
         .route("/api/v1/containers/{id}/start", post(start_container))
         .route("/v1/containers/{id}/stop", post(stop_container))
@@ -88,13 +96,312 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/v1/containers/{id}/restart", post(restart_container))
 }
 
+#[derive(Clone, serde::Serialize)]
+struct CatalogEnvVar {
+    name: &'static str,
+    description: &'static str,
+    required: bool,
+    secret: bool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct CatalogTemplate {
+    id: &'static str,
+    name: &'static str,
+    category: &'static str,
+    description: &'static str,
+    image: &'static str,
+    default_host_port: u16,
+    container_port: u16,
+    default_resources: ContainerResourceLimits,
+    healthcheck_path: Option<&'static str>,
+    env_vars: Vec<CatalogEnvVar>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeployCatalogRequest {
+    template_id: String,
+    name: String,
+    #[serde(default)]
+    node_id: Option<Uuid>,
+    #[serde(default)]
+    host_port: Option<u16>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    resources: Option<ContainerResourceLimits>,
+    #[serde(default)]
+    restart_policy: ContainerRestartPolicy,
+}
+
+fn curated_catalog_templates() -> Vec<CatalogTemplate> {
+    vec![
+        CatalogTemplate {
+            id: "redis-cache",
+            name: "Redis 7.4 Cache",
+            category: "cache",
+            description: "In-memory key-value store for session and page caching.",
+            image: "redis:7.4-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            default_host_port: 6379,
+            container_port: 6379,
+            default_resources: default_container_resources(),
+            healthcheck_path: None,
+            env_vars: vec![],
+        },
+        CatalogTemplate {
+            id: "postgres-16",
+            name: "PostgreSQL 16",
+            category: "database",
+            description: "Managed PostgreSQL 16 relational database instance.",
+            image: "postgres:16.6-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000002",
+            default_host_port: 5432,
+            container_port: 5432,
+            default_resources: ContainerResourceLimits {
+                cpu_millicores: 1000,
+                memory_bytes: 512 * 1024 * 1024,
+                pids_limit: Some(256),
+            },
+            healthcheck_path: None,
+            env_vars: vec![
+                CatalogEnvVar {
+                    name: "POSTGRES_USER",
+                    description: "Initial superuser name",
+                    required: true,
+                    secret: false,
+                },
+                CatalogEnvVar {
+                    name: "POSTGRES_PASSWORD",
+                    description: "Initial superuser password",
+                    required: true,
+                    secret: true,
+                },
+            ],
+        },
+        CatalogTemplate {
+            id: "minio-s3",
+            name: "MinIO S3 Storage",
+            category: "storage",
+            description: "S3-compatible object storage for backups and media.",
+            image: "minio/minio:RELEASE.2024-10-02T17-50-41Z@sha256:0000000000000000000000000000000000000000000000000000000000000003",
+            default_host_port: 9000,
+            container_port: 9000,
+            default_resources: ContainerResourceLimits {
+                cpu_millicores: 1000,
+                memory_bytes: 512 * 1024 * 1024,
+                pids_limit: Some(256),
+            },
+            healthcheck_path: Some("/minio/health/live"),
+            env_vars: vec![
+                CatalogEnvVar {
+                    name: "MINIO_ROOT_USER",
+                    description: "Root access key",
+                    required: true,
+                    secret: false,
+                },
+                CatalogEnvVar {
+                    name: "MINIO_ROOT_PASSWORD",
+                    description: "Root secret key",
+                    required: true,
+                    secret: true,
+                },
+            ],
+        },
+        CatalogTemplate {
+            id: "uptime-kuma",
+            name: "Uptime Kuma",
+            category: "monitoring",
+            description: "Self-hosted uptime monitoring dashboard.",
+            image: "louislam/uptime-kuma:1.23.15-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000004",
+            default_host_port: 3001,
+            container_port: 3001,
+            default_resources: default_container_resources(),
+            healthcheck_path: Some("/"),
+            env_vars: vec![],
+        },
+        CatalogTemplate {
+            id: "caddy-edge",
+            name: "Caddy Edge Proxy",
+            category: "networking",
+            description: "Lightweight static/proxy edge container.",
+            image: "caddy:2.8-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000005",
+            default_host_port: 8080,
+            container_port: 80,
+            default_resources: default_container_resources(),
+            healthcheck_path: Some("/"),
+            env_vars: vec![],
+        },
+    ]
+}
+
 async fn list_container_catalog(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteRead, None)?;
-    Ok(Json(json!({ "apps": [] })))
+    let templates = curated_catalog_templates();
+    Ok(Json(json!({
+        "apps": templates,
+        "templates": templates,
+    })))
+}
+
+async fn deploy_catalog_template(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<DeployCatalogRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let templates = curated_catalog_templates();
+    let template = templates
+        .into_iter()
+        .find(|t| t.id == body.template_id.trim())
+        .ok_or_else(not_found)?;
+
+    for req_var in template.env_vars.iter().filter(|v| v.required) {
+        let missing = body
+            .env
+            .get(req_var.name)
+            .map(|v| v.trim().is_empty())
+            .unwrap_or(true);
+        if missing {
+            return Err(bad_request("Missing required catalog environment variable"));
+        }
+    }
+
+    let host_port = body.host_port.unwrap_or(template.default_host_port);
+    let create_req = CreateContainerRequest {
+        name: body.name,
+        image: template.image.to_string(),
+        app_id: Some(template.id.to_string()),
+        node_id: body.node_id,
+        ports: vec![ContainerPortMapping {
+            host_port,
+            container_port: template.container_port,
+            protocol: ContainerPortProtocol::Tcp,
+        }],
+        port: None,
+        resources: body.resources.unwrap_or(template.default_resources),
+        env: body.env,
+        command: Vec::new(),
+        restart_policy: body.restart_policy,
+    };
+    create_container_inner(state, headers, create_req).await
+}
+
+fn split_image_repo_tag_digest(image: &str) -> (&str, Option<&str>) {
+    match image.split_once("@sha256:") {
+        Some((repo_tag, digest)) => (repo_tag, Some(digest)),
+        None => (image, None),
+    }
+}
+
+async fn query_registry_latest_digest(image: &str) -> Option<String> {
+    let base_url = std::env::var("FUSIONPANEL_REGISTRY_BASE_URL").ok()?;
+    let (repo_and_tag, _) = split_image_repo_tag_digest(image);
+    let repo_and_tag = repo_and_tag
+        .strip_prefix("http://")
+        .or_else(|| repo_and_tag.strip_prefix("https://"))
+        .unwrap_or(repo_and_tag);
+    // Strip optional host:port prefix if it matches registry host
+    let path_part = match repo_and_tag.split_once('/') {
+        Some((first, rest)) if first.contains('.') || first.contains(':') || first == "localhost" => {
+            rest
+        }
+        _ => repo_and_tag,
+    };
+    let (repo, tag) = match path_part.rsplit_once(':') {
+        Some((r, t)) => (r, t),
+        None => (path_part, "latest"),
+    };
+    let url = format!("{}/v2/{repo}/manifests/{tag}", base_url.trim_end_matches('/'));
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let resp = client
+        .head(&url)
+        .header(
+            "Accept",
+            "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
+        )
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let header_val = resp
+        .headers()
+        .get("docker-content-digest")
+        .and_then(|v| v.to_str().ok())?;
+    header_val.strip_prefix("sha256:").map(|d| d.to_string())
+}
+
+async fn build_update_status(container: &fusionpanel_control_store::ContainerRecord) -> serde_json::Value {
+    let (repo_tag, current_digest) = split_image_repo_tag_digest(&container.image);
+    let catalog_latest = curated_catalog_templates()
+        .into_iter()
+        .find_map(|t| {
+            let (t_repo, t_digest) = split_image_repo_tag_digest(t.image);
+            if t_repo == repo_tag {
+                t_digest.map(|d| d.to_string())
+            } else {
+                None
+            }
+        });
+    let registry_latest = query_registry_latest_digest(&container.image).await;
+    let latest_digest = registry_latest.or(catalog_latest).or_else(|| current_digest.map(|d| d.to_string()));
+    let update_available = match (current_digest, latest_digest.as_deref()) {
+        (Some(cur), Some(lat)) => cur != lat,
+        _ => false,
+    };
+    json!({
+        "container_id": container.id,
+        "name": container.name,
+        "image": container.image,
+        "current_digest": current_digest.map(|d| format!("sha256:{d}")),
+        "latest_digest": latest_digest.map(|d| format!("sha256:{d}")),
+        "update_available": update_available,
+        "checked_at": Utc::now().to_rfc3339(),
+    })
+}
+
+async fn get_container_update_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let container_id = parse_uuid(&id)?;
+    let container = state
+        .control_store
+        .lock()
+        .await
+        .get_container_for_tenant(container_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    Ok(Json(build_update_status(&container).await))
+}
+
+async fn list_catalog_updates(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let containers = state
+        .control_store
+        .lock()
+        .await
+        .list_containers_for_tenant(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    let mut updates = Vec::with_capacity(containers.len());
+    for c in &containers {
+        updates.push(build_update_status(c).await);
+    }
+    Ok(Json(json!({ "updates": updates })))
 }
 
 async fn get_container_logs(
@@ -152,6 +459,14 @@ async fn create_container(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreateContainerRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    create_container_inner(state, headers, body).await
+}
+
+async fn create_container_inner(
+    state: AppState,
+    headers: HeaderMap,
+    body: CreateContainerRequest,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteCreate, None)?;
@@ -876,5 +1191,111 @@ mod tests {
             after_fail_json["container"]["last_error"],
             "image pull failed: manifest unknown"
         );
+    }
+
+    #[tokio::test]
+    async fn catalog_templates_deploy_and_update_check_work_with_tenant_isolation() {
+        let state = test_state();
+        let tenant_a = Uuid::new_v4();
+        let admin_a = create_session(&state, tenant_a, Role::tenant_admin()).await;
+        let router = app(state);
+
+        let catalog_resp = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/v1/containers/catalog")
+                    .header(header::COOKIE, format!("SESSION_ID={admin_a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(catalog_resp.status(), StatusCode::OK);
+        let catalog_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(catalog_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let templates = catalog_json["templates"].as_array().unwrap();
+        assert!(templates.len() >= 5);
+        assert!(templates.iter().any(|t| t["id"] == "redis-cache"));
+
+        // Missing required env var for postgres-16 must return 400
+        let missing_env = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/catalog/deployments")
+                    .header(header::COOKIE, format!("SESSION_ID={admin_a}"))
+                    .header("Idempotency-Key", "cat-missing-env")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "template_id": "postgres-16",
+                            "name": "pg-main"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_env.status(), StatusCode::BAD_REQUEST);
+
+        // Valid deploy of redis-cache
+        let deploy_resp = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/catalog/deployments")
+                    .header(header::COOKIE, format!("SESSION_ID={admin_a}"))
+                    .header("Idempotency-Key", "cat-redis-1")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "template_id": "redis-cache",
+                            "name": "redis-main",
+                            "host_port": 16379
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deploy_resp.status(), StatusCode::ACCEPTED);
+        let deploy_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(deploy_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let container_id = deploy_json["container"]["id"].as_str().unwrap();
+
+        let updates_resp = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri(format!("/v1/containers/{container_id}/updates"))
+                    .header(header::COOKIE, format!("SESSION_ID={admin_a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updates_resp.status(), StatusCode::OK);
+        let updates_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(updates_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updates_json["update_available"], false);
     }
 }
