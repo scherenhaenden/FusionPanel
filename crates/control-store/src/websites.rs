@@ -627,6 +627,96 @@ impl ControlStore {
         let rows = statement.query_map([tenant_id.to_string()], raw_website)?;
         rows.map(|row| decode_website(row?)).collect()
     }
+
+    fn ensure_edge_policy_table(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS website_edge_policies (
+                site_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                policy_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn get_website_edge_policy(
+        &self,
+        site_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<WebsiteEdgePolicy>, StoreError> {
+        self.ensure_edge_policy_table()?;
+        let row: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT policy_json FROM website_edge_policies WHERE site_id = ?1 AND tenant_id = ?2",
+                params![site_id.to_string(), tenant_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        row.map(|raw| serde_json::from_str(&raw).map_err(|e| StoreError::Parse(e.to_string())))
+            .transpose()
+    }
+
+    pub fn upsert_website_edge_policy(
+        &self,
+        policy: &WebsiteEdgePolicy,
+    ) -> Result<(), StoreError> {
+        self.ensure_edge_policy_table()?;
+        let raw = serde_json::to_string(policy).map_err(|e| StoreError::Parse(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO website_edge_policies (site_id, tenant_id, policy_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(site_id) DO UPDATE SET
+                tenant_id = excluded.tenant_id,
+                policy_json = excluded.policy_json,
+                updated_at = excluded.updated_at",
+            params![
+                policy.site_id.to_string(),
+                policy.tenant_id.to_string(),
+                raw,
+                policy.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebsiteEdgePolicy {
+    pub site_id: Uuid,
+    pub tenant_id: Uuid,
+    pub force_https: bool,
+    pub canonical_host: Option<String>,
+    pub hsts_enabled: bool,
+    pub hsts_max_age_secs: u64,
+    pub hsts_include_subdomains: bool,
+    pub fastcgi_cache_enabled: bool,
+    pub fastcgi_cache_ttl_secs: u64,
+    pub redis_cache_enabled: bool,
+    pub cdn_purge_webhook_url: Option<String>,
+    pub last_purged_at: Option<String>,
+    pub updated_at: String,
+}
+
+impl WebsiteEdgePolicy {
+    pub fn default_for(site_id: Uuid, tenant_id: Uuid, now: &str) -> Self {
+        Self {
+            site_id,
+            tenant_id,
+            force_https: false,
+            canonical_host: None,
+            hsts_enabled: false,
+            hsts_max_age_secs: 31_536_000,
+            hsts_include_subdomains: false,
+            fastcgi_cache_enabled: false,
+            fastcgi_cache_ttl_secs: 60,
+            redis_cache_enabled: false,
+            cdn_purge_webhook_url: None,
+            last_purged_at: None,
+            updated_at: now.to_string(),
+        }
+    }
 }
 
 #[cfg(test)]
