@@ -483,6 +483,7 @@ impl ControlStore {
         Ok(())
     }
 
+    #[allow(clippy::type_complexity)]
     pub fn consume_webauthn_challenge(
         &self,
         challenge: &str,
@@ -879,6 +880,7 @@ impl ControlStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_jail_policy(
         &self,
         tenant_id: Uuid,

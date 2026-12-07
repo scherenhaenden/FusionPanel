@@ -437,6 +437,7 @@ impl ControlStore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn reserve_wordpress_delete(
         &mut self,
         idempotency_key: &str,
@@ -537,6 +538,7 @@ impl ControlStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn complete_wordpress_job(
         &mut self,
         job_id: Uuid,
