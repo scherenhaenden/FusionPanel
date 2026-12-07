@@ -580,6 +580,211 @@ fn map_store_error(error: StoreError) -> ErrorResponse {
     }
 }
 
+fn valid_cron_fields(expr: &str) -> bool {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    (fields.len() == 5 || fields.len() == 6)
+        && fields.iter().all(|f| {
+            f.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'/' | b'-' | b','))
+        })
+}
+
+async fn list_backup_schedules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedules = state
+        .control_store
+        .lock()
+        .await
+        .list_backup_schedules_for_tenant(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "schedules": schedules })))
+}
+
+async fn get_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .get_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    Ok(Json(json!({ "schedule": schedule })))
+}
+
+async fn create_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateBackupScheduleRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    if body.name.trim().is_empty() || body.name.len() > 80 {
+        return Err(bad_request("Schedule name must be 1..80 characters"));
+    }
+    if !valid_cron_fields(&body.cron_expr) {
+        return Err(bad_request("Invalid cron expression"));
+    }
+    if body.timezone.trim().is_empty() || !body.timezone.is_ascii() || body.timezone.contains(' ') {
+        return Err(bad_request("Invalid timezone"));
+    }
+    if body.retention_count == 0 || body.retention_count > 90 {
+        return Err(bad_request("retention_count must be between 1 and 90"));
+    }
+    let (dest_kind, dest_summary) = match &body.destination {
+        BackupDestination::Local { base_dir } => ("local".to_string(), base_dir.clone()),
+        BackupDestination::S3 {
+            bucket,
+            prefix,
+            endpoint,
+            ..
+        } => (
+            "s3".to_string(),
+            format!("{endpoint}/{bucket}/{}", prefix.as_deref().unwrap_or("")),
+        ),
+    };
+    let now = Utc::now().to_rfc3339();
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .create_backup_schedule(
+            NewBackupScheduleSpec {
+                schedule_id: Uuid::new_v4(),
+                tenant_id: context.tenant_id.to_uuid(),
+                name: body.name.trim().to_string(),
+                cron_expr: body.cron_expr.trim().to_string(),
+                timezone: body.timezone.trim().to_string(),
+                target: body.target,
+                destination_kind: dest_kind,
+                destination_summary: dest_summary,
+                retention_count: body.retention_count,
+                overlap_policy: body.overlap_policy,
+                next_run_at: Some((Utc::now() + chrono::Duration::hours(24)).to_rfc3339()),
+            },
+            &now,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::CREATED, Json(json!({ "schedule": schedule }))))
+}
+
+async fn delete_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found())
+    }
+}
+
+async fn trigger_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<TriggerScheduleRequest>>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let now = Utc::now();
+    let slot_key = body
+        .and_then(|b| b.0.slot_key)
+        .unwrap_or_else(|| now.format("%Y-%m-%dT%H:%MZ").to_string());
+    let job_id = Uuid::new_v4();
+    let next_run = (now + chrono::Duration::hours(24)).to_rfc3339();
+    let res = state
+        .control_store
+        .lock()
+        .await
+        .trigger_backup_schedule_slot(
+            schedule_id,
+            context.tenant_id.to_uuid(),
+            &slot_key,
+            Some(job_id),
+            Some(&next_run),
+            &now.to_rfc3339(),
+        )
+        .map_err(|err| match err {
+            StoreError::NotFound(_) => not_found(),
+            _ => node_jobs::internal_error(),
+        })?;
+    let status = if res.duplicate_slot || res.skipped_overlap {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((
+        status,
+        Json(json!({
+            "schedule": res.schedule,
+            "run": res.run,
+            "duplicate_slot": res.duplicate_slot,
+            "skipped_overlap": res.skipped_overlap,
+        })),
+    ))
+}
+
+async fn cancel_backup_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let schedule = state
+        .control_store
+        .lock()
+        .await
+        .cancel_backup_schedule_run(
+            schedule_id,
+            context.tenant_id.to_uuid(),
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    Ok(Json(json!({ "schedule": schedule })))
+}
+
+async fn list_backup_schedule_runs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::BackupCreate, None)?;
+    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let runs = state
+        .control_store
+        .lock()
+        .await
+        .list_backup_schedule_runs(schedule_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "runs": runs })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,209 +1040,4 @@ mod tests {
             .unwrap();
         assert_eq!(cancel_resp.status(), StatusCode::OK);
     }
-}
-
-fn valid_cron_fields(expr: &str) -> bool {
-    let fields: Vec<&str> = expr.split_whitespace().collect();
-    (fields.len() == 5 || fields.len() == 6)
-        && fields.iter().all(|f| {
-            f.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'/' | b'-' | b','))
-        })
-}
-
-async fn list_backup_schedules(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedules = state
-        .control_store
-        .lock()
-        .await
-        .list_backup_schedules_for_tenant(context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?;
-    Ok(Json(json!({ "schedules": schedules })))
-}
-
-async fn get_backup_schedule(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let schedule = state
-        .control_store
-        .lock()
-        .await
-        .get_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(not_found)?;
-    Ok(Json(json!({ "schedule": schedule })))
-}
-
-async fn create_backup_schedule(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<CreateBackupScheduleRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    if body.name.trim().is_empty() || body.name.len() > 80 {
-        return Err(bad_request("Schedule name must be 1..80 characters"));
-    }
-    if !valid_cron_fields(&body.cron_expr) {
-        return Err(bad_request("Invalid cron expression"));
-    }
-    if body.timezone.trim().is_empty() || !body.timezone.is_ascii() || body.timezone.contains(' ') {
-        return Err(bad_request("Invalid timezone"));
-    }
-    if body.retention_count == 0 || body.retention_count > 90 {
-        return Err(bad_request("retention_count must be between 1 and 90"));
-    }
-    let (dest_kind, dest_summary) = match &body.destination {
-        BackupDestination::Local { base_dir } => ("local".to_string(), base_dir.clone()),
-        BackupDestination::S3 {
-            bucket,
-            prefix,
-            endpoint,
-            ..
-        } => (
-            "s3".to_string(),
-            format!("{endpoint}/{bucket}/{}", prefix.as_deref().unwrap_or("")),
-        ),
-    };
-    let now = Utc::now().to_rfc3339();
-    let schedule = state
-        .control_store
-        .lock()
-        .await
-        .create_backup_schedule(
-            NewBackupScheduleSpec {
-                schedule_id: Uuid::new_v4(),
-                tenant_id: context.tenant_id.to_uuid(),
-                name: body.name.trim().to_string(),
-                cron_expr: body.cron_expr.trim().to_string(),
-                timezone: body.timezone.trim().to_string(),
-                target: body.target,
-                destination_kind: dest_kind,
-                destination_summary: dest_summary,
-                retention_count: body.retention_count,
-                overlap_policy: body.overlap_policy,
-                next_run_at: Some((Utc::now() + chrono::Duration::hours(24)).to_rfc3339()),
-            },
-            &now,
-        )
-        .map_err(|_| node_jobs::internal_error())?;
-    Ok((StatusCode::CREATED, Json(json!({ "schedule": schedule }))))
-}
-
-async fn delete_backup_schedule(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<StatusCode, ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let deleted = state
-        .control_store
-        .lock()
-        .await
-        .delete_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?;
-    if deleted {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found())
-    }
-}
-
-async fn trigger_backup_schedule(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Option<Json<TriggerScheduleRequest>>,
-) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let now = Utc::now();
-    let slot_key = body
-        .and_then(|b| b.0.slot_key)
-        .unwrap_or_else(|| now.format("%Y-%m-%dT%H:%MZ").to_string());
-    let job_id = Uuid::new_v4();
-    let next_run = (now + chrono::Duration::hours(24)).to_rfc3339();
-    let res = state
-        .control_store
-        .lock()
-        .await
-        .trigger_backup_schedule_slot(
-            schedule_id,
-            context.tenant_id.to_uuid(),
-            &slot_key,
-            Some(job_id),
-            Some(&next_run),
-            &now.to_rfc3339(),
-        )
-        .map_err(|err| match err {
-            StoreError::NotFound(_) => not_found(),
-            _ => node_jobs::internal_error(),
-        })?;
-    let status = if res.duplicate_slot || res.skipped_overlap {
-        StatusCode::OK
-    } else {
-        StatusCode::ACCEPTED
-    };
-    Ok((
-        status,
-        Json(json!({
-            "schedule": res.schedule,
-            "run": res.run,
-            "duplicate_slot": res.duplicate_slot,
-            "skipped_overlap": res.skipped_overlap,
-        })),
-    ))
-}
-
-async fn cancel_backup_schedule(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let schedule = state
-        .control_store
-        .lock()
-        .await
-        .cancel_backup_schedule_run(
-            schedule_id,
-            context.tenant_id.to_uuid(),
-            &Utc::now().to_rfc3339(),
-        )
-        .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(not_found)?;
-    Ok(Json(json!({ "schedule": schedule })))
-}
-
-async fn list_backup_schedule_runs(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ErrorResponse> {
-    let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::BackupCreate, None)?;
-    let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let runs = state
-        .control_store
-        .lock()
-        .await
-        .list_backup_schedule_runs(schedule_id, context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?;
-    Ok(Json(json!({ "runs": runs })))
 }

@@ -499,16 +499,26 @@ impl ControlStore {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        self.conn
-            .execute("DELETE FROM webauthn_challenges WHERE challenge = ?1", [challenge])?;
+        self.conn.execute(
+            "DELETE FROM webauthn_challenges WHERE challenge = ?1",
+            [challenge],
+        )?;
         let Some((u, t, kind, exp)) = row else {
             return Ok(None);
         };
         if kind != expected_kind || exp < now_unix {
             return Ok(None);
         }
-        let user_id = u.as_deref().map(Uuid::parse_str).transpose().map_err(|e| StoreError::Parse(e.to_string()))?;
-        let tenant_id = t.as_deref().map(Uuid::parse_str).transpose().map_err(|e| StoreError::Parse(e.to_string()))?;
+        let user_id = u
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|e| StoreError::Parse(e.to_string()))?;
+        let tenant_id = t
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|e| StoreError::Parse(e.to_string()))?;
         Ok(Some((user_id, tenant_id)))
     }
 
@@ -560,7 +570,8 @@ impl ControlStore {
                 created_at: r.get(7)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn get_webauthn_credential_by_cred_id(
@@ -666,13 +677,11 @@ impl ControlStore {
                 created_at: r.get(6)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
-    pub fn get_oidc_provider(
-        &self,
-        id: Uuid,
-    ) -> Result<Option<OidcProviderRecord>, StoreError> {
+    pub fn get_oidc_provider(&self, id: Uuid) -> Result<Option<OidcProviderRecord>, StoreError> {
         self.ensure_auth_ext_tables()?;
         self.conn
             .query_row(
@@ -916,7 +925,10 @@ impl ControlStore {
         Ok(())
     }
 
-    pub fn list_jail_policies(&self, tenant_id: Uuid) -> Result<Vec<serde_json::Value>, StoreError> {
+    pub fn list_jail_policies(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<serde_json::Value>, StoreError> {
         self.ensure_jail_tables()?;
         let mut stmt = self.conn.prepare(
             "SELECT jail_name, enabled, max_retries, ban_seconds, allowlist_cidrs_json, updated_at
@@ -939,7 +951,8 @@ impl ControlStore {
                 "updated_at": updated_at,
             }))
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn unban_jail_ip(
@@ -1059,7 +1072,8 @@ impl ControlStore {
             let cfg: String = r.get(4)?;
             let created_at: String = r.get(5)?;
             let updated_at: String = r.get(6)?;
-            let policy: serde_json::Value = serde_json::from_str(&pol_raw).unwrap_or(serde_json::json!({}));
+            let policy: serde_json::Value =
+                serde_json::from_str(&pol_raw).unwrap_or(serde_json::json!({}));
             Ok(serde_json::json!({
                 "id": id,
                 "revision": rev,
@@ -1070,7 +1084,8 @@ impl ControlStore {
                 "updated_at": updated_at,
             }))
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn upsert_container_sbom(
@@ -1122,7 +1137,14 @@ impl ControlStore {
             "INSERT INTO container_cve_waivers (id, tenant_id, image, cve_id, reason, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(tenant_id, image, cve_id) DO UPDATE SET reason = excluded.reason",
-            params![id.to_string(), tenant_id.to_string(), image, cve_id, reason, now],
+            params![
+                id.to_string(),
+                tenant_id.to_string(),
+                image,
+                cve_id,
+                reason,
+                now
+            ],
         )?;
         Ok(id)
     }

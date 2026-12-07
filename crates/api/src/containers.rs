@@ -86,8 +86,14 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/v1/containers/{id}/logs", get(get_container_logs))
         .route("/api/v1/containers/{id}/logs", get(get_container_logs))
-        .route("/v1/containers/{id}/updates", get(get_container_update_status))
-        .route("/api/v1/containers/{id}/updates", get(get_container_update_status))
+        .route(
+            "/v1/containers/{id}/updates",
+            get(get_container_update_status),
+        )
+        .route(
+            "/api/v1/containers/{id}/updates",
+            get(get_container_update_status),
+        )
         .route("/v1/containers/{id}/start", post(start_container))
         .route("/api/v1/containers/{id}/start", post(start_container))
         .route("/v1/containers/{id}/stop", post(stop_container))
@@ -137,7 +143,9 @@ async fn scan_container_image(
     require_website_permission(&context, Permission::SiteCreate, None)?;
     let image = body.image.trim();
     if !fusionpanel_agent_protocol::valid_pinned_image_ref(image) {
-        return Err(bad_request("Container image must be a valid sha256 digest-pinned reference"));
+        return Err(bad_request(
+            "Container image must be a valid sha256 digest-pinned reference",
+        ));
     }
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -207,7 +215,10 @@ async fn create_cve_waiver(
         Some(body.cve_id.trim()),
         &now,
     );
-    Ok((StatusCode::CREATED, Json(json!({ "waiver_id": id, "cve_id": body.cve_id.trim() }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "waiver_id": id, "cve_id": body.cve_id.trim() })),
+    ))
 }
 
 async fn get_container_sbom(
@@ -447,7 +458,9 @@ async fn query_registry_latest_digest(image: &str) -> Option<String> {
         .unwrap_or(repo_and_tag);
     // Strip optional host:port prefix if it matches registry host
     let path_part = match repo_and_tag.split_once('/') {
-        Some((first, rest)) if first.contains('.') || first.contains(':') || first == "localhost" => {
+        Some((first, rest))
+            if first.contains('.') || first.contains(':') || first == "localhost" =>
+        {
             rest
         }
         _ => repo_and_tag,
@@ -456,7 +469,10 @@ async fn query_registry_latest_digest(image: &str) -> Option<String> {
         Some((r, t)) => (r, t),
         None => (path_part, "latest"),
     };
-    let url = format!("{}/v2/{repo}/manifests/{tag}", base_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/v2/{repo}/manifests/{tag}",
+        base_url.trim_end_matches('/')
+    );
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
@@ -480,20 +496,22 @@ async fn query_registry_latest_digest(image: &str) -> Option<String> {
     header_val.strip_prefix("sha256:").map(|d| d.to_string())
 }
 
-async fn build_update_status(container: &fusionpanel_control_store::ContainerRecord) -> serde_json::Value {
+async fn build_update_status(
+    container: &fusionpanel_control_store::ContainerRecord,
+) -> serde_json::Value {
     let (repo_tag, current_digest) = split_image_repo_tag_digest(&container.image);
-    let catalog_latest = curated_catalog_templates()
-        .into_iter()
-        .find_map(|t| {
-            let (t_repo, t_digest) = split_image_repo_tag_digest(t.image);
-            if t_repo == repo_tag {
-                t_digest.map(|d| d.to_string())
-            } else {
-                None
-            }
-        });
+    let catalog_latest = curated_catalog_templates().into_iter().find_map(|t| {
+        let (t_repo, t_digest) = split_image_repo_tag_digest(t.image);
+        if t_repo == repo_tag {
+            t_digest.map(|d| d.to_string())
+        } else {
+            None
+        }
+    });
     let registry_latest = query_registry_latest_digest(&container.image).await;
-    let latest_digest = registry_latest.or(catalog_latest).or_else(|| current_digest.map(|d| d.to_string()));
+    let latest_digest = registry_latest
+        .or(catalog_latest)
+        .or_else(|| current_digest.map(|d| d.to_string()));
     let update_available = match (current_digest, latest_digest.as_deref()) {
         (Some(cur), Some(lat)) => cur != lat,
         _ => false,
@@ -1476,7 +1494,9 @@ mod tests {
             .unwrap();
         assert_eq!(scan1.status(), StatusCode::OK);
         let s1_json: serde_json::Value = serde_json::from_slice(
-            &axum::body::to_bytes(scan1.into_body(), 64 * 1024).await.unwrap(),
+            &axum::body::to_bytes(scan1.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(s1_json["allowed"], false);
@@ -1529,7 +1549,9 @@ mod tests {
             .await
             .unwrap();
         let s2_json: serde_json::Value = serde_json::from_slice(
-            &axum::body::to_bytes(scan2.into_body(), 64 * 1024).await.unwrap(),
+            &axum::body::to_bytes(scan2.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(s2_json["allowed"], true);
