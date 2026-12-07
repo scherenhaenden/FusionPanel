@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use thiserror::Error;
 use std::str::FromStr;
+use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {
@@ -25,10 +25,26 @@ impl FromStr for Version {
         if parts.is_empty() || parts.len() > 3 {
             return Err(DependencyError::InvalidVersion(s.to_string()));
         }
-        let major = parts.get(0).unwrap_or(&"0").parse().map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
-        let minor = parts.get(1).unwrap_or(&"0").parse().map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
-        let patch = parts.get(2).unwrap_or(&"0").parse().map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
-        Ok(Version { major, minor, patch })
+        let major = parts
+            .first()
+            .unwrap_or(&"0")
+            .parse()
+            .map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
+        let minor = parts
+            .get(1)
+            .unwrap_or(&"0")
+            .parse()
+            .map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
+        let patch = parts
+            .get(2)
+            .unwrap_or(&"0")
+            .parse()
+            .map_err(|_| DependencyError::InvalidVersion(s.to_string()))?;
+        Ok(Version {
+            major,
+            minor,
+            patch,
+        })
     }
 }
 
@@ -48,19 +64,19 @@ impl FromStr for VersionConstraint {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
         if s == "*" || s.is_empty() {
-            return Ok(VersionConstraint::Any);
+            Ok(VersionConstraint::Any)
         } else if let Some(v) = s.strip_prefix(">=") {
-            return Ok(VersionConstraint::GreaterEq(v.trim().parse()?));
+            Ok(VersionConstraint::GreaterEq(v.trim().parse()?))
         } else if let Some(v) = s.strip_prefix("<=") {
-            return Ok(VersionConstraint::LessEq(v.trim().parse()?));
+            Ok(VersionConstraint::LessEq(v.trim().parse()?))
         } else if let Some(v) = s.strip_prefix(">") {
-            return Ok(VersionConstraint::Greater(v.trim().parse()?));
+            Ok(VersionConstraint::Greater(v.trim().parse()?))
         } else if let Some(v) = s.strip_prefix("<") {
-            return Ok(VersionConstraint::Less(v.trim().parse()?));
+            Ok(VersionConstraint::Less(v.trim().parse()?))
         } else if let Some(v) = s.strip_prefix("=") {
-            return Ok(VersionConstraint::Exact(v.trim().parse()?));
+            Ok(VersionConstraint::Exact(v.trim().parse()?))
         } else {
-            return Ok(VersionConstraint::Exact(s.parse()?));
+            Ok(VersionConstraint::Exact(s.parse()?))
         }
     }
 }
@@ -144,10 +160,17 @@ impl DependencySolver {
     }
 
     pub fn add_package(&mut self, package: Package) {
-        self.packages.entry(package.name.clone()).or_default().push(package);
+        self.packages
+            .entry(package.name.clone())
+            .or_default()
+            .push(package);
     }
 
-    pub fn resolve(&self, target_name: &str, constraint: &VersionConstraint) -> Result<Vec<Package>, DependencyError> {
+    pub fn resolve(
+        &self,
+        target_name: &str,
+        constraint: &VersionConstraint,
+    ) -> Result<Vec<Package>, DependencyError> {
         let mut resolved = BTreeMap::new();
         let mut path = Vec::new();
 
@@ -174,11 +197,15 @@ impl DependencySolver {
             return Ok(());
         }
 
-        let candidates = self.packages.get(name).ok_or_else(|| DependencyError::PackageNotFound(name.to_string()))?;
+        let candidates = self
+            .packages
+            .get(name)
+            .ok_or_else(|| DependencyError::PackageNotFound(name.to_string()))?;
 
         path.push(name.to_string());
 
-        let mut matching_candidates: Vec<&Package> = candidates.iter()
+        let mut matching_candidates: Vec<&Package> = candidates
+            .iter()
             .filter(|p| constraint.matches(&p.version))
             .collect();
 

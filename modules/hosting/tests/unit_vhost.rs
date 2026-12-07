@@ -183,8 +183,10 @@ fn test_apply_php_site_success() {
 
 #[test]
 fn test_apply_site_rollback_on_nginx_failure() {
-    let mut env = MockEnvironment::default();
-    env.nginx_test_fails = true;
+    let env = MockEnvironment {
+        nginx_test_fails: true,
+        ..MockEnvironment::default()
+    };
     let orchestrator = VhostOrchestrator::new(
         Box::new(env.clone()),
         PathBuf::from("/etc/nginx/sites-available"),

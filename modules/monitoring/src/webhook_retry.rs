@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
-use hmac::{Hmac, Mac, KeyInit};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use std::time::Duration;
 use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;

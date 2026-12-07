@@ -86,3 +86,34 @@ All branches below start from `sprint-11` after their prerequisites are present 
 ## Scope limits
 
 The sprint delivers a single managed mail node, local aliases, one supported DKIM signing setup and a clean Debian amd64 package. Keep external deliverability, remote relay, public DNS propagation, DNSSEC, mailbox restore, bulk migration, webmail, antispam, HA, installer upgrade/rollback qualification and PHP in their existing follow-up scope. A passing roundtrip is scoped evidence for #54. DNSSEC and mailbox restore still have their own acceptance cases.
+
+## Integrated candidate & qualification evidence — 28 November 2026
+
+- **Synced `master` base:** `84d0c190422e5f5fae02b4b93adbb99b39e0bc8b` (Sprint 10 merge PR #728).
+- **Candidate SHA before docs commit:** `733a87ada5a57aba99705b6f765d96e34c8ba9a6` (`0.12.0-dev.1`, Debian `0.12.0~dev.1-1`).
+- **Release PR (`sprint-11` → `master`, Draft):** [#731](https://github.com/scherenhaenden/FusionPanel/pull/731).
+
+| PR | Scope | Status |
+| --- | --- | --- |
+| [#708](https://github.com/scherenhaenden/FusionPanel/pull/708) | 11.3 Reproducible Debian Bookworm `amd64` `.deb` (#688) | Merged (`16ec095`) |
+| [#709](https://github.com/scherenhaenden/FusionPanel/pull/709) | 11.1a Mail API, control-store v11, `agent-protocol` (#686) | Merged (`48e84d1`) |
+| [#714](https://github.com/scherenhaenden/FusionPanel/pull/714) | Debian 12 systemd clean-install & reboot fixture (#688) | Merged (`5d89b95`) |
+| [#715](https://github.com/scherenhaenden/FusionPanel/pull/715) | 11.1b `/mail` screen, typed API, Jest tests (#686) | Merged (`1cb8fb6`) |
+| [#716](https://github.com/scherenhaenden/FusionPanel/pull/716) | 11.2 Agent `mail_driver` Postfix/Dovecot/DKIM + rollback (#687) | Merged (`92e331d`) |
+| [#724](https://github.com/scherenhaenden/FusionPanel/pull/724) | Mail Docker/Compose/Playwright E2E fixture (#687, #54) | Merged (`993955f`) |
+| [#725](https://github.com/scherenhaenden/FusionPanel/pull/725) | Version bump to `0.12.0-dev.1` | Merged (`b35a6f2`) |
+| [#726](https://github.com/scherenhaenden/FusionPanel/pull/726) | Workspace & agent `rustfmt` alignment | Merged (`e074224`) |
+| [#729](https://github.com/scherenhaenden/FusionPanel/pull/729) | `control-store` v11 `nodes.tenant_id` migration guard & test update | Merged (`04085cc`) |
+| [#733](https://github.com/scherenhaenden/FusionPanel/pull/733) | Sync `sprint-11` with `master` (`84d0c19`, Sprint 10 #728) | Merged (`733a87a`) |
+
+| Gate | Observed result | Status |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | Clean on `733a87a` (and `crates/agent`, `modules/mail` on `04085cc`) | PASS |
+| Workspace unit/integration (`cargo test --locked --offline --workspace`) | Passed on `04085cc`; `fusionpanel-api` (43/43) & `fusionpanel-control-store` (23/23) re-verified on `733a87a` | PASS |
+| Agent suite (`cargo test --locked --offline --manifest-path crates/agent/Cargo.toml`) | 58 passed, 0 failed (`04085cc`) | PASS |
+| Mail module (`cargo test --offline --manifest-path modules/mail/Cargo.toml`) | Passed on `04085cc`; 1 live SMTP/IMAP daemon test ignored (`BLOCKED` in unit mode) | PASS for exercised cases |
+| Clippy (`--all-targets -- -D warnings`) | Workspace and `crates/agent` passed with 0 warnings (`04085cc`) | PASS |
+| Frontend Jest & build | 12 suites / 55 tests passed; `tsc -b && vite build` passed (`733a87a`) | PASS |
+| Packaging & fixture syntax/wiring | `test_deb_layout.sh` (2x reproducible `.deb`), `test_package_layout.sh`, `test_systemd.sh`, `test_deb_systemd_qualification.sh --check`, Mail E2E `bash -n`/`node --check` passed (`04085cc`) | PASS |
+| Mail journey · live Docker/Playwright (`tests/e2e/network-services/fixtures/sprint11/run.sh`) | Fixture wired and syntax-checked; live container stack not executed | NOT_RUN |
+| Debian clean install & reboot · full OS guest (`test_deb_systemd_qualification.sh --ssh ...`) | Fixture wired and `--check` passed; live Debian 12 VM not booted | NOT_RUN |

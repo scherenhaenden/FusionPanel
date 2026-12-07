@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 
-use backup_destinations::glacier_transition::{
-    LifecycleScheduler, S3StorageClass, TransitionRule,
-};
+use backup_destinations::glacier_transition::{LifecycleScheduler, S3StorageClass, TransitionRule};
 
 #[test]
 fn test_standard_to_ia() {

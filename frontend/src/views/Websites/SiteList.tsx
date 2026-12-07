@@ -42,13 +42,19 @@ export const SiteList: React.FC<SiteListProps> = ({ sites, pendingSiteIds, onSel
             const isConfirmingDelete = confirmingSiteId === site.id;
             const configuration = site.kind === 'static'
               ? `Document root: ${site.document_root}`
-              : `Upstream: ${site.upstream_url}`;
+              : site.kind === 'managed_runtime'
+                ? `Runtime: ${site.runtime} ${site.runtime_version} (:${site.port})`
+                : `Upstream: ${site.upstream_url}`;
 
             return (
               <tr key={site.id}>
                 <th scope="row" className="px-4 py-4 text-left font-medium text-gray-900 dark:text-white">{site.domain}</th>
                 <td className="px-4 py-4 text-sm text-gray-700 dark:text-gray-200">
-                  {site.kind === 'static' ? 'Static' : 'Reverse proxy'}
+                  {site.kind === 'static'
+                    ? 'Static'
+                    : site.kind === 'managed_runtime'
+                      ? 'Managed runtime'
+                      : 'Reverse proxy'}
                 </td>
                 <td className="max-w-sm break-all px-4 py-4 text-sm text-gray-700 dark:text-gray-200">{configuration}</td>
                 <td className="px-4 py-4 text-sm text-gray-600 dark:text-gray-300">Deferred to Sprint 4</td>

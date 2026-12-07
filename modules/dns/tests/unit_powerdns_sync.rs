@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-use dns::powerdns_sync::{canonicalize_domain, PdnsChangeType, PdnsRecord, PdnsRrset, PdnsZonePatch};
+use dns::powerdns_sync::{
+    canonicalize_domain, PdnsChangeType, PdnsRecord, PdnsRrset, PdnsZonePatch,
+};
 
 #[test]
 fn test_canonicalize_domain() {

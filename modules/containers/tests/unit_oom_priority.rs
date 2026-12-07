@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 
-use containers::oom_priority::{
-    ContainerOomConfig, ContainerTier, OomRank, OomRanker,
-};
+use containers::oom_priority::{ContainerOomConfig, ContainerTier, OomRank, OomRanker};
 
 #[test]
 fn test_default_scores() {
@@ -90,10 +88,10 @@ fn test_oom_ranker() {
     // Let's check the order manually to match the OomRank Ord logic.
     assert_eq!(ranks[0].container_id, "worker2"); // 1000
     assert_eq!(ranks[1].container_id, "worker1"); // 750
-    assert_eq!(ranks[2].container_id, "app1");    // 0
-    assert_eq!(ranks[3].container_id, "core1");   // -250
-    assert_eq!(ranks[4].container_id, "db2");     // -900
-    assert_eq!(ranks[5].container_id, "db1");     // -950
+    assert_eq!(ranks[2].container_id, "app1"); // 0
+    assert_eq!(ranks[3].container_id, "core1"); // -250
+    assert_eq!(ranks[4].container_id, "db2"); // -900
+    assert_eq!(ranks[5].container_id, "db1"); // -950
 }
 
 #[test]

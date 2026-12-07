@@ -413,24 +413,24 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         return error_response(request_id, "invalid_request", "Invalid helper request");
     }
 
+fn site_spec_to_managed(spec: SiteSpec) -> ManagedSiteSpec {
+    match spec {
+        SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
+        SiteSpec::ReverseProxy { upstream_url } => ManagedSiteSpec::ReverseProxy { upstream_url },
+        SiteSpec::ManagedRuntime { port, .. } => ManagedSiteSpec::ReverseProxy {
+            upstream_url: format!("http://127.0.0.1:{port}"),
+        },
+    }
+}
+
     let result = match request.operation {
         Operation::SiteApply(payload) => {
-            let spec = match payload.spec {
-                SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
-                SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             operations.apply_site(payload.site_id, &payload.domain, &spec)
         }
         Operation::SiteDelete(payload) => operations.delete_site(payload.site_id, &payload.domain),
         Operation::TlsApply(payload) => {
-            let spec = match payload.spec {
-                SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
-                SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             match payload.source {
                 TlsCertificateSource::CustomPem {
                     certificate_pem,
@@ -442,7 +442,8 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
                     &certificate_pem,
                     &private_key_pem,
                 ),
-                TlsCertificateSource::AcmeHttp01 { .. } => {
+                TlsCertificateSource::AcmeHttp01 { .. }
+                | TlsCertificateSource::AcmeDns01 { .. } => {
                     return error_response(
                         request_id,
                         "unsupported_operation",
@@ -452,12 +453,7 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
             }
         }
         Operation::TlsDelete(payload) => {
-            let spec = match payload.spec {
-                SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
-                SiteSpec::ReverseProxy { upstream_url } => {
-                    ManagedSiteSpec::ReverseProxy { upstream_url }
-                }
-            };
+            let spec = site_spec_to_managed(payload.spec);
             operations.delete_site_tls(payload.site_id, &payload.domain, &spec)
         }
         Operation::SystemInfo(_)
@@ -472,7 +468,26 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::DnsProbe(_)
         | Operation::CronApply(_)
         | Operation::CronDelete(_)
-        | Operation::CronRunNow(_) => {
+        | Operation::CronRunNow(_)
+        | Operation::ContainerApply(_)
+        | Operation::ContainerStart(_)
+        | Operation::ContainerStop(_)
+        | Operation::ContainerRestart(_)
+        | Operation::ContainerDelete(_)
+        | Operation::MailDomainApply(_)
+        | Operation::MailDomainDelete(_)
+        | Operation::MailDkimApply(_)
+        | Operation::DeploymentPromote(_)
+        | Operation::DeploymentRollback(_)
+        | Operation::WordPressInstall(_)
+        | Operation::WordPressUpdate(_)
+        | Operation::WordPressDelete(_)
+        | Operation::SecurityPolicyApply(_)
+        | Operation::SecurityPolicyRollback(_)
+        | Operation::SecretRotate(_)
+        | Operation::MigrationStage(_)
+        | Operation::MigrationCutover(_)
+        | Operation::MigrationRollback(_) => {
             return error_response(
                 request_id,
                 "unsupported_operation",

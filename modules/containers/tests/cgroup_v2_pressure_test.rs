@@ -69,8 +69,8 @@ frozen 0
         .read_cgroup_events()
         .expect("Failed to parse cgroup.events");
 
-    assert_eq!(events.populated, true);
-    assert_eq!(events.frozen, false);
+    assert!(events.populated);
+    assert!(!events.frozen);
 }
 
 #[test]

@@ -198,8 +198,22 @@ export const JobsView: React.FC = () => {
                     </td>
                     <td className="px-5 py-4"><JobStatus state={job.state} /></td>
                     <td className="px-5 py-4 text-sm text-gray-700 dark:text-gray-200">{formatDate(job.created_at)}</td>
-                    <td className="px-5 py-4 text-sm text-gray-700 dark:text-gray-200">{job.worker_id || '—'}</td>
-                    <td className="px-5 py-4 text-right">
+                    <td className="px-5 py-4 text-sm text-gray-700 dark:text-gray-200">
+                      {job.worker_id || '—'}
+                      {typeof job.claim_epoch === 'number' && job.claim_epoch > 0 && (
+                        <span className="ml-1.5 text-xs text-gray-400">#{job.claim_epoch}</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-4 text-right space-x-3">
+                      {(job.state === 'running' || job.state === 'failed') && (
+                        <button
+                          type="button"
+                          onClick={() => void api.reconcileJob(job.id, true, true).then(loadJobs)}
+                          className="text-xs font-medium text-amber-700 underline dark:text-amber-300"
+                        >
+                          Reconcile &amp; Retry
+                        </button>
+                      )}
                       <button type="button" onClick={() => selectJob(job)} className="text-sm font-medium text-blue-700 underline dark:text-blue-300">
                         View details
                       </button>

@@ -77,7 +77,9 @@ impl Ord for OomRank {
     fn cmp(&self, other: &Self) -> Ordering {
         // We order OomRank such that higher score_adj (more likely to be killed) comes first.
         // If scores are equal, sort by container_id alphabetically for stable ordering.
-        other.score_adj.cmp(&self.score_adj)
+        other
+            .score_adj
+            .cmp(&self.score_adj)
             .then_with(|| self.container_id.cmp(&other.container_id))
     }
 }

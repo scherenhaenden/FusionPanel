@@ -135,10 +135,9 @@ impl SwapThrashingDetector {
     ) -> Result<SwapHealthReport, String> {
         let curr_vmstat = Self::parse_vmstat(vmstat_content)
             .ok_or_else(|| "Failed to parse required keys from vmstat".to_string())?;
-        
-        let meminfo = Self::parse_meminfo(meminfo_content)
-            .unwrap_or_default();
-            
+
+        let meminfo = Self::parse_meminfo(meminfo_content).unwrap_or_default();
+
         let swap_total = meminfo.swap_total.unwrap_or(0);
         let swap_free = meminfo.swap_free.unwrap_or(0);
         let mem_available = meminfo.mem_available.unwrap_or(0);
@@ -147,7 +146,7 @@ impl SwapThrashingDetector {
         let mut swap_out_rate = 0.0;
 
         let mut last_stat_guard = self.last_stat.lock().map_err(|_| "Mutex poisoned")?;
-        
+
         if let Some((prev_vmstat, prev_time)) = last_stat_guard.as_ref() {
             let duration = now.saturating_duration_since(*prev_time).as_secs_f64();
             if duration > 0.0 {
@@ -159,12 +158,12 @@ impl SwapThrashingDetector {
                 }
             }
         }
-        
+
         *last_stat_guard = Some((curr_vmstat, now));
         drop(last_stat_guard);
 
         let total_rate = swap_in_rate + swap_out_rate;
-        
+
         let level = if total_rate > 1000.0 {
             ThrashingLevel::SevereThrashing
         } else if total_rate > 100.0 {

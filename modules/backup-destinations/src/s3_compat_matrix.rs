@@ -48,7 +48,10 @@ impl S3CompatRouter {
         let constraints = match provider {
             S3Provider::AwsS3 => ProviderConstraints {
                 min_multipart_chunk_size: 5 * 1024 * 1024,
-                supported_signing_schemes: HashSet::from([UrlSigningScheme::SigV2, UrlSigningScheme::SigV4]),
+                supported_signing_schemes: HashSet::from([
+                    UrlSigningScheme::SigV2,
+                    UrlSigningScheme::SigV4,
+                ]),
                 supports_acls: true,
                 storage_classes: HashSet::from([
                     "STANDARD".to_string(),
@@ -65,9 +68,7 @@ impl S3CompatRouter {
                 min_multipart_chunk_size: 5 * 1024 * 1024,
                 supported_signing_schemes: HashSet::from([UrlSigningScheme::SigV4]),
                 supports_acls: false,
-                storage_classes: HashSet::from([
-                    "STANDARD".to_string(),
-                ]),
+                storage_classes: HashSet::from(["STANDARD".to_string()]),
             },
             S3Provider::GoogleCloudStorage => ProviderConstraints {
                 min_multipart_chunk_size: 5 * 1024 * 1024,
@@ -84,13 +85,14 @@ impl S3CompatRouter {
                 min_multipart_chunk_size: 5 * 1024 * 1024,
                 supported_signing_schemes: HashSet::from([UrlSigningScheme::SigV4]),
                 supports_acls: false,
-                storage_classes: HashSet::from([
-                    "STANDARD".to_string(),
-                ]),
+                storage_classes: HashSet::from(["STANDARD".to_string()]),
             },
             S3Provider::MinIo => ProviderConstraints {
                 min_multipart_chunk_size: 5 * 1024 * 1024,
-                supported_signing_schemes: HashSet::from([UrlSigningScheme::SigV4, UrlSigningScheme::SigV2]),
+                supported_signing_schemes: HashSet::from([
+                    UrlSigningScheme::SigV4,
+                    UrlSigningScheme::SigV2,
+                ]),
                 supports_acls: true,
                 storage_classes: HashSet::from([
                     "STANDARD".to_string(),

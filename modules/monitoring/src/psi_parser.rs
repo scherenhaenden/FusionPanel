@@ -35,7 +35,8 @@ pub struct PsiParser;
 
 impl PsiParser {
     pub fn parse_file(path: &Path) -> Result<PsiData, String> {
-        let content = fs::read_to_string(path).map_err(|e| format!("Failed to read PSI file: {}", e))?;
+        let content =
+            fs::read_to_string(path).map_err(|e| format!("Failed to read PSI file: {}", e))?;
         Self::parse_content(&content)
     }
 
@@ -94,7 +95,11 @@ impl PsiParser {
         })
     }
 
-    pub fn calculate_level(metrics: &PsiMetrics, degraded_threshold: f64, critical_threshold: f64) -> PressureLevel {
+    pub fn calculate_level(
+        metrics: &PsiMetrics,
+        degraded_threshold: f64,
+        critical_threshold: f64,
+    ) -> PressureLevel {
         if metrics.avg10 >= critical_threshold {
             PressureLevel::Critical
         } else if metrics.avg10 >= degraded_threshold {

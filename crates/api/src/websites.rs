@@ -37,6 +37,18 @@ enum CreateWebsiteRequest {
         domain: String,
         upstream_url: String,
     },
+    ManagedRuntime {
+        domain: String,
+        runtime: fusionpanel_agent_protocol::ManagedRuntimeKind,
+        runtime_version: String,
+        entrypoint: String,
+        port: u16,
+        image: String,
+        #[serde(default)]
+        healthcheck_path: Option<String>,
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +63,18 @@ enum ApplyWebsiteTlsRequest {
         #[serde(default)]
         contact_email: Option<String>,
     },
+    AcmeDns01 {
+        acme_directory_url: String,
+        dns_provider: String,
+        #[serde(default)]
+        contact_email: Option<String>,
+        #[serde(default = "default_true")]
+        wildcard_san: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub(super) fn routes() -> Router<AppState> {
@@ -63,6 +87,397 @@ pub(super) fn routes() -> Router<AppState> {
                 .post(apply_website_tls)
                 .delete(delete_website_tls),
         )
+        .route(
+            "/v1/websites/{id}/edge",
+            get(get_website_edge_policy).put(update_website_edge_policy),
+        )
+        .route("/v1/websites/{id}/cache/purge", axum::routing::post(purge_website_cache))
+        .route(
+            "/v1/websites/{id}/waf",
+            get(get_website_waf_policy).put(update_website_waf_policy),
+        )
+        .route("/v1/websites/{id}/waf/probe", axum::routing::post(probe_website_waf))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateWebsiteWafRequest {
+    mode: String,
+    #[serde(default = "default_crs_preset")]
+    crs_preset: String,
+    #[serde(default)]
+    excluded_rule_ids: Vec<u32>,
+}
+
+fn default_crs_preset() -> String {
+    "default".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeWafRequest {
+    payload: String,
+}
+
+fn render_modsecurity_directives(policy: &fusionpanel_control_store::WebsiteWafPolicy) -> String {
+    if policy.mode == "off" {
+        return "modsecurity off;".to_string();
+    }
+    let engine = if policy.mode == "detection_only" {
+        "DetectionOnly"
+    } else {
+        "On"
+    };
+    let mut lines = vec![
+        "modsecurity on;".to_string(),
+        format!("SecRuleEngine {engine}"),
+    ];
+    if policy.crs_preset == "wordpress" {
+        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_wordpress=1\"".to_string());
+    } else if policy.crs_preset == "nextcloud" {
+        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_nextcloud=1\"".to_string());
+    }
+    for rule_id in &policy.excluded_rule_ids {
+        lines.push(format!("SecRuleRemoveById {rule_id}"));
+    }
+    lines.join("\n")
+}
+
+fn detect_waf_signature(payload: &str) -> Option<(u32, &'static str)> {
+    let lower = payload.to_ascii_lowercase();
+    if lower.contains("union select") || lower.contains("' or '1'='1") || lower.contains("' or 1=1") {
+        return Some((942100, "SQL Injection Attack Detected via libinjection"));
+    }
+    if lower.contains("<script") || lower.contains("onerror=") || lower.contains("javascript:") {
+        return Some((941100, "XSS Attack Detected via libinjection"));
+    }
+    None
+}
+
+async fn get_website_waf_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_waf_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteWafPolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let directives = render_modsecurity_directives(&policy);
+    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+}
+
+async fn update_website_waf_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateWebsiteWafRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    if !matches!(req.mode.as_str(), "off" | "detection_only" | "on") {
+        return Err(node_jobs::bad_request());
+    }
+    if !matches!(req.crs_preset.as_str(), "default" | "wordpress" | "nextcloud") {
+        return Err(node_jobs::bad_request());
+    }
+    if req.excluded_rule_ids.len() > 64 {
+        return Err(node_jobs::bad_request());
+    }
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let policy = fusionpanel_control_store::WebsiteWafPolicy {
+        site_id,
+        tenant_id: context.tenant_id.to_uuid(),
+        mode: req.mode,
+        crs_preset: req.crs_preset,
+        excluded_rule_ids: req.excluded_rule_ids,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    store
+        .upsert_website_waf_policy(&policy)
+        .map_err(map_store_error)?;
+    let directives = render_modsecurity_directives(&policy);
+    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+}
+
+async fn probe_website_waf(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ProbeWafRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_waf_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteWafPolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let matched = if policy.mode == "off" {
+        None
+    } else {
+        detect_waf_signature(&req.payload).filter(|(rule_id, _)| !policy.excluded_rule_ids.contains(rule_id))
+    };
+    let blocked = policy.mode == "on" && matched.is_some();
+    Ok(Json(json!({
+        "mode": policy.mode,
+        "blocked": blocked,
+        "matched_rule_id": matched.map(|(r, _)| r),
+        "matched_message": matched.map(|(_, m)| m),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateWebsiteEdgeRequest {
+    #[serde(default)]
+    force_https: bool,
+    #[serde(default)]
+    canonical_host: Option<String>,
+    #[serde(default)]
+    hsts_enabled: bool,
+    #[serde(default = "default_hsts_max_age")]
+    hsts_max_age_secs: u64,
+    #[serde(default)]
+    hsts_include_subdomains: bool,
+    #[serde(default)]
+    fastcgi_cache_enabled: bool,
+    #[serde(default = "default_fastcgi_ttl")]
+    fastcgi_cache_ttl_secs: u64,
+    #[serde(default)]
+    redis_cache_enabled: bool,
+    #[serde(default)]
+    cdn_purge_webhook_url: Option<String>,
+}
+
+fn default_hsts_max_age() -> u64 {
+    31_536_000
+}
+
+fn default_fastcgi_ttl() -> u64 {
+    60
+}
+
+fn render_nginx_edge_directives(
+    domain: &str,
+    policy: &fusionpanel_control_store::WebsiteEdgePolicy,
+) -> String {
+    let mut lines = Vec::new();
+    if policy.force_https {
+        lines.push(format!("return 301 https://{domain}$request_uri;"));
+    }
+    if let Some(target) = policy.canonical_host.as_deref() {
+        let canonical = match target {
+            "www" if !domain.starts_with("www.") => format!("www.{domain}"),
+            "apex" => domain.strip_prefix("www.").unwrap_or(domain).to_string(),
+            _ => domain.to_string(),
+        };
+        if canonical != domain {
+            lines.push(format!("if ($host != \"{canonical}\") {{ return 308 https://{canonical}$request_uri; }}"));
+        }
+    }
+    if policy.hsts_enabled {
+        let sub = if policy.hsts_include_subdomains {
+            "; includeSubDomains"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "add_header Strict-Transport-Security \"max-age={}{sub}\" always;",
+            policy.hsts_max_age_secs
+        ));
+    }
+    if policy.fastcgi_cache_enabled {
+        lines.push("fastcgi_cache fusionpanel_zone;".to_string());
+        lines.push(format!(
+            "fastcgi_cache_valid 200 301 302 {}s;",
+            policy.fastcgi_cache_ttl_secs
+        ));
+        lines.push("add_header X-Cache-Status $upstream_cache_status always;".to_string());
+    }
+    if policy.redis_cache_enabled {
+        lines.push("add_header X-Redis-Cache-Enabled \"1\" always;".to_string());
+    }
+    lines.join("\n")
+}
+
+async fn get_website_edge_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteEdgePolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let directives = render_nginx_edge_directives(&site.domain, &policy);
+    Ok(Json(json!({
+        "edge": policy,
+        "nginx_directives": directives,
+    })))
+}
+
+async fn update_website_edge_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateWebsiteEdgeRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+
+    if let Some(ref host_mode) = req.canonical_host {
+        if !matches!(host_mode.as_str(), "apex" | "www") {
+            return Err(node_jobs::bad_request());
+        }
+    }
+    if req.hsts_max_age_secs > 63_072_000 || req.fastcgi_cache_ttl_secs > 86_400 {
+        return Err(node_jobs::bad_request());
+    }
+    let cdn_purge_webhook_url = match req.cdn_purge_webhook_url {
+        Some(url) if !url.trim().is_empty() => Some(validate_upstream_url(&url)?),
+        _ => None,
+    };
+
+    let store = state.control_store.lock().await;
+    let site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let existing = store
+        .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let now = Utc::now().to_rfc3339();
+    let policy = fusionpanel_control_store::WebsiteEdgePolicy {
+        site_id,
+        tenant_id: context.tenant_id.to_uuid(),
+        force_https: req.force_https,
+        canonical_host: req.canonical_host,
+        hsts_enabled: req.hsts_enabled,
+        hsts_max_age_secs: req.hsts_max_age_secs,
+        hsts_include_subdomains: req.hsts_include_subdomains,
+        fastcgi_cache_enabled: req.fastcgi_cache_enabled,
+        fastcgi_cache_ttl_secs: req.fastcgi_cache_ttl_secs,
+        redis_cache_enabled: req.redis_cache_enabled,
+        cdn_purge_webhook_url,
+        last_purged_at: existing.and_then(|p| p.last_purged_at),
+        updated_at: now,
+    };
+    store
+        .upsert_website_edge_policy(&policy)
+        .map_err(map_store_error)?;
+    let directives = render_nginx_edge_directives(&site.domain, &policy);
+    Ok(Json(json!({
+        "edge": policy,
+        "nginx_directives": directives,
+    })))
+}
+
+async fn purge_website_cache(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+
+    let (site, mut policy) = {
+        let store = state.control_store.lock().await;
+        let site = store
+            .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+            .map_err(map_store_error)?;
+        let policy = store
+            .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+            .map_err(map_store_error)?
+            .unwrap_or_else(|| {
+                fusionpanel_control_store::WebsiteEdgePolicy::default_for(
+                    site_id,
+                    context.tenant_id.to_uuid(),
+                    &now,
+                )
+            });
+        (site, policy)
+    };
+
+    let mut cdn_status: Option<u16> = None;
+    if let Some(ref webhook_url) = policy.cdn_purge_webhook_url {
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+        {
+            if let Ok(resp) = client
+                .post(webhook_url)
+                .header("X-FusionPanel-Site-Domain", &site.domain)
+                .json(&json!({ "domain": site.domain, "site_id": site_id, "purged_at": &now }))
+                .send()
+                .await
+            {
+                cdn_status = Some(resp.status().as_u16());
+            }
+        }
+    }
+
+    policy.last_purged_at = Some(now.clone());
+    policy.updated_at = now.clone();
+    state
+        .control_store
+        .lock()
+        .await
+        .upsert_website_edge_policy(&policy)
+        .map_err(map_store_error)?;
+
+    Ok(Json(json!({
+        "purged": true,
+        "fastcgi": policy.fastcgi_cache_enabled,
+        "redis": policy.redis_cache_enabled,
+        "cdn_status": cdn_status,
+        "purged_at": now,
+    })))
 }
 
 async fn list_websites(
@@ -123,6 +538,45 @@ async fn create_website(
             let upstream_url = validate_upstream_url(&upstream_url)?;
             (domain, WebsiteSpec::ReverseProxy { upstream_url })
         }
+        CreateWebsiteRequest::ManagedRuntime {
+            domain,
+            runtime,
+            runtime_version,
+            entrypoint,
+            port,
+            image,
+            healthcheck_path,
+            env,
+        } => {
+            let domain = validate_domain(&domain)?;
+            let protocol_spec = fusionpanel_agent_protocol::SiteSpec::ManagedRuntime {
+                runtime,
+                runtime_version: runtime_version.clone(),
+                entrypoint: entrypoint.clone(),
+                port,
+                image: image.clone(),
+                healthcheck_path: healthcheck_path.clone(),
+                env: env.clone(),
+            };
+            let probe = fusionpanel_agent_protocol::SiteApplyPayload {
+                site_id: Uuid::new_v4(),
+                domain: domain.clone(),
+                spec: protocol_spec,
+            };
+            probe.validate().map_err(|_| node_jobs::bad_request())?;
+            (
+                domain,
+                WebsiteSpec::ManagedRuntime {
+                    runtime: runtime.as_str().to_string(),
+                    runtime_version,
+                    entrypoint,
+                    port,
+                    image,
+                    healthcheck_path,
+                    env,
+                },
+            )
+        }
     };
 
     let fingerprint = json!({
@@ -180,33 +634,65 @@ async fn delete_website(
     enqueue_and_respond(&state, &idempotency_key, reservation).await
 }
 
+fn website_spec_to_protocol(
+    spec: &WebsiteSpec,
+) -> Result<fusionpanel_agent_protocol::SiteSpec, ErrorResponse> {
+    match spec {
+        WebsiteSpec::Static { document_root } => Ok(fusionpanel_agent_protocol::SiteSpec::Static {
+            document_root: document_root.clone(),
+        }),
+        WebsiteSpec::ReverseProxy { upstream_url } => {
+            Ok(fusionpanel_agent_protocol::SiteSpec::ReverseProxy {
+                upstream_url: upstream_url.clone(),
+            })
+        }
+        WebsiteSpec::ManagedRuntime {
+            runtime,
+            runtime_version,
+            entrypoint,
+            port,
+            image,
+            healthcheck_path,
+            env,
+        } => {
+            let kind = match runtime.as_str() {
+                "nodejs" => fusionpanel_agent_protocol::ManagedRuntimeKind::Nodejs,
+                "python" => fusionpanel_agent_protocol::ManagedRuntimeKind::Python,
+                _ => return Err(node_jobs::bad_request()),
+            };
+            Ok(fusionpanel_agent_protocol::SiteSpec::ManagedRuntime {
+                runtime: kind,
+                runtime_version: runtime_version.clone(),
+                entrypoint: entrypoint.clone(),
+                port: *port,
+                image: image.clone(),
+                healthcheck_path: healthcheck_path.clone(),
+                env: env.clone(),
+            })
+        }
+    }
+}
+
 async fn enqueue_and_respond(
     state: &AppState,
     idempotency_key: &str,
     reservation: WebsiteOperationReservation,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    let payload = match (&reservation.operation, &reservation.site.spec) {
-        (WebsiteOperation::Apply, WebsiteSpec::Static { document_root }) => json!({
-            "version": 1,
-            "request_id": reservation.request_id,
-            "operation": "site.apply",
-            "payload": {
-                "site_id": reservation.site.id,
-                "domain": reservation.site.domain,
-                "spec": { "kind": "static", "document_root": document_root },
-            },
-        }),
-        (WebsiteOperation::Apply, WebsiteSpec::ReverseProxy { upstream_url }) => json!({
-            "version": 1,
-            "request_id": reservation.request_id,
-            "operation": "site.apply",
-            "payload": {
-                "site_id": reservation.site.id,
-                "domain": reservation.site.domain,
-                "spec": { "kind": "reverse_proxy", "upstream_url": upstream_url },
-            },
-        }),
-        (WebsiteOperation::Delete, _) => json!({
+    let payload = match reservation.operation {
+        WebsiteOperation::Apply => {
+            let spec = website_spec_to_protocol(&reservation.site.spec)?;
+            json!({
+                "version": 1,
+                "request_id": reservation.request_id,
+                "operation": "site.apply",
+                "payload": {
+                    "site_id": reservation.site.id,
+                    "domain": reservation.site.domain,
+                    "spec": spec,
+                },
+            })
+        }
+        WebsiteOperation::Delete => json!({
             "version": 1,
             "request_id": reservation.request_id,
             "operation": "site.delete",
@@ -346,16 +832,40 @@ async fn apply_website_tls(
                 fp,
             )
         }
+        ApplyWebsiteTlsRequest::AcmeDns01 {
+            acme_directory_url,
+            dns_provider,
+            contact_email,
+            wildcard_san,
+        } => {
+            let acme_directory_url = validate_upstream_url(&acme_directory_url)?;
+            let source = fusionpanel_agent_protocol::TlsCertificateSource::AcmeDns01 {
+                acme_directory_url: acme_directory_url.clone(),
+                dns_provider: dns_provider.clone(),
+                contact_email: contact_email.clone(),
+                wildcard_san,
+            };
+            let fp = json!({
+                "operation": "tls.apply",
+                "tenant_id": context.tenant_id,
+                "site_id": site_id,
+                "mode": "acme_dns01",
+                "acme_directory_url": acme_directory_url,
+                "dns_provider": dns_provider,
+                "contact_email": contact_email,
+                "wildcard_san": wildcard_san,
+            });
+            (
+                WebsiteTlsMode::AcmeDns01,
+                Some(acme_directory_url),
+                contact_email,
+                source,
+                fp,
+            )
+        }
     };
 
-    let spec = match site.spec {
-        WebsiteSpec::Static { document_root } => {
-            fusionpanel_agent_protocol::SiteSpec::Static { document_root }
-        }
-        WebsiteSpec::ReverseProxy { upstream_url } => {
-            fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url }
-        }
-    };
+    let spec = website_spec_to_protocol(&site.spec)?;
 
     let protocol_req = fusionpanel_agent_protocol::Request {
         version: 1,
@@ -410,14 +920,7 @@ async fn delete_website_tls(
         .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
         .map_err(map_store_error)?;
 
-    let spec = match site.spec {
-        WebsiteSpec::Static { document_root } => {
-            fusionpanel_agent_protocol::SiteSpec::Static { document_root }
-        }
-        WebsiteSpec::ReverseProxy { upstream_url } => {
-            fusionpanel_agent_protocol::SiteSpec::ReverseProxy { upstream_url }
-        }
-    };
+    let spec = website_spec_to_protocol(&site.spec)?;
 
     let fingerprint = json!({
         "operation": "tls.delete",
@@ -871,13 +1374,49 @@ pub(super) async fn website_authorization_context(
     if let Some(ref bearer) = raw_bearer {
         if bearer.starts_with("fp_tok_") {
             let token_hash = node_jobs::hash_token(bearer);
-            let token_rec = state
-                .control_store
-                .lock()
-                .await
-                .lookup_active_api_token_by_hash(&token_hash)
-                .map_err(|_| node_jobs::internal_error())?
-                .ok_or_else(node_jobs::unauthorized)?;
+            let client_ip = headers
+                .get("x-forwarded-for")
+                .or_else(|| headers.get("x-real-ip"))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(',').next())
+                .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok())
+                .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+            let now_dt = Utc::now();
+            let now_unix = now_dt.timestamp();
+            let now_rfc = now_dt.to_rfc3339();
+            let token_rec = {
+                let mut store = state.control_store.lock().await;
+                let rec = store
+                    .lookup_active_api_token_by_hash(&token_hash)
+                    .map_err(|_| node_jobs::internal_error())?
+                    .ok_or_else(node_jobs::unauthorized)?;
+                match store
+                    .check_api_token_governance(rec.id, client_ip, now_unix, &now_rfc)
+                    .map_err(|_| node_jobs::internal_error())?
+                {
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::Allowed => {}
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::Expired => {
+                        return Err(node_jobs::unauthorized());
+                    }
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::IpDenied => {
+                        return Err(ErrorResponse {
+                            error: ErrorDetail {
+                                code: "forbidden",
+                                message: "API token is not allowed from this client IP",
+                            },
+                        });
+                    }
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::RateLimited => {
+                        return Err(ErrorResponse {
+                            error: ErrorDetail {
+                                code: "rate_limited",
+                                message: "API token rate limit exceeded",
+                            },
+                        });
+                    }
+                }
+                rec
+            };
             let user_id = identity::UserId::from(token_rec.user_id);
             let bindings = state
                 .identity_store
@@ -1742,5 +2281,141 @@ mod tests {
         assert_eq!(get_tls_after.status(), StatusCode::OK);
         let get_tls_after_json = response_json(get_tls_after).await;
         assert_eq!(get_tls_after_json["tls"]["state"], "disabled");
+    }
+
+    #[tokio::test]
+    async fn edge_policy_redirects_hsts_cache_and_purge_work() {
+        let (app, _dir, _identity_store) = test_app();
+
+        let create_resp = send(
+            &app,
+            "POST",
+            "/v1/websites",
+            Some(ADMIN_TOKEN),
+            Some("edge-site-1"),
+            Some(json!({
+                "domain": "edge.example.com",
+                "kind": "static",
+                "document_root": "/srv/fusionpanel/sites/edge.example.com"
+            })),
+        )
+        .await;
+        assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
+        let site_id = response_json(create_resp).await["site"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let put_resp = send(
+            &app,
+            "PUT",
+            &format!("/v1/websites/{site_id}/edge"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({
+                "force_https": true,
+                "canonical_host": "www",
+                "hsts_enabled": true,
+                "hsts_max_age_secs": 31536000,
+                "hsts_include_subdomains": true,
+                "fastcgi_cache_enabled": true,
+                "fastcgi_cache_ttl_secs": 120,
+                "redis_cache_enabled": true
+            })),
+        )
+        .await;
+        assert_eq!(put_resp.status(), StatusCode::OK);
+        let put_json = response_json(put_resp).await;
+        let directives = put_json["nginx_directives"].as_str().unwrap();
+        assert!(directives.contains("return 301 https://edge.example.com$request_uri;"));
+        assert!(directives.contains("Strict-Transport-Security"));
+        assert!(directives.contains("fastcgi_cache fusionpanel_zone;"));
+        assert!(directives.contains("X-Redis-Cache-Enabled"));
+
+        let purge_resp = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/cache/purge"),
+            Some(ADMIN_TOKEN),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(purge_resp.status(), StatusCode::OK);
+        let purge_json = response_json(purge_resp).await;
+        assert_eq!(purge_json["purged"], true);
+        assert_eq!(purge_json["fastcgi"], true);
+        assert_eq!(purge_json["redis"], true);
+    }
+
+    #[tokio::test]
+    async fn waf_policy_directives_and_sqli_xss_probe_blocking_work() {
+        let (app, _dir, _identity_store) = test_app();
+        let create_resp = send(
+            &app,
+            "POST",
+            "/v1/websites",
+            Some(ADMIN_TOKEN),
+            Some("waf-site-1"),
+            Some(json!({
+                "domain": "waf.example.com",
+                "kind": "static",
+                "document_root": "/srv/fusionpanel/sites/waf.example.com"
+            })),
+        )
+        .await;
+        assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
+        let site_id = response_json(create_resp).await["site"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let put_waf = send(
+            &app,
+            "PUT",
+            &format!("/v1/websites/{site_id}/waf"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({
+                "mode": "on",
+                "crs_preset": "wordpress",
+                "excluded_rule_ids": [941100]
+            })),
+        )
+        .await;
+        assert_eq!(put_waf.status(), StatusCode::OK);
+        let waf_json = response_json(put_waf).await;
+        assert!(waf_json["modsecurity_directives"]
+            .as_str()
+            .unwrap()
+            .contains("SecRuleEngine On"));
+
+        // SQLi probe must be blocked
+        let sqli_probe = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/waf/probe"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({ "payload": "id=1 UNION SELECT password FROM users" })),
+        )
+        .await;
+        assert_eq!(sqli_probe.status(), StatusCode::OK);
+        let sqli_json = response_json(sqli_probe).await;
+        assert_eq!(sqli_json["blocked"], true);
+        assert_eq!(sqli_json["matched_rule_id"], 942100);
+
+        // Excluded XSS rule 941100 must not block
+        let xss_probe = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/waf/probe"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({ "payload": "<script>alert(1)</script>" })),
+        )
+        .await;
+        assert_eq!(xss_probe.status(), StatusCode::OK);
+        assert_eq!(response_json(xss_probe).await["blocked"], false);
     }
 }

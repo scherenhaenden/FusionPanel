@@ -4,13 +4,18 @@ mod admin;
 mod alerts;
 mod audit_mfa;
 mod backups;
+mod containers;
 mod cron;
 mod databases;
+mod deployments;
 mod dns;
 mod files;
+mod mail;
 mod metrics;
+mod migrations;
 mod node_jobs;
 mod websites;
+mod wordpress;
 
 use axum::{
     body::Body,
@@ -83,10 +88,18 @@ impl IntoResponse for ErrorResponse {
             "bad_request" => StatusCode::BAD_REQUEST,
             "conflict" => StatusCode::CONFLICT,
             "forbidden" => StatusCode::FORBIDDEN,
+            "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
             "service_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, Json(self)).into_response()
+        let mut resp = (status, Json(self)).into_response();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            resp.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("60"),
+            );
+        }
+        resp
     }
 }
 
@@ -276,9 +289,14 @@ fn app(state: AppState) -> Router {
         .merge(databases::routes())
         .merge(backups::routes())
         .merge(dns::routes())
+        .merge(mail::routes())
         .merge(files::routes())
         .merge(metrics::routes())
         .merge(cron::routes())
+        .merge(containers::routes())
+        .merge(deployments::routes())
+        .merge(wordpress::routes())
+        .merge(migrations::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())

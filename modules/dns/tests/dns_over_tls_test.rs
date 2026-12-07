@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use dns::dns_over_tls::{DotForwarderPolicy, UpstreamEndpoint, Protocol, SpkiPin, FallbackPolicy, DotError};
+use dns::dns_over_tls::{
+    DotError, DotForwarderPolicy, FallbackPolicy, Protocol, SpkiPin, UpstreamEndpoint,
+};
 use std::net::{IpAddr, Ipv4Addr};
 
 #[test]
@@ -31,16 +33,17 @@ fn test_endpoint_creation() {
         Protocol::DoT,
         Some("cloudflare-dns.com".to_string()),
         None,
-    ).unwrap();
+    )
+    .unwrap();
     assert_eq!(ep.ip, ip);
     assert_eq!(ep.port, 853);
     assert_eq!(ep.protocol, Protocol::DoT);
     assert_eq!(ep.tls_auth_name.as_deref(), Some("cloudflare-dns.com"));
-    assert_eq!(ep.health.is_healthy, true);
+    assert!(ep.health.is_healthy);
     assert_eq!(ep.health.latency_ms, None);
 
     ep.update_health(false, Some(42));
-    assert_eq!(ep.health.is_healthy, false);
+    assert!(!ep.health.is_healthy);
     assert_eq!(ep.health.latency_ms, Some(42));
 }
 
@@ -52,7 +55,8 @@ fn test_render_coredns_strict() {
         Protocol::DoT,
         Some("cloudflare-dns.com".to_string()),
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],
@@ -76,7 +80,8 @@ fn test_render_coredns_opportunistic() {
         Protocol::DoT,
         None,
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],
@@ -100,7 +105,8 @@ fn test_render_coredns_strict_missing_hostname() {
         Protocol::DoT,
         None,
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],
@@ -119,7 +125,8 @@ fn test_render_unbound_strict() {
         Protocol::DoT,
         Some("cloudflare-dns.com".to_string()),
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],
@@ -144,7 +151,8 @@ fn test_render_unbound_opportunistic() {
         Protocol::DoT,
         None,
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],
@@ -169,7 +177,8 @@ fn test_render_unbound_unsupported_doh() {
         Protocol::DoH,
         Some("cloudflare-dns.com".to_string()),
         None,
-    ).unwrap();
+    )
+    .unwrap();
 
     let policy = DotForwarderPolicy {
         endpoints: vec![ep],

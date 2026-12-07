@@ -77,11 +77,15 @@ impl SocketMonitor {
         }
     }
 
-    pub fn analyze(&mut self, sockstat_path: &Path, tcp_path: &Path) -> Result<Vec<SocketAnomaly>, String> {
+    pub fn analyze(
+        &mut self,
+        sockstat_path: &Path,
+        tcp_path: &Path,
+    ) -> Result<Vec<SocketAnomaly>, String> {
         let sockstat_content = fs::read_to_string(sockstat_path)
             .map_err(|e| format!("Failed to read sockstat: {}", e))?;
-        let tcp_content = fs::read_to_string(tcp_path)
-            .map_err(|e| format!("Failed to read tcp: {}", e))?;
+        let tcp_content =
+            fs::read_to_string(tcp_path).map_err(|e| format!("Failed to read tcp: {}", e))?;
 
         let mut current_stats = Self::parse_sockstat(&sockstat_content)
             .ok_or_else(|| "Failed to parse sockstat".to_string())?;

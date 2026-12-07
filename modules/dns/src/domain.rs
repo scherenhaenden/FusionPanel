@@ -15,6 +15,12 @@ macro_rules! define_uuid_id {
             }
         }
 
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.0.fmt(f)
@@ -97,7 +103,7 @@ impl DomainName {
             }
             if !label
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '*' )
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '*')
             {
                 return Err(DomainError::InvalidLabel(label.to_string()));
             }

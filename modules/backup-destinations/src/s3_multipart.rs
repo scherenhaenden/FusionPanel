@@ -28,11 +28,11 @@ impl S3MultipartPlanner {
         }
 
         let mut part_size = MIN_PART_SIZE;
-        
+
         if total_size > 0 {
-            let num_parts = (total_size + part_size - 1) / part_size;
+            let num_parts = total_size.div_ceil(part_size);
             if num_parts > MAX_PARTS as u64 {
-                part_size = (total_size + (MAX_PARTS as u64) - 1) / (MAX_PARTS as u64);
+                part_size = total_size.div_ceil(MAX_PARTS as u64);
             }
             if part_size > MAX_PART_SIZE {
                 return Err("Required part size exceeds maximum S3 part size (5 GiB)");
@@ -108,7 +108,10 @@ impl ResumablePartTracker {
         self.remaining_parts(planner).is_empty()
     }
 
-    pub fn verify_manifest(&self, planner: &S3MultipartPlanner) -> Result<Vec<(u32, String)>, &'static str> {
+    pub fn verify_manifest(
+        &self,
+        planner: &S3MultipartPlanner,
+    ) -> Result<Vec<(u32, String)>, &'static str> {
         if !self.is_complete(planner) {
             return Err("Upload incomplete: missing parts");
         }
@@ -121,7 +124,7 @@ impl ResumablePartTracker {
                 return Err("Upload incomplete: missing parts");
             }
         }
-        
+
         Ok(manifest)
     }
 }

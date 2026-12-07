@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use backup_destinations::azure_sas::{AzureSasBuilder, decode_b64, encode_b64};
+use backup_destinations::azure_sas::{decode_b64, encode_b64, AzureSasBuilder};
 
 #[test]
 fn test_base64_decode() {
@@ -34,7 +34,9 @@ fn test_azure_sas_generation() {
         .with_protocol("https")
         .with_version("2020-02-10");
 
-    let sas = builder.generate_sas_token().expect("Failed to generate sas token");
+    let sas = builder
+        .generate_sas_token()
+        .expect("Failed to generate sas token");
 
     // The order of the query string depends on the generate_sas_token implementation
     assert!(sas.contains("st=2024-01-01T00%3A00%3A00Z"));

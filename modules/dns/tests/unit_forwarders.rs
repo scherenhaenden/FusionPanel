@@ -19,15 +19,27 @@ fn test_add_forwarder_ipv6() {
 #[test]
 fn test_add_forwarder_invalid() {
     let mut config = BindForwarderConfig::default();
-    assert_eq!(config.add_forwarder("invalid.ip"), Err(ConfigError::InvalidIp));
-    assert_eq!(config.add_forwarder("256.256.256.256"), Err(ConfigError::InvalidIp));
+    assert_eq!(
+        config.add_forwarder("invalid.ip"),
+        Err(ConfigError::InvalidIp)
+    );
+    assert_eq!(
+        config.add_forwarder("256.256.256.256"),
+        Err(ConfigError::InvalidIp)
+    );
 }
 
 #[test]
 fn test_add_forwarder_syntax_injection() {
     let mut config = BindForwarderConfig::default();
-    assert_eq!(config.add_forwarder("8.8.8.8; allow-transfer { any; };"), Err(ConfigError::SyntaxInjection));
-    assert_eq!(config.add_forwarder("8.8.8.8\n"), Err(ConfigError::SyntaxInjection));
+    assert_eq!(
+        config.add_forwarder("8.8.8.8; allow-transfer { any; };"),
+        Err(ConfigError::SyntaxInjection)
+    );
+    assert_eq!(
+        config.add_forwarder("8.8.8.8\n"),
+        Err(ConfigError::SyntaxInjection)
+    );
 }
 
 #[test]
@@ -49,15 +61,27 @@ fn test_add_recursion_acl_cidr() {
 #[test]
 fn test_add_recursion_acl_invalid() {
     let mut config = BindForwarderConfig::default();
-    assert_eq!(config.add_recursion_acl("invalid.cidr"), Err(ConfigError::InvalidCidr));
-    assert_eq!(config.add_recursion_acl("192.168.1.0/33"), Err(ConfigError::InvalidCidr));
-    assert_eq!(config.add_recursion_acl("2001:db8::/129"), Err(ConfigError::InvalidCidr));
+    assert_eq!(
+        config.add_recursion_acl("invalid.cidr"),
+        Err(ConfigError::InvalidCidr)
+    );
+    assert_eq!(
+        config.add_recursion_acl("192.168.1.0/33"),
+        Err(ConfigError::InvalidCidr)
+    );
+    assert_eq!(
+        config.add_recursion_acl("2001:db8::/129"),
+        Err(ConfigError::InvalidCidr)
+    );
 }
 
 #[test]
 fn test_add_recursion_acl_syntax_injection() {
     let mut config = BindForwarderConfig::default();
-    assert_eq!(config.add_recursion_acl("192.168.1.0/24; allow-query { any; };"), Err(ConfigError::SyntaxInjection));
+    assert_eq!(
+        config.add_recursion_acl("192.168.1.0/24; allow-query { any; };"),
+        Err(ConfigError::SyntaxInjection)
+    );
 }
 
 #[test]
@@ -102,5 +126,8 @@ fn test_generate_config_combined() {
     config.add_recursion_acl("127.0.0.1").unwrap();
 
     let gen = config.generate_config();
-    assert_eq!(gen, "forwarders { 9.9.9.9; };\nforward only;\nallow-recursion { 127.0.0.1; };\n");
+    assert_eq!(
+        gen,
+        "forwarders { 9.9.9.9; };\nforward only;\nallow-recursion { 127.0.0.1; };\n"
+    );
 }

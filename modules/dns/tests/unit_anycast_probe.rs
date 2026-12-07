@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 
-use dns::anycast_probe::{
-    AnycastHealthProber, AnycastProberConfig, DnsHealthMetrics, RouteState,
-};
+use dns::anycast_probe::{AnycastHealthProber, AnycastProberConfig, DnsHealthMetrics, RouteState};
 use std::time::Duration;
 
 #[test]

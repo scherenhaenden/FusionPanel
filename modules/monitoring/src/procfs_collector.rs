@@ -14,7 +14,14 @@ pub struct CpuStat {
 
 impl CpuStat {
     pub fn total(&self) -> u64 {
-        self.user + self.nice + self.system + self.idle + self.iowait + self.irq + self.softirq + self.steal
+        self.user
+            + self.nice
+            + self.system
+            + self.idle
+            + self.iowait
+            + self.irq
+            + self.softirq
+            + self.steal
     }
 
     pub fn idle_total(&self) -> u64 {
@@ -116,7 +123,7 @@ impl DiskStats {
                     Ok(sectors_read),
                     Ok(writes_completed),
                     Ok(sectors_written),
-                    Ok(io_time_ms)
+                    Ok(io_time_ms),
                 ) = (
                     parts[0].parse(),
                     parts[1].parse(),
@@ -162,7 +169,7 @@ impl NetDevStats {
                 let iface_name = line[..colon_idx].trim().to_string();
                 let rest = &line[colon_idx + 1..];
                 let parts: Vec<&str> = rest.split_whitespace().collect();
-                
+
                 if parts.len() >= 16 {
                     if let (
                         Ok(rx_bytes),
@@ -170,7 +177,7 @@ impl NetDevStats {
                         Ok(rx_errs),
                         Ok(tx_bytes),
                         Ok(tx_packets),
-                        Ok(tx_errs)
+                        Ok(tx_errs),
                     ) = (
                         parts[0].parse(),
                         parts[1].parse(),

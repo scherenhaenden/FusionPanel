@@ -54,17 +54,25 @@ impl Cidr {
     pub fn contains(&self, ip: IpAddr) -> bool {
         match (self.ip, ip) {
             (IpAddr::V4(net_v4), IpAddr::V4(ip_v4)) => {
-                let mask = if self.prefix == 0 { 0 } else { (!0u32) << (32 - self.prefix) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    (!0u32) << (32 - self.prefix)
+                };
                 let net_u32 = u32::from(net_v4);
                 let ip_u32 = u32::from(ip_v4);
                 (ip_u32 & mask) == (net_u32 & mask)
-            },
+            }
             (IpAddr::V6(net_v6), IpAddr::V6(ip_v6)) => {
-                let mask = if self.prefix == 0 { 0 } else { (!0u128) << (128 - self.prefix) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    (!0u128) << (128 - self.prefix)
+                };
                 let net_u128 = u128::from(net_v6);
                 let ip_u128 = u128::from(ip_v6);
                 (ip_u128 & mask) == (net_u128 & mask)
-            },
+            }
             _ => false,
         }
     }
@@ -102,7 +110,13 @@ impl AxfrAuthorizer {
     /// Adds a TSIG key. The key should be base64-encoded.
     pub fn add_tsig_key(&mut self, name: &str, key_base64: &str) -> Result<(), AxfrError> {
         let key = decode_base64(key_base64).ok_or(AxfrError::InvalidSignature)?;
-        self.tsig_keys.insert(name.to_string(), TsigKey { name: name.to_string(), key });
+        self.tsig_keys.insert(
+            name.to_string(),
+            TsigKey {
+                name: name.to_string(),
+                key,
+            },
+        );
         Ok(())
     }
 
@@ -128,11 +142,7 @@ impl AxfrAuthorizer {
         fudge: u16,
     ) -> Result<(), AxfrError> {
         // Check timestamp fudge
-        let time_diff = if request_time > current_time {
-            request_time - current_time
-        } else {
-            current_time - request_time
-        };
+        let time_diff = request_time.abs_diff(current_time);
 
         if time_diff > fudge as u64 {
             return Err(AxfrError::TimeFudgeExceeded);

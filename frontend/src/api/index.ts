@@ -3,21 +3,49 @@ import {
   AlertDeliveryRecord,
   AlertRuleRecord,
   AlertStateRecord,
-  CapabilitiesResponse,
-  CreateAlertRuleRequest,
   HealthResponse,
+  CapabilitiesResponse,
   JobLogEntry,
   JobRecord,
   NodeMetricSample,
   NodeRecord,
+  CreateAlertRuleRequest,
+  MailDomainRecord,
+  MailDomainDetailsResponse,
+  CreateMailDomainRequest,
+  UpdateMailDomainRequest,
+  MailDomainOperationResponse,
+  MailboxRecord,
+  CreateMailboxRequest,
+  UpdateMailboxRequest,
+  MailboxOperationResponse,
+  MailAliasRecord,
+  CreateMailAliasRequest,
+  UpdateMailAliasRequest,
+  MailAliasOperationResponse,
+  MailDkimRecord,
+  UpsertMailDkimRequest,
+  MailDkimOperationResponse,
 } from '../types';
 
-export type WebsiteKind = 'static' | 'reverse_proxy';
+export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
+export type ManagedRuntimeKind = 'nodejs' | 'python';
 
 export type CreateWebsiteRequest =
   | { domain: string; kind: 'static'; document_root: string }
-  | { domain: string; kind: 'reverse_proxy'; upstream_url: string };
+  | { domain: string; kind: 'reverse_proxy'; upstream_url: string }
+  | {
+      domain: string;
+      kind: 'managed_runtime';
+      runtime: ManagedRuntimeKind;
+      runtime_version: string;
+      entrypoint: string;
+      port: number;
+      image: string;
+      healthcheck_path?: string;
+      env?: Record<string, string>;
+    };
 
 interface WebsiteRecordBase {
   id: string;
@@ -32,6 +60,15 @@ export type WebsiteRecord = WebsiteRecordBase &
   (
     | { kind: 'static'; document_root: string }
     | { kind: 'reverse_proxy'; upstream_url: string }
+    | {
+        kind: 'managed_runtime';
+        runtime: ManagedRuntimeKind;
+        runtime_version: string;
+        entrypoint: string;
+        port: number;
+        image: string;
+        healthcheck_path?: string | null;
+      }
   );
 
 export interface WebsiteOperationResponse {
@@ -145,7 +182,7 @@ export interface MfaEnrollResponse {
   enabled: boolean;
 }
 
-export type WebsiteTlsMode = 'custom_pem' | 'acme_http01';
+export type WebsiteTlsMode = 'custom_pem' | 'acme_http01' | 'acme_dns01';
 export type WebsiteTlsState = 'disabled' | 'provisioning' | 'active' | 'failed' | 'deleting';
 
 export interface WebsiteTlsRecord {
@@ -162,7 +199,30 @@ export interface WebsiteTlsRecord {
 
 export type ApplyWebsiteTlsRequest =
   | { mode: 'custom_pem'; certificate_pem: string; private_key_pem: string }
-  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null };
+  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null }
+  | {
+      mode: 'acme_dns01';
+      acme_directory_url: string;
+      dns_provider: string;
+      contact_email?: string | null;
+      wildcard_san?: boolean;
+    };
+
+export interface WebsiteEdgePolicy {
+  site_id: string;
+  tenant_id: string;
+  force_https: boolean;
+  canonical_host: string | null;
+  hsts_enabled: boolean;
+  hsts_max_age_secs: number;
+  hsts_include_subdomains: boolean;
+  fastcgi_cache_enabled: boolean;
+  fastcgi_cache_ttl_secs: number;
+  redis_cache_enabled: boolean;
+  cdn_purge_webhook_url: string | null;
+  last_purged_at: string | null;
+  updated_at: string;
+}
 
 export interface WebsiteTlsOperationResponse {
   tls: WebsiteTlsRecord;
@@ -249,11 +309,92 @@ export interface CreateBackupRequest {
 
 export interface RestoreBackupRequest {
   destination?: BackupDestination;
+  target_database_name?: string;
+  target_document_root?: string;
+}
+
+export type BackupOverlapPolicy = 'skip' | 'queue' | 'cancel_previous';
+
+export interface BackupScheduleRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination_kind: string;
+  destination_summary: string;
+  retention_count: number;
+  overlap_policy: BackupOverlapPolicy;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_status: 'idle' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
+  last_error: string | null;
+  active_job_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBackupScheduleRequest {
+  name: string;
+  cron_expr: string;
+  timezone: string;
+  target: Record<string, unknown>;
+  destination: BackupDestination;
+  retention_count: number;
+  overlap_policy?: BackupOverlapPolicy;
 }
 
 export interface BackupOperationResponse {
   backup: BackupRecord;
   job: JobRecord;
+}
+
+export interface SecurityPolicyRevisionRecord {
+  revision_id: string;
+  tenant_id: string;
+  node_id: string;
+  revision_number: number;
+  rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+  state: 'preview' | 'pending_confirm' | 'confirmed' | 'rolled_back' | 'failed';
+  confirm_deadline: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecretRotationRecord {
+  rotation_id: string;
+  tenant_id: string;
+  node_id: string;
+  secret_scope: string;
+  target_name: string;
+  recovery_point_id: string;
+  state: 'rotating' | 'completed' | 'rolled_back' | 'failed';
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MigrationPlanRecord {
+  plan_id: string;
+  tenant_id: string;
+  node_id: string;
+  source_profile: string;
+  domain: string;
+  database_name: string;
+  expected_sha256: string;
+  preflight: Record<string, unknown>;
+  unsupported_count: number;
+  approved: boolean;
+  plan_revision: number;
+  state: string;
+  checkpoint: string;
+  last_error: string | null;
+  job_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type DnsZoneState = 'provisioning' | 'ready' | 'failed' | 'deleting';
@@ -321,6 +462,92 @@ export interface ProbeDnsRequest {
   expected_substring?: string;
 }
 
+export type ContainerState =
+  | 'creating'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'restarting'
+  | 'failed'
+  | 'deleting'
+  | 'unknown';
+
+export interface ContainerUpdateStatus {
+  container_id: string;
+  name: string;
+  image: string;
+  current_digest?: string | null;
+  latest_digest?: string | null;
+  update_available: boolean;
+  checked_at: string;
+}
+
+export interface ContainerCatalogApp {
+  id: string;
+  name: string;
+  category?: string;
+  image: string;
+  description?: string;
+  default_port?: number | null;
+  default_host_port?: number | null;
+  pinned?: boolean;
+}
+
+export interface ContainerPortMapping {
+  host_port: number;
+  container_port: number;
+  protocol?: string;
+}
+
+export interface ContainerRecord {
+  id: string;
+  tenant_id?: string;
+  name: string;
+  app_id?: string | null;
+  image: string;
+  state: ContainerState;
+  status_text?: string | null;
+  ports?: Array<string | ContainerPortMapping>;
+  stale?: boolean;
+  status_updated_at?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateContainerRequest {
+  name: string;
+  app_id: string;
+  image?: string;
+  port?: number | null;
+}
+
+export interface ContainerOperationResponse {
+  container: ContainerRecord;
+  job?: JobRecord;
+}
+
+export interface ContainerLogEntry {
+  sequence?: number;
+  timestamp?: string;
+  stream?: 'stdout' | 'stderr' | 'system' | string;
+  text: string;
+}
+
+export interface ContainerLogsResponse {
+  logs: ContainerLogEntry[];
+  truncated?: boolean;
+}
+
+export const MAX_CONTAINER_LOG_LINES = 500;
+export const DEFAULT_CONTAINER_LOG_LINES = 200;
+
+export const clampContainerLogLimit = (limit: number): number => {
+  if (!Number.isFinite(limit) || limit <= 0) return DEFAULT_CONTAINER_LOG_LINES;
+  return Math.min(Math.floor(limit), MAX_CONTAINER_LOG_LINES);
+};
+
 export const createIdempotencyKey = (): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -328,6 +555,21 @@ export const createIdempotencyKey = (): string => {
 
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 };
+
+import type {
+  CreateDeploymentProjectRequest,
+  DeploymentOperationResponse,
+  DeploymentProjectRecord,
+  DeploymentRevisionRecord,
+  PromoteDeploymentRequest,
+} from '../types/deployments';
+import type {
+  InstallWordPressRequest,
+  UpdateWordPressRequest,
+  WordPressInstanceRecord,
+  WordPressOperationResponse,
+  WordPressVersionsResponse,
+} from '../types/wordpress';
 
 export const api = {
   getHealth: async (): Promise<HealthResponse> => {
@@ -447,6 +689,36 @@ export const api = {
     const response = await apiClient.delete<WebsiteOperationResponse>(`/v1/websites/${encodeURIComponent(id)}`, {
       headers: { 'Idempotency-Key': idempotencyKey },
     });
+    return response.data;
+  },
+
+  getWebsiteEdge: async (id: string): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.get<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+    );
+    return response.data;
+  },
+
+  updateWebsiteEdge: async (
+    id: string,
+    data: Partial<WebsiteEdgePolicy>,
+  ): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.put<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+      data,
+    );
+    return response.data;
+  },
+
+  purgeWebsiteCache: async (
+    id: string,
+  ): Promise<{ purged: boolean; fastcgi: boolean; redis: boolean; cdn_status: number | null }> => {
+    const response = await apiClient.post<{
+      purged: boolean;
+      fastcgi: boolean;
+      redis: boolean;
+      cdn_status: number | null;
+    }>(`/v1/websites/${encodeURIComponent(id)}/cache/purge`, {});
     return response.data;
   },
 
@@ -763,11 +1035,156 @@ export const api = {
     return response.data.tokens;
   },
 
-  createApiToken: async (name: string, scopes: string[]): Promise<CreateApiTokenResponse> => {
+  createApiToken: async (
+    name: string,
+    scopes: string[],
+    options?: { allowed_cidrs?: string[]; rate_limit_rpm?: number; expires_at?: string },
+  ): Promise<CreateApiTokenResponse> => {
     const response = await apiClient.post<CreateApiTokenResponse>('/v1/admin/tokens', {
       name,
       scopes,
+      ...(options?.allowed_cidrs?.length ? { allowed_cidrs: options.allowed_cidrs } : {}),
+      ...(options?.rate_limit_rpm ? { rate_limit_rpm: options.rate_limit_rpm } : {}),
+      ...(options?.expires_at ? { expires_at: options.expires_at } : {}),
     });
+    return response.data;
+  },
+
+  // Passkeys (WebAuthn) & OIDC/SSO
+  listWebAuthnCredentials: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ credentials: any[] }>('/v1/auth/webauthn/credentials');
+    return response.data.credentials ?? [];
+  },
+
+  startWebAuthnRegister: async (): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/start', {});
+    return response.data;
+  },
+
+  finishWebAuthnRegister: async (payload: {
+    challenge: string;
+    credential_id: string;
+    public_key: string;
+    label?: string;
+    sign_count?: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/finish', payload);
+    return response.data;
+  },
+
+  deleteWebAuthnCredential: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/webauthn/credentials/${encodeURIComponent(id)}`);
+  },
+
+  startWebAuthnLogin: async (): Promise<{ challenge: string; rpId: string; timeout: number }> => {
+    const response = await apiClient.post<{ challenge: string; rpId: string; timeout: number }>(
+      '/v1/auth/webauthn/login/start',
+      {},
+    );
+    return response.data;
+  },
+
+  finishWebAuthnLogin: async (payload: {
+    challenge: string;
+    credential_id: string;
+    sign_count: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/login/finish', payload);
+    return response.data;
+  },
+
+  listOidcProviders: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ providers: any[] }>('/v1/auth/oidc/providers');
+    return response.data.providers ?? [];
+  },
+
+  createOidcProvider: async (data: {
+    name: string;
+    issuer_url: string;
+    client_id: string;
+    client_secret: string;
+    default_role?: string;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/oidc/providers', data);
+    return response.data;
+  },
+
+  deleteOidcProvider: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/oidc/providers/${encodeURIComponent(id)}`);
+  },
+
+  // Sprint 24: WAF, Brute-Force Jails, SSH Hardening & CVE/SBOM Gates
+  getWebsiteWaf: async (siteId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`);
+    return response.data;
+  },
+
+  updateWebsiteWaf: async (
+    siteId: string,
+    data: { mode: 'off' | 'detection_only' | 'on'; crs_preset?: string; excluded_rule_ids?: number[] },
+  ): Promise<any> => {
+    const response = await apiClient.put<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`, data);
+    return response.data;
+  },
+
+  getSecurityJails: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ jails: any[] }>('/v1/security/jails');
+    return response.data.jails ?? [];
+  },
+
+  updateSecurityJail: async (data: {
+    jail_name: string;
+    enabled: boolean;
+    max_retries: number;
+    ban_seconds: number;
+    allowlist_cidrs?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.put<any>('/v1/security/jails', data);
+    return response.data;
+  },
+
+  unbanSecurityJailIp: async (jail_name: string, ip: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/jails/unban', { jail_name, ip });
+    return response.data;
+  },
+
+  getSshHardeningRevisions: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ revisions: any[] }>('/v1/security/ssh');
+    return response.data.revisions ?? [];
+  },
+
+  applySshHardening: async (data: {
+    port: number;
+    password_authentication: boolean;
+    allowed_key_types?: string[];
+    allow_users?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/ssh/apply', data);
+    return response.data;
+  },
+
+  confirmSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/confirm`, {});
+    return response.data;
+  },
+
+  rollbackSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/rollback`, {});
+    return response.data;
+  },
+
+  scanContainerImage: async (image: string, findings: any[] = []): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/scan', { image, findings });
+    return response.data;
+  },
+
+  getContainerSbom: async (containerId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/containers/${encodeURIComponent(containerId)}/sbom`);
+    return response.data;
+  },
+
+  createCveWaiver: async (image: string, cve_id: string, reason: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/waivers', { image, cve_id, reason });
     return response.data;
   },
 
@@ -810,7 +1227,545 @@ export const api = {
   addSecurityRule: async (data: any): Promise<any> => {
     const response = await apiClient.post<any>('/v1/security/rules', data);
     return response.data;
-  }
+  },
+
+  // Containers
+  getContainerCatalog: async (): Promise<ContainerCatalogApp[]> => {
+    const response = await apiClient.get<{ apps: ContainerCatalogApp[] } | ContainerCatalogApp[]>(
+      '/v1/containers/catalog',
+    );
+    return Array.isArray(response.data) ? response.data : (response.data.apps ?? []);
+  },
+
+  getCatalogUpdates: async (): Promise<ContainerUpdateStatus[]> => {
+    const response = await apiClient.get<{ updates: ContainerUpdateStatus[] }>('/v1/catalog/updates');
+    return response.data.updates ?? [];
+  },
+
+  getContainers: async (): Promise<ContainerRecord[]> => {
+    const response = await apiClient.get<{ containers: ContainerRecord[] } | ContainerRecord[]>(
+      '/v1/containers',
+    );
+    return Array.isArray(response.data) ? response.data : (response.data.containers ?? []);
+  },
+
+  createContainer: async (
+    data: CreateContainerRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      '/v1/containers',
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  startContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/start`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  stopContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/stop`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  restartContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<ContainerOperationResponse | ContainerRecord> => {
+    const response = await apiClient.post<ContainerOperationResponse | ContainerRecord>(
+      `/v1/containers/${encodeURIComponent(id)}/restart`,
+      {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  removeContainer: async (
+    id: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<void> => {
+    await apiClient.delete(`/v1/containers/${encodeURIComponent(id)}`, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+
+  getContainerLogs: async (
+    id: string,
+    tail = DEFAULT_CONTAINER_LOG_LINES,
+  ): Promise<ContainerLogsResponse> => {
+    const boundedTail = clampContainerLogLimit(tail);
+    const response = await apiClient.get<ContainerLogsResponse | ContainerLogEntry[]>(
+      `/v1/containers/${encodeURIComponent(id)}/logs`,
+      { params: { tail: boundedTail } },
+    );
+    if (Array.isArray(response.data)) {
+      return {
+        logs: response.data.slice(-boundedTail),
+        truncated: response.data.length > boundedTail,
+      };
+    }
+    const entries = response.data.logs ?? [];
+    return {
+      logs: entries.slice(-boundedTail),
+      truncated: Boolean(response.data.truncated) || entries.length > boundedTail,
+    };
+  },
+
+  // Mail
+  getMailDomains: async (): Promise<MailDomainRecord[]> => {
+    const response = await apiClient.get<{ domains: MailDomainRecord[] }>('/v1/mail/domains');
+    return response.data.domains;
+  },
+
+  getMailDomain: async (domainId: string): Promise<MailDomainDetailsResponse> => {
+    const response = await apiClient.get<MailDomainDetailsResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}`,
+    );
+    return response.data;
+  },
+
+  createMailDomain: async (
+    data: CreateMailDomainRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDomainOperationResponse> => {
+    const response = await apiClient.post<MailDomainOperationResponse>('/v1/mail/domains', data, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+    return response.data;
+  },
+
+  updateMailDomain: async (
+    domainId: string,
+    data: UpdateMailDomainRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDomainOperationResponse> => {
+    const response = await apiClient.put<MailDomainOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteMailDomain: async (
+    domainId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDomainOperationResponse> => {
+    const response = await apiClient.delete<MailDomainOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  getMailboxes: async (domainId: string): Promise<MailboxRecord[]> => {
+    const response = await apiClient.get<{ mailboxes: MailboxRecord[] }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/mailboxes`,
+    );
+    return response.data.mailboxes;
+  },
+
+  createMailbox: async (
+    domainId: string,
+    data: CreateMailboxRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailboxOperationResponse> => {
+    const response = await apiClient.post<MailboxOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/mailboxes`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  updateMailbox: async (
+    domainId: string,
+    mailboxId: string,
+    data: UpdateMailboxRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailboxOperationResponse> => {
+    const response = await apiClient.put<MailboxOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/mailboxes/${encodeURIComponent(mailboxId)}`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteMailbox: async (
+    domainId: string,
+    mailboxId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDomainOperationResponse> => {
+    const response = await apiClient.delete<MailDomainOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/mailboxes/${encodeURIComponent(mailboxId)}`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  getMailAliases: async (domainId: string): Promise<MailAliasRecord[]> => {
+    const response = await apiClient.get<{ aliases: MailAliasRecord[] }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/aliases`,
+    );
+    return response.data.aliases;
+  },
+
+  createMailAlias: async (
+    domainId: string,
+    data: CreateMailAliasRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailAliasOperationResponse> => {
+    const response = await apiClient.post<MailAliasOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/aliases`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  updateMailAlias: async (
+    domainId: string,
+    aliasId: string,
+    data: UpdateMailAliasRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailAliasOperationResponse> => {
+    const response = await apiClient.put<MailAliasOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/aliases/${encodeURIComponent(aliasId)}`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteMailAlias: async (
+    domainId: string,
+    aliasId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDomainOperationResponse> => {
+    const response = await apiClient.delete<MailDomainOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/aliases/${encodeURIComponent(aliasId)}`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  getMailDkim: async (domainId: string): Promise<MailDkimRecord | null> => {
+    const response = await apiClient.get<{ dkim: MailDkimRecord | null }>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/dkim`,
+    );
+    return response.data.dkim;
+  },
+
+  upsertMailDkim: async (
+    domainId: string,
+    data: UpsertMailDkimRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDkimOperationResponse> => {
+    const response = await apiClient.post<MailDkimOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/dkim`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteMailDkim: async (
+    domainId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<MailDkimOperationResponse> => {
+    const response = await apiClient.delete<MailDkimOperationResponse>(
+      `/v1/mail/domains/${encodeURIComponent(domainId)}/dkim`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  getDeploymentProjects: async (): Promise<DeploymentProjectRecord[]> => {
+    const response = await apiClient.get<{ projects: DeploymentProjectRecord[] }>('/v1/deployments');
+    return response.data.projects;
+  },
+
+  createDeploymentProject: async (
+    data: CreateDeploymentProjectRequest,
+  ): Promise<DeploymentProjectRecord> => {
+    const response = await apiClient.post<{ project: DeploymentProjectRecord }>(
+      '/v1/deployments',
+      data,
+    );
+    return response.data.project;
+  },
+
+  getDeploymentProject: async (
+    projectId: string,
+  ): Promise<{ project: DeploymentProjectRecord; revisions: DeploymentRevisionRecord[] }> => {
+    const response = await apiClient.get<{
+      project: DeploymentProjectRecord;
+      revisions: DeploymentRevisionRecord[];
+    }>(`/v1/deployments/${encodeURIComponent(projectId)}`);
+    return response.data;
+  },
+
+  promoteDeployment: async (
+    projectId: string,
+    data: PromoteDeploymentRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/promote`,
+      data,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  rollbackDeployment: async (
+    projectId: string,
+    targetRevisionId?: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<DeploymentOperationResponse> => {
+    const response = await apiClient.post<DeploymentOperationResponse>(
+      `/v1/deployments/${encodeURIComponent(projectId)}/rollback`,
+      targetRevisionId ? { target_revision_id: targetRevisionId } : {},
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  listWordPressInstances: async (): Promise<WordPressInstanceRecord[]> => {
+    const response = await apiClient.get<{ instances: WordPressInstanceRecord[] }>('/v1/wordpress');
+    return response.data.instances ?? [];
+  },
+
+  getWordPressVersions: async (): Promise<WordPressVersionsResponse> => {
+    const response = await apiClient.get<WordPressVersionsResponse>('/v1/wordpress/versions');
+    return response.data;
+  },
+
+  installWordPress: async (
+    payload: InstallWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      '/v1/wordpress',
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  updateWordPress: async (
+    instanceId: string,
+    payload: UpdateWordPressRequest,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.post<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}/update`,
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  deleteWordPress: async (
+    instanceId: string,
+    idempotencyKey = createIdempotencyKey(),
+  ): Promise<WordPressOperationResponse> => {
+    const response = await apiClient.delete<WordPressOperationResponse>(
+      `/v1/wordpress/${encodeURIComponent(instanceId)}`,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return response.data;
+  },
+
+  listBackupSchedules: async (): Promise<BackupScheduleRecord[]> => {
+    const response = await apiClient.get<{ schedules: BackupScheduleRecord[] }>(
+      '/v1/backups/schedules',
+    );
+    return response.data.schedules ?? [];
+  },
+
+  createBackupSchedule: async (
+    payload: CreateBackupScheduleRequest,
+  ): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      '/v1/backups/schedules',
+      payload,
+    );
+    return response.data.schedule;
+  },
+
+  triggerBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/trigger`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  cancelBackupSchedule: async (scheduleId: string): Promise<BackupScheduleRecord> => {
+    const response = await apiClient.post<{ schedule: BackupScheduleRecord }>(
+      `/v1/backups/schedules/${encodeURIComponent(scheduleId)}/cancel`,
+      {},
+    );
+    return response.data.schedule;
+  },
+
+  deleteBackupSchedule: async (scheduleId: string): Promise<void> => {
+    await apiClient.delete(`/v1/backups/schedules/${encodeURIComponent(scheduleId)}`);
+  },
+
+  revokeNode: async (nodeId: string): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`, {});
+  },
+
+  setNodeEligibility: async (
+    nodeId: string,
+    eligible: boolean,
+    scope?: string,
+  ): Promise<void> => {
+    await apiClient.post(`/v1/nodes/${encodeURIComponent(nodeId)}/eligibility`, {
+      eligible,
+      ...(scope ? { scope } : {}),
+    });
+  },
+
+  reconcileJob: async (
+    jobId: string,
+    reconciled: boolean,
+    retry: boolean,
+  ): Promise<JobRecord> => {
+    const response = await apiClient.post<{ job: JobRecord }>(
+      `/v1/jobs/${encodeURIComponent(jobId)}/reconcile`,
+      { reconciled, retry },
+    );
+    return response.data.job;
+  },
+
+  listSecurityPolicies: async (): Promise<SecurityPolicyRevisionRecord[]> => {
+    const response = await apiClient.get<{ revisions: SecurityPolicyRevisionRecord[] }>(
+      '/v1/security/policies',
+    );
+    return response.data.revisions ?? [];
+  },
+
+  applySecurityPolicy: async (payload: {
+    node_id: string;
+    expected_revision: number;
+    rules: Array<{ port: number; protocol: string; source_cidr: string; action: string }>;
+    confirm_timeout_secs?: number;
+  }): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      '/v1/security/policies/apply',
+      payload,
+    );
+    return response.data.revision;
+  },
+
+  confirmSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/confirm`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  rollbackSecurityPolicy: async (revisionId: string): Promise<SecurityPolicyRevisionRecord> => {
+    const response = await apiClient.post<{ revision: SecurityPolicyRevisionRecord }>(
+      `/v1/security/policies/${encodeURIComponent(revisionId)}/rollback`,
+      {},
+    );
+    return response.data.revision;
+  },
+
+  listSecretRotations: async (): Promise<SecretRotationRecord[]> => {
+    const response = await apiClient.get<{ rotations: SecretRotationRecord[] }>(
+      '/v1/security/rotations',
+    );
+    return response.data.rotations ?? [];
+  },
+
+  rotateScopedSecret: async (payload: {
+    node_id: string;
+    secret_scope: string;
+    target_name: string;
+    new_secret: string;
+  }): Promise<SecretRotationRecord> => {
+    const response = await apiClient.post<{ rotation: SecretRotationRecord }>(
+      '/v1/security/rotations',
+      payload,
+    );
+    return response.data.rotation;
+  },
+
+  listMigrationPlans: async (): Promise<MigrationPlanRecord[]> => {
+    const response = await apiClient.get<{ plans: MigrationPlanRecord[] }>('/v1/migrations');
+    return response.data.plans ?? [];
+  },
+
+  createMigrationPlan: async (payload: {
+    source_profile: string;
+    domain: string;
+    database_name: string;
+    expected_sha256: string;
+    unsupported_count?: number;
+  }): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>('/v1/migrations', payload);
+    return response.data.plan;
+  },
+
+  approveMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/approve`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  stageMigrationPlan: async (
+    planId: string,
+    expectedRevision: number,
+    sourceArchivePath: string,
+  ): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/stage`,
+      { expected_revision: expectedRevision, source_archive_path: sourceArchivePath },
+    );
+    return response.data.plan;
+  },
+
+  cutoverMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/cutover`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
+
+  rollbackMigrationPlan: async (planId: string, expectedRevision: number): Promise<MigrationPlanRecord> => {
+    const response = await apiClient.post<{ plan: MigrationPlanRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/rollback`,
+      { expected_revision: expectedRevision },
+    );
+    return response.data.plan;
+  },
 };
 
 export * from './client';
