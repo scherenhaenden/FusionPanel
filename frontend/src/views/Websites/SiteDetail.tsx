@@ -156,6 +156,13 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Document root</dt>
           <dd className="mt-1 break-all text-gray-900 dark:text-white">{site.document_root}</dd>
         </div>
+      ) : site.kind === 'managed_runtime' ? (
+        <div>
+          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Managed runtime</dt>
+          <dd className="mt-1 break-all text-gray-900 dark:text-white">
+            {site.runtime} {site.runtime_version} ({site.entrypoint} on :{site.port})
+          </dd>
+        </div>
       ) : (
         <div>
           <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Upstream URL</dt>
