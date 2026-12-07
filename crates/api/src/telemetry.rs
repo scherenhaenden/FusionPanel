@@ -961,4 +961,200 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
     }
+
+    #[tokio::test]
+    async fn e2e_check_down_connector_recovery_and_status_page() {
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let admin = session(&state, tenant, Role::tenant_admin()).await;
+        let router = app(state.clone());
+
+        // 1. Register a node and create a running container for auto-recovery.
+        let (s, node_res) = call(
+            &router,
+            "POST",
+            "/v1/nodes/register",
+            Some("test-admin-token"),
+            Some(serde_json::json!({ "name": "e2e-node" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let node_id = node_res["node_id"].as_str().unwrap().to_string();
+
+        let digest = "b".repeat(64);
+        let create_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/v1/containers")
+            .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+            .header("idempotency-key", "e2e-cont-1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "e2e-web",
+                    "image": format!("ghcr.io/fusionpanel/web:1.0@sha256:{digest}"),
+                    "node_id": node_id,
+                    "ports": [{ "host_port": 8080, "container_port": 80, "protocol": "tcp" }],
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_resp = router.clone().oneshot(create_req).await.unwrap();
+        assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
+        let create_bytes = create_resp.into_body().collect().await.unwrap().to_bytes();
+        let create_json: Value = serde_json::from_slice(&create_bytes).unwrap();
+        let container_id = Uuid::parse_str(create_json["container"]["id"].as_str().unwrap()).unwrap();
+        let node_uuid = Uuid::parse_str(&node_id).unwrap();
+        let create_job_id = Uuid::parse_str(create_json["job"]["id"].as_str().unwrap()).unwrap();
+        let create_job = state
+            .jobs_store
+            .lock()
+            .await
+            .get(&create_job_id.to_string())
+            .unwrap();
+        let create_req_id =
+            Uuid::parse_str(create_job.payload["request_id"].as_str().unwrap()).unwrap();
+        let completed = state
+            .control_store
+            .lock()
+            .await
+            .complete_container_operation(
+                create_req_id,
+                super::ContainerOperation::Apply,
+                Some(node_uuid),
+                true,
+                None,
+                &chrono::Utc::now().to_rfc3339(),
+            )
+            .unwrap();
+        assert!(completed);
+
+        // 2. Start a loopback mock Slack webhook server.
+        let received: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let received_clone = received.clone();
+        let hook_router = axum::Router::new().route(
+            "/slack",
+            axum::routing::post(move |axum::Json(payload): axum::Json<Value>| {
+                let rec = received_clone.clone();
+                async move {
+                    rec.lock().await.push(payload);
+                    StatusCode::OK
+                }
+            }),
+        );
+        let hook_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hook_port = hook_listener.local_addr().unwrap().port();
+        let hook_task = tokio::spawn(async move {
+            let _ = axum::serve(hook_listener, hook_router).await;
+        });
+
+        let (s, _) = call(
+            &router,
+            "POST",
+            "/v1/telemetry/connectors",
+            Some(&admin),
+            Some(serde_json::json!({
+                "kind": "slack",
+                "name": "E2E Slack",
+                "url": format!("http://127.0.0.1:{hook_port}/slack"),
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+
+        // 3. Reserve an unused loopback port by binding and dropping a listener.
+        let probe_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let probe_port = probe_listener.local_addr().unwrap().port();
+        drop(probe_listener);
+
+        let (s, chk_res) = call(
+            &router,
+            "POST",
+            "/v1/telemetry/checks",
+            Some(&admin),
+            Some(serde_json::json!({
+                "name": "E2E Web TCP",
+                "kind": "tcp",
+                "host": "127.0.0.1",
+                "port": probe_port,
+                "failure_threshold": 1,
+                "recovery_container_id": container_id,
+                "show_on_status_page": true,
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let check_id = chk_res["check"]["id"].as_str().unwrap();
+
+        let (s, _) = call(
+            &router,
+            "PUT",
+            "/v1/telemetry/status-page",
+            Some(&admin),
+            Some(serde_json::json!({
+                "slug": "acme-e2e",
+                "title": "Acme E2E Status",
+                "enabled": true,
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+
+        // 4. Run check while port is closed -> down, webhook delivered, auto-recovery triggered, status major_outage.
+        let (s, run_down) = call(
+            &router,
+            "POST",
+            &format!("/v1/telemetry/checks/{check_id}/run"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(run_down["success"], false);
+        assert_eq!(run_down["check"]["status"], "down");
+        assert_eq!(run_down["recovery_triggered"], true);
+        assert_eq!(received.lock().await.len(), 1);
+
+        let (s, deliv) = call(
+            &router,
+            "GET",
+            "/v1/telemetry/connectors/deliveries",
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(deliv["deliveries"][0]["status"], "delivered");
+
+        let (s, pub_down) = call(&router, "GET", "/v1/status/acme-e2e", None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(pub_down["overall"], "major_outage");
+        assert_eq!(pub_down["components"][0]["status"], "down");
+        assert_eq!(pub_down["incidents"][0]["state"], "open");
+
+        // 5. Re-bind listener on the probed port -> recovery -> status operational.
+        let recovered_listener = tokio::net::TcpListener::bind(("127.0.0.1", probe_port))
+            .await
+            .unwrap();
+        let (s, run_up) = call(
+            &router,
+            "POST",
+            &format!("/v1/telemetry/checks/{check_id}/run"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(run_up["success"], true);
+        assert_eq!(run_up["check"]["status"], "up");
+        assert_eq!(received.lock().await.len(), 2);
+
+        let (s, pub_up) = call(&router, "GET", "/v1/status/acme-e2e", None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(pub_up["overall"], "operational");
+        assert_eq!(pub_up["components"][0]["status"], "up");
+        assert_eq!(pub_up["incidents"][0]["state"], "resolved");
+
+        drop(recovered_listener);
+        hook_task.abort();
+    }
 }
