@@ -872,6 +872,18 @@ async fn lifecycle_container(
     let idempotency_key = require_idempotency_key(&headers)?;
     let container_id = parse_uuid(&id)?;
     let tenant_id = context.tenant_id.to_uuid();
+    lifecycle_container_inner(&state, tenant_id, container_id, &idempotency_key, operation).await
+}
+
+/// Auth-free lifecycle enqueue used by authenticated handlers and by system
+/// recovery hooks. Callers MUST have authorized the tenant beforehand.
+pub(super) async fn lifecycle_container_inner(
+    state: &AppState,
+    tenant_id: Uuid,
+    container_id: Uuid,
+    idempotency_key: &str,
+    operation: ContainerOperation,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
     let op_str = operation.as_str();
     let scoped_key = format!("{op_str}:{tenant_id}:{container_id}:{idempotency_key}");
     let fingerprint = format!("{op_str}:{tenant_id}:{container_id}");
@@ -892,7 +904,7 @@ async fn lifecycle_container(
         .map_err(map_store_error)?;
 
     let job = if reservation.idempotent_replay {
-        load_existing_job(&state, reservation.existing_job_id).await?
+        load_existing_job(state, reservation.existing_job_id).await?
     } else {
         let payload = ContainerLifecyclePayload {
             container_id,
@@ -910,7 +922,7 @@ async fn lifecycle_container(
             request_id: reservation.request_id,
             operation: op,
         };
-        enqueue_container_job(&state, &scoped_key, req).await?
+        enqueue_container_job(state, &scoped_key, req).await?
     };
 
     Ok((
