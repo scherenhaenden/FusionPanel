@@ -189,7 +189,7 @@ export const ObservabilityView: React.FC = () => {
     try {
       const res = await api.runNetworkCheck(id);
       setNotice(
-        `Check probed: ${res.ok ? 'UP' : 'DOWN'}${res.latency_ms !== null ? ` (${res.latency_ms} ms)` : ''}${
+        `Check probed: ${res.success ? 'UP' : 'DOWN'}${res.latency_ms !== null ? ` (${res.latency_ms} ms)` : ''}${
           res.recovery_triggered ? ' — auto-recovery triggered' : ''
         }`,
       );
