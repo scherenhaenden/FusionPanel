@@ -111,6 +111,22 @@ pub struct SiteApplyPayload {
     pub spec: SiteSpec,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedRuntimeKind {
+    Nodejs,
+    Python,
+}
+
+impl ManagedRuntimeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nodejs => "nodejs",
+            Self::Python => "python",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum SiteSpec {
@@ -118,6 +134,18 @@ pub enum SiteSpec {
     Static { document_root: String },
     #[serde(rename = "reverse_proxy")]
     ReverseProxy { upstream_url: String },
+    #[serde(rename = "managed_runtime")]
+    ManagedRuntime {
+        runtime: ManagedRuntimeKind,
+        runtime_version: String,
+        entrypoint: String,
+        port: u16,
+        image: String,
+        #[serde(default)]
+        healthcheck_path: Option<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -140,6 +168,15 @@ pub enum TlsCertificateSource {
         acme_directory_url: String,
         #[serde(default)]
         contact_email: Option<String>,
+    },
+    #[serde(rename = "acme_dns01")]
+    AcmeDns01 {
+        acme_directory_url: String,
+        dns_provider: String,
+        #[serde(default)]
+        contact_email: Option<String>,
+        #[serde(default)]
+        wildcard_san: bool,
     },
 }
 
@@ -1166,6 +1203,7 @@ pub enum ValidationError {
     InvalidWordPressTitle,
     InvalidWordPressUser,
     InvalidSecurityRule,
+    InvalidManagedRuntime,
 }
 
 impl Request {
@@ -1255,6 +1293,26 @@ impl SiteApplyPayload {
                     return Err(ValidationError::InvalidUpstreamUrl);
                 }
             }
+            SiteSpec::ManagedRuntime {
+                runtime_version,
+                entrypoint,
+                port,
+                image,
+                healthcheck_path,
+                env,
+                ..
+            } => {
+                if !valid_managed_runtime(
+                    runtime_version,
+                    entrypoint,
+                    *port,
+                    image,
+                    healthcheck_path.as_deref(),
+                    env,
+                ) {
+                    return Err(ValidationError::InvalidManagedRuntime);
+                }
+            }
         }
         Ok(())
     }
@@ -1298,6 +1356,27 @@ impl TlsApplyPayload {
                 contact_email,
             } => {
                 if !valid_http_upstream_url(acme_directory_url) {
+                    return Err(ValidationError::InvalidAcmeUrl);
+                }
+                if let Some(email) = contact_email {
+                    if !valid_contact_email(email) {
+                        return Err(ValidationError::InvalidContactEmail);
+                    }
+                }
+            }
+            TlsCertificateSource::AcmeDns01 {
+                acme_directory_url,
+                dns_provider,
+                contact_email,
+                ..
+            } => {
+                if !valid_http_upstream_url(acme_directory_url) {
+                    return Err(ValidationError::InvalidAcmeUrl);
+                }
+                if !matches!(
+                    dns_provider.as_str(),
+                    "local_dns" | "bind9" | "powerdns" | "webhook"
+                ) {
                     return Err(ValidationError::InvalidAcmeUrl);
                 }
                 if let Some(email) = contact_email {
@@ -2301,6 +2380,80 @@ pub fn normalize_container_ports(
     Ok(normalized)
 }
 
+fn valid_env_map(env: &BTreeMap<String, String>) -> bool {
+    if env.len() > MAX_CONTAINER_ENV_VARS {
+        return false;
+    }
+    for (k, v) in env {
+        if k.is_empty()
+            || k.len() > 128
+            || !k.is_ascii()
+            || k.bytes()
+                .any(|b| b == b'\0' || b == b'\n' || b == b'\r' || b == b'=')
+            || v.len() > 4096
+            || v.contains('\0')
+        {
+            return false;
+        }
+        let mut chars = k.bytes();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !(first.is_ascii_alphabetic() || first == b'_')
+            || !chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_managed_runtime(
+    runtime_version: &str,
+    entrypoint: &str,
+    port: u16,
+    image: &str,
+    healthcheck_path: Option<&str>,
+    env: &BTreeMap<String, String>,
+) -> bool {
+    if runtime_version.is_empty()
+        || runtime_version.len() > 32
+        || !runtime_version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return false;
+    }
+    if entrypoint.is_empty()
+        || entrypoint.len() > 256
+        || entrypoint.contains("..")
+        || entrypoint.bytes().any(|b| {
+            b == b'\0'
+                || b == b'\n'
+                || b == b'\r'
+                || matches!(b, b';' | b'&' | b'|' | b'`' | b'$')
+        })
+    {
+        return false;
+    }
+    if port < 1024 {
+        return false;
+    }
+    if !valid_pinned_image_ref(image) {
+        return false;
+    }
+    if let Some(path) = healthcheck_path {
+        if !path.starts_with('/')
+            || path.len() > 256
+            || path.contains("..")
+            || path.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        {
+            return false;
+        }
+    }
+    valid_env_map(env)
+}
+
 impl ContainerApplyPayload {
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.container_id.is_nil() {
@@ -2317,29 +2470,8 @@ impl ContainerApplyPayload {
         }
         normalize_container_ports(&self.ports)?;
         self.resources.validate()?;
-        if self.env.len() > MAX_CONTAINER_ENV_VARS {
+        if !valid_env_map(&self.env) {
             return Err(ValidationError::InvalidContainerEnv);
-        }
-        for (k, v) in &self.env {
-            if k.is_empty()
-                || k.len() > 128
-                || !k.is_ascii()
-                || k.bytes()
-                    .any(|b| b == b'\0' || b == b'\n' || b == b'\r' || b == b'=')
-                || v.len() > 4096
-                || v.contains('\0')
-            {
-                return Err(ValidationError::InvalidContainerEnv);
-            }
-            let mut chars = k.bytes();
-            let Some(first) = chars.next() else {
-                return Err(ValidationError::InvalidContainerEnv);
-            };
-            if !(first.is_ascii_alphabetic() || first == b'_')
-                || !chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                return Err(ValidationError::InvalidContainerEnv);
-            }
         }
         if self.command.len() > MAX_CONTAINER_COMMAND_ARGS {
             return Err(ValidationError::InvalidContainerCommand);
@@ -3356,6 +3488,53 @@ mod tests {
         assert_eq!(
             bad_selector.validate(),
             Err(ValidationError::InvalidDkimSelector)
+        );
+    }
+
+    #[test]
+    fn test_site_apply_managed_runtime_validation_and_roundtrip() {
+        let valid = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::SiteApply(SiteApplyPayload {
+                site_id: Uuid::new_v4(),
+                domain: "node-app.example.com".to_string(),
+                spec: SiteSpec::ManagedRuntime {
+                    runtime: ManagedRuntimeKind::Nodejs,
+                    runtime_version: "22-alpine".to_string(),
+                    entrypoint: "server.js".to_string(),
+                    port: 3000,
+                    image: "node:22-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+                    healthcheck_path: Some("/health".to_string()),
+                    env: BTreeMap::from([("NODE_ENV".to_string(), "production".to_string())]),
+                },
+            }),
+        };
+        assert_eq!(valid.validate(), Ok(()));
+        let encoded = serde_json::to_string(&valid).unwrap();
+        let decoded: Request = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, valid);
+
+        let privileged_port = Request {
+            version: 1,
+            request_id: Uuid::new_v4(),
+            operation: Operation::SiteApply(SiteApplyPayload {
+                site_id: Uuid::new_v4(),
+                domain: "py-app.example.com".to_string(),
+                spec: SiteSpec::ManagedRuntime {
+                    runtime: ManagedRuntimeKind::Python,
+                    runtime_version: "3.12-slim".to_string(),
+                    entrypoint: "app.py".to_string(),
+                    port: 80,
+                    image: "python:3.12-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+                    healthcheck_path: None,
+                    env: BTreeMap::new(),
+                },
+            }),
+        };
+        assert_eq!(
+            privileged_port.validate(),
+            Err(ValidationError::InvalidManagedRuntime)
         );
     }
 }

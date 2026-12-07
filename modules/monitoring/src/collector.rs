@@ -62,7 +62,7 @@ impl MetricCollector {
         let mut network_rx_bytes = 0;
         let mut network_tx_bytes = 0;
 
-        for (_, network_data) in networks.iter() {
+        for network_data in networks.values() {
             network_rx_bytes += network_data.total_received();
             network_tx_bytes += network_data.total_transmitted();
         }

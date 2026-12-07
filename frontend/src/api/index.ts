@@ -28,12 +28,24 @@ import {
   MailDkimOperationResponse,
 } from '../types';
 
-export type WebsiteKind = 'static' | 'reverse_proxy';
+export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
+export type ManagedRuntimeKind = 'nodejs' | 'python';
 
 export type CreateWebsiteRequest =
   | { domain: string; kind: 'static'; document_root: string }
-  | { domain: string; kind: 'reverse_proxy'; upstream_url: string };
+  | { domain: string; kind: 'reverse_proxy'; upstream_url: string }
+  | {
+      domain: string;
+      kind: 'managed_runtime';
+      runtime: ManagedRuntimeKind;
+      runtime_version: string;
+      entrypoint: string;
+      port: number;
+      image: string;
+      healthcheck_path?: string;
+      env?: Record<string, string>;
+    };
 
 interface WebsiteRecordBase {
   id: string;
@@ -48,6 +60,15 @@ export type WebsiteRecord = WebsiteRecordBase &
   (
     | { kind: 'static'; document_root: string }
     | { kind: 'reverse_proxy'; upstream_url: string }
+    | {
+        kind: 'managed_runtime';
+        runtime: ManagedRuntimeKind;
+        runtime_version: string;
+        entrypoint: string;
+        port: number;
+        image: string;
+        healthcheck_path?: string | null;
+      }
   );
 
 export interface WebsiteOperationResponse {
@@ -161,7 +182,7 @@ export interface MfaEnrollResponse {
   enabled: boolean;
 }
 
-export type WebsiteTlsMode = 'custom_pem' | 'acme_http01';
+export type WebsiteTlsMode = 'custom_pem' | 'acme_http01' | 'acme_dns01';
 export type WebsiteTlsState = 'disabled' | 'provisioning' | 'active' | 'failed' | 'deleting';
 
 export interface WebsiteTlsRecord {
@@ -178,7 +199,30 @@ export interface WebsiteTlsRecord {
 
 export type ApplyWebsiteTlsRequest =
   | { mode: 'custom_pem'; certificate_pem: string; private_key_pem: string }
-  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null };
+  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null }
+  | {
+      mode: 'acme_dns01';
+      acme_directory_url: string;
+      dns_provider: string;
+      contact_email?: string | null;
+      wildcard_san?: boolean;
+    };
+
+export interface WebsiteEdgePolicy {
+  site_id: string;
+  tenant_id: string;
+  force_https: boolean;
+  canonical_host: string | null;
+  hsts_enabled: boolean;
+  hsts_max_age_secs: number;
+  hsts_include_subdomains: boolean;
+  fastcgi_cache_enabled: boolean;
+  fastcgi_cache_ttl_secs: number;
+  redis_cache_enabled: boolean;
+  cdn_purge_webhook_url: string | null;
+  last_purged_at: string | null;
+  updated_at: string;
+}
 
 export interface WebsiteTlsOperationResponse {
   tls: WebsiteTlsRecord;
@@ -429,12 +473,24 @@ export type ContainerState =
   | 'deleting'
   | 'unknown';
 
+export interface ContainerUpdateStatus {
+  container_id: string;
+  name: string;
+  image: string;
+  current_digest?: string | null;
+  latest_digest?: string | null;
+  update_available: boolean;
+  checked_at: string;
+}
+
 export interface ContainerCatalogApp {
   id: string;
   name: string;
+  category?: string;
   image: string;
   description?: string;
   default_port?: number | null;
+  default_host_port?: number | null;
   pinned?: boolean;
 }
 
@@ -633,6 +689,36 @@ export const api = {
     const response = await apiClient.delete<WebsiteOperationResponse>(`/v1/websites/${encodeURIComponent(id)}`, {
       headers: { 'Idempotency-Key': idempotencyKey },
     });
+    return response.data;
+  },
+
+  getWebsiteEdge: async (id: string): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.get<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+    );
+    return response.data;
+  },
+
+  updateWebsiteEdge: async (
+    id: string,
+    data: Partial<WebsiteEdgePolicy>,
+  ): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.put<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+      data,
+    );
+    return response.data;
+  },
+
+  purgeWebsiteCache: async (
+    id: string,
+  ): Promise<{ purged: boolean; fastcgi: boolean; redis: boolean; cdn_status: number | null }> => {
+    const response = await apiClient.post<{
+      purged: boolean;
+      fastcgi: boolean;
+      redis: boolean;
+      cdn_status: number | null;
+    }>(`/v1/websites/${encodeURIComponent(id)}/cache/purge`, {});
     return response.data;
   },
 
@@ -949,11 +1035,156 @@ export const api = {
     return response.data.tokens;
   },
 
-  createApiToken: async (name: string, scopes: string[]): Promise<CreateApiTokenResponse> => {
+  createApiToken: async (
+    name: string,
+    scopes: string[],
+    options?: { allowed_cidrs?: string[]; rate_limit_rpm?: number; expires_at?: string },
+  ): Promise<CreateApiTokenResponse> => {
     const response = await apiClient.post<CreateApiTokenResponse>('/v1/admin/tokens', {
       name,
       scopes,
+      ...(options?.allowed_cidrs?.length ? { allowed_cidrs: options.allowed_cidrs } : {}),
+      ...(options?.rate_limit_rpm ? { rate_limit_rpm: options.rate_limit_rpm } : {}),
+      ...(options?.expires_at ? { expires_at: options.expires_at } : {}),
     });
+    return response.data;
+  },
+
+  // Passkeys (WebAuthn) & OIDC/SSO
+  listWebAuthnCredentials: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ credentials: any[] }>('/v1/auth/webauthn/credentials');
+    return response.data.credentials ?? [];
+  },
+
+  startWebAuthnRegister: async (): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/start', {});
+    return response.data;
+  },
+
+  finishWebAuthnRegister: async (payload: {
+    challenge: string;
+    credential_id: string;
+    public_key: string;
+    label?: string;
+    sign_count?: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/finish', payload);
+    return response.data;
+  },
+
+  deleteWebAuthnCredential: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/webauthn/credentials/${encodeURIComponent(id)}`);
+  },
+
+  startWebAuthnLogin: async (): Promise<{ challenge: string; rpId: string; timeout: number }> => {
+    const response = await apiClient.post<{ challenge: string; rpId: string; timeout: number }>(
+      '/v1/auth/webauthn/login/start',
+      {},
+    );
+    return response.data;
+  },
+
+  finishWebAuthnLogin: async (payload: {
+    challenge: string;
+    credential_id: string;
+    sign_count: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/login/finish', payload);
+    return response.data;
+  },
+
+  listOidcProviders: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ providers: any[] }>('/v1/auth/oidc/providers');
+    return response.data.providers ?? [];
+  },
+
+  createOidcProvider: async (data: {
+    name: string;
+    issuer_url: string;
+    client_id: string;
+    client_secret: string;
+    default_role?: string;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/oidc/providers', data);
+    return response.data;
+  },
+
+  deleteOidcProvider: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/oidc/providers/${encodeURIComponent(id)}`);
+  },
+
+  // Sprint 24: WAF, Brute-Force Jails, SSH Hardening & CVE/SBOM Gates
+  getWebsiteWaf: async (siteId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`);
+    return response.data;
+  },
+
+  updateWebsiteWaf: async (
+    siteId: string,
+    data: { mode: 'off' | 'detection_only' | 'on'; crs_preset?: string; excluded_rule_ids?: number[] },
+  ): Promise<any> => {
+    const response = await apiClient.put<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`, data);
+    return response.data;
+  },
+
+  getSecurityJails: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ jails: any[] }>('/v1/security/jails');
+    return response.data.jails ?? [];
+  },
+
+  updateSecurityJail: async (data: {
+    jail_name: string;
+    enabled: boolean;
+    max_retries: number;
+    ban_seconds: number;
+    allowlist_cidrs?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.put<any>('/v1/security/jails', data);
+    return response.data;
+  },
+
+  unbanSecurityJailIp: async (jail_name: string, ip: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/jails/unban', { jail_name, ip });
+    return response.data;
+  },
+
+  getSshHardeningRevisions: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ revisions: any[] }>('/v1/security/ssh');
+    return response.data.revisions ?? [];
+  },
+
+  applySshHardening: async (data: {
+    port: number;
+    password_authentication: boolean;
+    allowed_key_types?: string[];
+    allow_users?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/ssh/apply', data);
+    return response.data;
+  },
+
+  confirmSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/confirm`, {});
+    return response.data;
+  },
+
+  rollbackSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/rollback`, {});
+    return response.data;
+  },
+
+  scanContainerImage: async (image: string, findings: any[] = []): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/scan', { image, findings });
+    return response.data;
+  },
+
+  getContainerSbom: async (containerId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/containers/${encodeURIComponent(containerId)}/sbom`);
+    return response.data;
+  },
+
+  createCveWaiver: async (image: string, cve_id: string, reason: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/waivers', { image, cve_id, reason });
     return response.data;
   },
 
@@ -1004,6 +1235,11 @@ export const api = {
       '/v1/containers/catalog',
     );
     return Array.isArray(response.data) ? response.data : (response.data.apps ?? []);
+  },
+
+  getCatalogUpdates: async (): Promise<ContainerUpdateStatus[]> => {
+    const response = await apiClient.get<{ updates: ContainerUpdateStatus[] }>('/v1/catalog/updates');
+    return response.data.updates ?? [];
   },
 
   getContainers: async (): Promise<ContainerRecord[]> => {

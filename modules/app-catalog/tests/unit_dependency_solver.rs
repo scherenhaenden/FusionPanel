@@ -1,15 +1,38 @@
 #![forbid(unsafe_code)]
 
-use app_catalog::dependency_solver::{Dependency, DependencyError, DependencySolver, Package, Version, VersionConstraint};
+use app_catalog::dependency_solver::{
+    Dependency, DependencyError, DependencySolver, Package, Version, VersionConstraint,
+};
 
 #[test]
 fn test_version_parsing() {
-    assert_eq!("1.2.3".parse::<Version>().unwrap(), Version { major: 1, minor: 2, patch: 3 });
-    assert_eq!("1.2".parse::<Version>().unwrap(), Version { major: 1, minor: 2, patch: 0 });
-    assert_eq!("1".parse::<Version>().unwrap(), Version { major: 1, minor: 0, patch: 0 });
+    assert_eq!(
+        "1.2.3".parse::<Version>().unwrap(),
+        Version {
+            major: 1,
+            minor: 2,
+            patch: 3
+        }
+    );
+    assert_eq!(
+        "1.2".parse::<Version>().unwrap(),
+        Version {
+            major: 1,
+            minor: 2,
+            patch: 0
+        }
+    );
+    assert_eq!(
+        "1".parse::<Version>().unwrap(),
+        Version {
+            major: 1,
+            minor: 0,
+            patch: 0
+        }
+    );
 
-    assert!( "1.2.3.4".parse::<Version>().is_err() );
-    assert!( "".parse::<Version>().is_err() );
+    assert!("1.2.3.4".parse::<Version>().is_err());
+    assert!("".parse::<Version>().is_err());
 }
 
 #[test]
@@ -52,7 +75,8 @@ fn test_basic_resolution() {
     solver.add_package(Package::new("PHP", "8.1.0").unwrap());
     solver.add_package(Package::new("MariaDB", "10.6.0").unwrap());
 
-    let target = Package::new("MyApp", "1.0.0").unwrap()
+    let target = Package::new("MyApp", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("PHP", ">= 8.1.0").unwrap())
         .with_dependency(Dependency::new("MariaDB", ">= 10.0.0").unwrap());
 
@@ -73,24 +97,30 @@ fn test_version_incompatibility() {
 
     solver.add_package(Package::new("PHP", "8.0.0").unwrap());
 
-    let target = Package::new("MyApp", "1.0.0").unwrap()
+    let target = Package::new("MyApp", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("PHP", ">= 8.2.0").unwrap());
 
     solver.add_package(target);
 
     let result = solver.resolve("MyApp", &VersionConstraint::Any);
 
-    assert_eq!(result, Err(DependencyError::VersionIncompatibility("PHP".to_string())));
+    assert_eq!(
+        result,
+        Err(DependencyError::VersionIncompatibility("PHP".to_string()))
+    );
 }
 
 #[test]
 fn test_circular_dependency() {
     let mut solver = DependencySolver::new();
 
-    let pkg_a = Package::new("A", "1.0.0").unwrap()
+    let pkg_a = Package::new("A", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("B", ">= 1.0.0").unwrap());
 
-    let pkg_b = Package::new("B", "1.0.0").unwrap()
+    let pkg_b = Package::new("B", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("A", ">= 1.0.0").unwrap());
 
     solver.add_package(pkg_a);
@@ -98,7 +128,10 @@ fn test_circular_dependency() {
 
     let result = solver.resolve("A", &VersionConstraint::Any);
 
-    assert_eq!(result, Err(DependencyError::CircularDependency("A".to_string())));
+    assert_eq!(
+        result,
+        Err(DependencyError::CircularDependency("A".to_string()))
+    );
 }
 
 #[test]
@@ -108,13 +141,20 @@ fn test_deep_dependencies() {
     solver.add_package(Package::new("Redis", "6.0.0").unwrap());
     solver.add_package(Package::new("Redis", "5.0.0").unwrap());
 
-    solver.add_package(Package::new("LibDB", "2.0.0").unwrap()
-        .with_dependency(Dependency::new("Redis", ">= 6.0.0").unwrap()));
+    solver.add_package(
+        Package::new("LibDB", "2.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("Redis", ">= 6.0.0").unwrap()),
+    );
 
-    solver.add_package(Package::new("LibDB", "1.0.0").unwrap()
-        .with_dependency(Dependency::new("Redis", ">= 5.0.0").unwrap()));
+    solver.add_package(
+        Package::new("LibDB", "1.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("Redis", ">= 5.0.0").unwrap()),
+    );
 
-    let target = Package::new("App", "1.0.0").unwrap()
+    let target = Package::new("App", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("LibDB", ">= 2.0.0").unwrap());
 
     solver.add_package(target);
@@ -122,8 +162,12 @@ fn test_deep_dependencies() {
     let resolved = solver.resolve("App", &VersionConstraint::Any).unwrap();
 
     assert_eq!(resolved.len(), 3);
-    assert!(resolved.iter().any(|p| p.name == "Redis" && p.version == "6.0.0".parse().unwrap()));
-    assert!(resolved.iter().any(|p| p.name == "LibDB" && p.version == "2.0.0".parse().unwrap()));
+    assert!(resolved
+        .iter()
+        .any(|p| p.name == "Redis" && p.version == "6.0.0".parse().unwrap()));
+    assert!(resolved
+        .iter()
+        .any(|p| p.name == "LibDB" && p.version == "2.0.0".parse().unwrap()));
 }
 
 #[test]
@@ -132,13 +176,20 @@ fn test_shared_dependencies() {
 
     solver.add_package(Package::new("LibCommon", "1.5.0").unwrap());
 
-    solver.add_package(Package::new("LibA", "1.0.0").unwrap()
-        .with_dependency(Dependency::new("LibCommon", ">= 1.0.0").unwrap()));
+    solver.add_package(
+        Package::new("LibA", "1.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("LibCommon", ">= 1.0.0").unwrap()),
+    );
 
-    solver.add_package(Package::new("LibB", "1.0.0").unwrap()
-        .with_dependency(Dependency::new("LibCommon", "< 2.0.0").unwrap()));
+    solver.add_package(
+        Package::new("LibB", "1.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("LibCommon", "< 2.0.0").unwrap()),
+    );
 
-    let target = Package::new("App", "1.0.0").unwrap()
+    let target = Package::new("App", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("LibA", ">= 1.0.0").unwrap())
         .with_dependency(Dependency::new("LibB", ">= 1.0.0").unwrap());
 
@@ -147,7 +198,9 @@ fn test_shared_dependencies() {
     let resolved = solver.resolve("App", &VersionConstraint::Any).unwrap();
 
     assert_eq!(resolved.len(), 4);
-    assert!(resolved.iter().any(|p| p.name == "LibCommon" && p.version == "1.5.0".parse().unwrap()));
+    assert!(resolved
+        .iter()
+        .any(|p| p.name == "LibCommon" && p.version == "1.5.0".parse().unwrap()));
 }
 
 #[test]
@@ -157,13 +210,20 @@ fn test_shared_dependencies_conflict() {
     solver.add_package(Package::new("LibCommon", "1.5.0").unwrap());
     solver.add_package(Package::new("LibCommon", "2.0.0").unwrap());
 
-    solver.add_package(Package::new("LibA", "1.0.0").unwrap()
-        .with_dependency(Dependency::new("LibCommon", "= 1.5.0").unwrap()));
+    solver.add_package(
+        Package::new("LibA", "1.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("LibCommon", "= 1.5.0").unwrap()),
+    );
 
-    solver.add_package(Package::new("LibB", "1.0.0").unwrap()
-        .with_dependency(Dependency::new("LibCommon", "= 2.0.0").unwrap()));
+    solver.add_package(
+        Package::new("LibB", "1.0.0")
+            .unwrap()
+            .with_dependency(Dependency::new("LibCommon", "= 2.0.0").unwrap()),
+    );
 
-    let target = Package::new("App", "1.0.0").unwrap()
+    let target = Package::new("App", "1.0.0")
+        .unwrap()
         .with_dependency(Dependency::new("LibA", ">= 1.0.0").unwrap())
         .with_dependency(Dependency::new("LibB", ">= 1.0.0").unwrap());
 
@@ -171,5 +231,10 @@ fn test_shared_dependencies_conflict() {
 
     let result = solver.resolve("App", &VersionConstraint::Any);
 
-    assert_eq!(result, Err(DependencyError::VersionIncompatibility("LibCommon".to_string())));
+    assert_eq!(
+        result,
+        Err(DependencyError::VersionIncompatibility(
+            "LibCommon".to_string()
+        ))
+    );
 }

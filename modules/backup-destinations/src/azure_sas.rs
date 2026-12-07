@@ -2,8 +2,8 @@
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use urlencoding::encode;
 use thiserror::Error;
+use urlencoding::encode;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -78,12 +78,12 @@ impl AzureSasBuilder {
             self.start_time,
             self.expiry_time,
             canonicalized_resource,
-            "", // signedIdentifier
-            "", // signedIP
+            "",            // signedIdentifier
+            "",            // signedIP
             self.protocol, // signedProtocol
-            self.version, // signedVersion
-            "c", // signedResource (container)
-            "", // signedSnapshotTime
+            self.version,  // signedVersion
+            "c",           // signedResource (container)
+            "",            // signedSnapshotTime
             // "", // signedEncryptionScope - NOT included for 2020-02-10
             "", // rscc
             "", // rscd
@@ -121,8 +121,12 @@ pub fn decode_b64(input: &str) -> Option<Vec<u8>> {
     let mut bits = 0;
 
     for c in input.chars() {
-        if c == '=' { break; }
-        if c.is_whitespace() { continue; }
+        if c == '=' {
+            break;
+        }
+        if c.is_whitespace() {
+            continue;
+        }
 
         let b = match c {
             'A'..='Z' => c as u32 - 'A' as u32,
@@ -164,7 +168,7 @@ pub fn encode_b64(input: &[u8]) -> String {
         out.push(b64[((val << (6 - bits)) & 0x3F) as usize] as char);
     }
 
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push('=');
     }
 

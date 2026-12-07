@@ -26,12 +26,7 @@ impl<P: Provider> AcmeDnsManager<P> {
         token: &str,
     ) -> Result<(), ProviderError> {
         let normalized = self.normalize_domain(domain_name)?;
-        let record = Record::new(
-            normalized,
-            RecordType::TXT,
-            60,
-            token.to_string(),
-        )?;
+        let record = Record::new(normalized, RecordType::TXT, 60, token.to_string())?;
 
         let plan = Plan::UpdateRecords(zone_id, vec![RecordChange::Add(record)]);
         let planned = self.provider.plan_change(plan)?;
@@ -77,12 +72,7 @@ impl<P: Provider> AcmeDnsManager<P> {
         token: &str,
     ) -> Result<(), ProviderError> {
         let normalized = self.normalize_domain(domain_name)?;
-        let record = Record::new(
-            normalized,
-            RecordType::TXT,
-            60,
-            token.to_string(),
-        )?;
+        let record = Record::new(normalized, RecordType::TXT, 60, token.to_string())?;
 
         let plan = Plan::UpdateRecords(zone_id, vec![RecordChange::Remove(record)]);
         let planned = self.provider.plan_change(plan)?;

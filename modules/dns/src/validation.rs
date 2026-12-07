@@ -110,12 +110,10 @@ pub fn validate_txt(data: &str) -> Result<(), ValidationError> {
             }
             in_quotes = !in_quotes;
         } else if in_quotes {
-            if c == '\\' {
-                if chars.next().is_none() {
-                    return Err(ValidationError::InvalidTxt(
-                        "invalid escape sequence".to_string(),
-                    ));
-                }
+            if c == '\\' && chars.next().is_none() {
+                return Err(ValidationError::InvalidTxt(
+                    "invalid escape sequence".to_string(),
+                ));
             }
             current_len += 1;
             if current_len > 255 {

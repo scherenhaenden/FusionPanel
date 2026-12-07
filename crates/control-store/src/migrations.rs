@@ -158,6 +158,7 @@ impl ControlStore {
             .ok_or(StoreError::NotFound(plan_id))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn transition_migration_plan(
         &mut self,
         plan_id: Uuid,

@@ -5,13 +5,22 @@ use dns::idn_punycode::{IdnaConverter, IdnaError};
 #[test]
 fn test_to_ascii_valid() {
     // Normal ASCII
-    assert_eq!(IdnaConverter::to_ascii("example.com").unwrap(), "example.com");
+    assert_eq!(
+        IdnaConverter::to_ascii("example.com").unwrap(),
+        "example.com"
+    );
 
     // Punycode conversion
-    assert_eq!(IdnaConverter::to_ascii("münchen.de").unwrap(), "xn--mnchen-3ya.de");
+    assert_eq!(
+        IdnaConverter::to_ascii("münchen.de").unwrap(),
+        "xn--mnchen-3ya.de"
+    );
 
     // Check root dot
-    assert_eq!(IdnaConverter::to_ascii("münchen.de.").unwrap(), "xn--mnchen-3ya.de.");
+    assert_eq!(
+        IdnaConverter::to_ascii("münchen.de.").unwrap(),
+        "xn--mnchen-3ya.de."
+    );
 }
 
 #[test]
@@ -24,11 +33,17 @@ fn test_to_unicode_valid() {
 fn test_homoglyph_detection() {
     // Mixed Latin and Cyrillic (Cyrillic 'о' U+043E)
     let mixed = "micrоsoft.com"; // 2nd o is cyrillic
-    assert_eq!(IdnaConverter::to_ascii(mixed), Err(IdnaError::HomoglyphDetected));
+    assert_eq!(
+        IdnaConverter::to_ascii(mixed),
+        Err(IdnaError::HomoglyphDetected)
+    );
 
     // Mixed Latin and Greek (Greek 'ο' U+03BF)
     let mixed_greek = "gοogle.com"; // 1st o is greek
-    assert_eq!(IdnaConverter::to_ascii(mixed_greek), Err(IdnaError::HomoglyphDetected));
+    assert_eq!(
+        IdnaConverter::to_ascii(mixed_greek),
+        Err(IdnaError::HomoglyphDetected)
+    );
 
     // Pure Cyrillic is allowed, no homoglyph error (but might fail if other rules break, though valid IDNA should pass)
     let pure_cyrillic = "россия.рф";
@@ -42,7 +57,10 @@ fn test_homoglyph_detection() {
 #[test]
 fn test_label_too_long() {
     let long_label = "a".repeat(64) + ".com";
-    assert_eq!(IdnaConverter::to_ascii(&long_label), Err(IdnaError::LabelTooLong));
+    assert_eq!(
+        IdnaConverter::to_ascii(&long_label),
+        Err(IdnaError::LabelTooLong)
+    );
 
     let valid_long_label = "a".repeat(63) + ".com";
     assert!(IdnaConverter::to_ascii(&valid_long_label).is_ok());
@@ -56,19 +74,31 @@ fn test_domain_too_long() {
     let label = "a".repeat(63);
     let domain = format!("{}.{}.{}.{}", label, label, label, label);
     assert!(domain.len() > 253);
-    assert_eq!(IdnaConverter::to_ascii(&domain), Err(IdnaError::DomainTooLong));
+    assert_eq!(
+        IdnaConverter::to_ascii(&domain),
+        Err(IdnaError::DomainTooLong)
+    );
 }
 
 #[test]
 fn test_hyphen_placement() {
     // Starts with hyphen
-    assert_eq!(IdnaConverter::to_ascii("-example.com"), Err(IdnaError::InvalidHyphenPlacement));
+    assert_eq!(
+        IdnaConverter::to_ascii("-example.com"),
+        Err(IdnaError::InvalidHyphenPlacement)
+    );
 
     // Ends with hyphen
-    assert_eq!(IdnaConverter::to_ascii("example-.com"), Err(IdnaError::InvalidHyphenPlacement));
+    assert_eq!(
+        IdnaConverter::to_ascii("example-.com"),
+        Err(IdnaError::InvalidHyphenPlacement)
+    );
 
     // Double hyphen at pos 3 and 4 not xn--
-    assert_eq!(IdnaConverter::to_ascii("ex--ample.com"), Err(IdnaError::InvalidHyphenPlacement));
+    assert_eq!(
+        IdnaConverter::to_ascii("ex--ample.com"),
+        Err(IdnaError::InvalidHyphenPlacement)
+    );
 
     // xn-- should pass
     assert!(IdnaConverter::to_ascii("xn--mnchen-3ya.de").is_ok());

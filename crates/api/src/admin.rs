@@ -37,6 +37,12 @@ struct AdminUserView {
 struct CreateTokenRequest {
     name: String,
     scopes: Vec<String>,
+    #[serde(default)]
+    allowed_cidrs: Vec<String>,
+    #[serde(default)]
+    rate_limit_rpm: Option<u32>,
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 pub(super) fn routes() -> Router<AppState> {
@@ -283,6 +289,24 @@ async fn create_token(
     if scopes.is_empty() {
         return Err(bad_request_msg("scopes cannot be empty"));
     }
+    if body.allowed_cidrs.len() > 32
+        || body
+            .allowed_cidrs
+            .iter()
+            .any(|c| !fusionpanel_control_store::valid_cidr(c))
+    {
+        return Err(bad_request_msg("allowed_cidrs must contain valid CIDR entries"));
+    }
+    if let Some(rpm) = body.rate_limit_rpm {
+        if rpm == 0 || rpm > 100_000 {
+            return Err(bad_request_msg("rate_limit_rpm must be between 1 and 100000"));
+        }
+    }
+    if let Some(ref exp) = body.expires_at {
+        if chrono::DateTime::parse_from_rfc3339(exp.trim()).is_err() {
+            return Err(bad_request_msg("expires_at must be valid RFC3339 timestamp"));
+        }
+    }
 
     let token_id = Uuid::new_v4();
     let raw_secret = format!(
@@ -309,6 +333,17 @@ async fn create_token(
             &now,
         )
         .map_err(|_| node_jobs::internal_error())?;
+
+    if !body.allowed_cidrs.is_empty() || body.rate_limit_rpm.is_some() || body.expires_at.is_some() {
+        store
+            .set_api_token_governance(
+                token_id,
+                &body.allowed_cidrs,
+                body.rate_limit_rpm,
+                body.expires_at.as_deref(),
+            )
+            .map_err(|_| node_jobs::internal_error())?;
+    }
 
     let actor = context
         .user_id
@@ -587,5 +622,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after_rev.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn api_token_ip_allowlist_and_rate_limit_enforcement() {
+        let (app, _dir) = test_app();
+        let tok_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/admin/tokens")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "ci-runner",
+                            "scopes": ["sites:read"],
+                            "allowed_cidrs": ["10.20.0.0/16"],
+                            "rate_limit_rpm": 2
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tok_res.status(), StatusCode::CREATED);
+        let tok_json: Value = serde_json::from_slice(
+            &tok_res.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        let raw_tok = tok_json["token"].as_str().unwrap().to_string();
+
+        // Disallowed IP -> 403 Forbidden
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/websites")
+                    .header(AUTHORIZATION, format!("Bearer {raw_tok}"))
+                    .header("x-forwarded-for", "192.168.1.50")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // Allowed IP: 2 requests succeed, 3rd returns 429 + Retry-After
+        for _ in 0..2 {
+            let ok = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/v1/websites")
+                        .header(AUTHORIZATION, format!("Bearer {raw_tok}"))
+                        .header("x-forwarded-for", "10.20.5.7")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(ok.status(), StatusCode::OK);
+        }
+
+        let limited = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/websites")
+                    .header(AUTHORIZATION, format!("Bearer {raw_tok}"))
+                    .header("x-forwarded-for", "10.20.5.7")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            limited.headers().get("retry-after").and_then(|v| v.to_str().ok()),
+            Some("60")
+        );
     }
 }

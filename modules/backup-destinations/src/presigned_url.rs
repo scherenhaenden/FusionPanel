@@ -38,7 +38,7 @@ impl PresignedUrlGenerator {
         now: DateTime<Utc>,
     ) -> Result<String, PresignedUrlError> {
         let secs = expires_in.as_secs();
-        if secs < 1 || secs > 604800 {
+        if !(1..=604800).contains(&secs) {
             return Err(PresignedUrlError::InvalidExpiration);
         }
 
@@ -47,20 +47,24 @@ impl PresignedUrlGenerator {
 
         let credential_scope = format!("{}/{}/s3/aws4_request", datestamp, self.region);
 
-        let encoded_key = key.split('/')
+        let encoded_key = key
+            .split('/')
             .map(|part| urlencoding::encode(part).into_owned())
             .collect::<Vec<_>>()
             .join("/");
 
-        let mut query_params = vec![
+        let mut query_params = [
             ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_string()),
-            ("X-Amz-Credential", format!("{}/{}", self.access_key, credential_scope)),
+            (
+                "X-Amz-Credential",
+                format!("{}/{}", self.access_key, credential_scope),
+            ),
             ("X-Amz-Date", amz_date.clone()),
             ("X-Amz-Expires", secs.to_string()),
             ("X-Amz-SignedHeaders", "host".to_string()),
         ];
 
-        query_params.sort_by(|a, b| a.0.cmp(&b.0));
+        query_params.sort_by(|a, b| a.0.cmp(b.0));
 
         let canonical_querystring = query_params
             .iter()
@@ -84,7 +88,12 @@ impl PresignedUrlGenerator {
 
         let canonical_request = format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
-            method, canonical_uri, canonical_querystring, canonical_headers, signed_headers, payload_hash
+            method,
+            canonical_uri,
+            canonical_querystring,
+            canonical_headers,
+            signed_headers,
+            payload_hash
         );
 
         let mut hasher = Sha256::new();
@@ -114,7 +123,13 @@ impl PresignedUrlGenerator {
         mac.finalize().into_bytes().to_vec()
     }
 
-    fn get_signature_key(&self, key: &str, date_stamp: &str, region_name: &str, service_name: &str) -> Vec<u8> {
+    fn get_signature_key(
+        &self,
+        key: &str,
+        date_stamp: &str,
+        region_name: &str,
+        service_name: &str,
+    ) -> Vec<u8> {
         let k_secret = format!("AWS4{}", key);
         let k_date = Self::sign(k_secret.as_bytes(), date_stamp.as_bytes());
         let k_region = Self::sign(&k_date, region_name.as_bytes());

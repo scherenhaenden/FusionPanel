@@ -72,7 +72,7 @@ impl ImageScanner {
 
     pub fn scan_image(image: &str) -> Result<Vec<VulnerabilityReport>, String> {
         let output = Command::new("docker")
-            .args(&[
+            .args([
                 "run",
                 "--rm",
                 "-v",
