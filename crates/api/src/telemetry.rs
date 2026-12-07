@@ -789,7 +789,7 @@ async fn public_status_page(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{app, AppState};
     use axum::{
         body::Body,

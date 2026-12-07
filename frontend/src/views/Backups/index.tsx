@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, BackupScheduleRecord, DatabaseRecord, WebsiteRecord } from '../../api';
+import {
+  BackupConfidenceSummary,
+  BackupDestinationKind,
+  BackupDestinationRecord,
+  ResticSnapshotRecord,
+} from '../../types/backups';
 import { ArchiveList } from './ArchiveList';
 import { BackupModal } from './BackupModal';
 import { RestoreWizard } from './RestoreWizard';
@@ -20,18 +26,43 @@ export const BackupsView: React.FC = () => {
   const [schedRetention, setSchedRetention] = useState(7);
   const [schedSub, setSchedSub] = useState(false);
 
+  // Sprint 26: Multi-destination Restic & Restore Confidence
+  const [destinations, setDestinations] = useState<BackupDestinationRecord[]>([]);
+  const [snapshots, setSnapshots] = useState<ResticSnapshotRecord[]>([]);
+  const [confidence, setConfidence] = useState<BackupConfidenceSummary | null>(null);
+  const [destName, setDestName] = useState('');
+  const [destKind, setDestKind] = useState<BackupDestinationKind>('sftp');
+  const [destEndpoint, setDestEndpoint] = useState('');
+  const [destPath, setDestPath] = useState('');
+  const [destResticPass, setDestResticPass] = useState('');
+  const [snapDestId, setSnapDestId] = useState('');
+  const [snapTag, setSnapTag] = useState('');
+  const [snapPreUpdate, setSnapPreUpdate] = useState(false);
+  const [restoreDomain, setRestoreDomain] = useState('');
+  const [s26Notice, setS26Notice] = useState<string | null>(null);
+
   const loadData = useCallback(async () => {
     try {
-      const [backupList, scheduleList, siteList, dbList] = await Promise.all([
+      const [backupList, scheduleList, siteList, dbList, destList, snapList, confSummary] = await Promise.all([
         api.getBackups(),
         api.listBackupSchedules().catch(() => [] as BackupScheduleRecord[]),
         api.getSites().catch(() => [] as WebsiteRecord[]),
         api.getDatabases().catch(() => [] as DatabaseRecord[]),
+        api.listBackupDestinations().catch(() => [] as BackupDestinationRecord[]),
+        api.listResticSnapshots().catch(() => [] as ResticSnapshotRecord[]),
+        api.getBackupConfidence().catch(() => null),
       ]);
       setBackups(Array.isArray(backupList) ? backupList : []);
       setSchedules(Array.isArray(scheduleList) ? scheduleList : []);
       setSites(Array.isArray(siteList) ? siteList : []);
       setDatabases(Array.isArray(dbList) ? dbList : []);
+      const safeDests = Array.isArray(destList) ? destList : [];
+      setDestinations(safeDests);
+      if (!snapDestId && safeDests.length > 0) {
+        setSnapDestId(safeDests[0].id);
+      }
+      setSnapshots(Array.isArray(snapList) ? snapList : []);
+      setConfidence(confSummary);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load backups.');
@@ -250,6 +281,251 @@ export const BackupsView: React.FC = () => {
         onClose={() => setSelectedBackupForRestore(null)}
         onConfirmRestore={handleConfirmRestore}
       />
+
+      {/* Sprint 26: Multi-Destination Restic Backups & Restore Confidence */}
+      <section className="mt-8 space-y-4 rounded-xl border border-gray-800 bg-gray-900/60 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Multi-Destination Restic & Confidence</h2>
+            <p className="text-xs text-gray-400">
+              Encrypted Restic targets (SFTP, FTPS, Backblaze B2, GCS, S3) and cross-domain restore verification.
+            </p>
+          </div>
+          {confidence && (
+            <div className="rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-xs text-emerald-300">
+              Restore Confidence: <strong>{confidence.confidence_percent.toFixed(0)}%</strong> ({confidence.verified_snapshots}/{confidence.total_snapshots} verified)
+            </div>
+          )}
+        </div>
+
+        {s26Notice && (
+          <div className="rounded border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-300">
+            {s26Notice}
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setError(null);
+            setS26Notice(null);
+            try {
+              await api.createBackupDestination({
+                name: destName.trim(),
+                kind: destKind,
+                endpoint: destEndpoint.trim(),
+                bucket_or_path: destPath.trim(),
+                restic_enabled: true,
+                restic_password: destResticPass,
+              });
+              setDestName('');
+              setDestEndpoint('');
+              setDestPath('');
+              setDestResticPass('');
+              setS26Notice('Encrypted backup destination added.');
+              await loadData();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Failed to create destination.');
+            }
+          }}
+          className="grid grid-cols-1 gap-2 sm:grid-cols-6"
+        >
+          <input
+            type="text"
+            required
+            placeholder="Offsite SFTP"
+            value={destName}
+            onChange={(e) => setDestName(e.target.value)}
+            className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+          />
+          <select
+            value={destKind}
+            onChange={(e) => setDestKind(e.target.value as BackupDestinationKind)}
+            className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="sftp">SFTP</option>
+            <option value="ftps">FTPS</option>
+            <option value="b2">Backblaze B2</option>
+            <option value="gcs">Google Cloud Storage</option>
+            <option value="s3">S3 Compatible</option>
+            <option value="local">Local</option>
+          </select>
+          <input
+            type="text"
+            required
+            placeholder="sftp://backup.example.com:22"
+            value={destEndpoint}
+            onChange={(e) => setDestEndpoint(e.target.value)}
+            className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+          />
+          <input
+            type="text"
+            required
+            placeholder="/srv/restic"
+            value={destPath}
+            onChange={(e) => setDestPath(e.target.value)}
+            className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            placeholder="Restic key (8+ chars)"
+            value={destResticPass}
+            onChange={(e) => setDestResticPass(e.target.value)}
+            className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+          />
+          <button
+            type="submit"
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          >
+            Add Destination
+          </button>
+        </form>
+
+        {destinations.length > 0 && (
+          <div className="space-y-1.5 text-xs">
+            {destinations.map((d) => (
+              <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-gray-800 bg-gray-950/60 px-3 py-2">
+                <div>
+                  <span className="font-medium text-white">{d.name}</span>{' '}
+                  <span className="uppercase text-gray-400">({d.kind})</span>{' '}
+                  <span className="text-gray-400">· {d.endpoint} · {d.last_status}</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api.verifyBackupDestination(d.id).then(() => {
+                        setS26Notice(`Verified destination ${d.name}.`);
+                        return loadData();
+                      })
+                    }
+                    className="rounded bg-gray-800 px-2 py-1 text-gray-200 hover:bg-gray-700"
+                  >
+                    Verify Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void api.deleteBackupDestination(d.id).then(loadData)}
+                    className="rounded border border-red-800 px-2 py-1 text-red-300 hover:bg-red-950"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {destinations.length > 0 && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              setS26Notice(null);
+              try {
+                await api.createResticSnapshot({
+                  destination_id: snapDestId || destinations[0].id,
+                  snapshot_tag: snapTag.trim(),
+                  pre_update: snapPreUpdate,
+                });
+                setSnapTag('');
+                setS26Notice('Encrypted Restic snapshot created.');
+                await loadData();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to create snapshot.');
+              }
+            }}
+            className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-800"
+          >
+            <select
+              value={snapDestId || destinations[0]?.id || ''}
+              onChange={(e) => setSnapDestId(e.target.value)}
+              className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              {destinations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              required
+              placeholder="Snapshot tag (e.g. pre-update-v2)"
+              value={snapTag}
+              onChange={(e) => setSnapTag(e.target.value)}
+              className="rounded border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+            />
+            <label className="inline-flex items-center gap-1.5 text-xs text-gray-300">
+              <input
+                type="checkbox"
+                checked={snapPreUpdate}
+                onChange={(e) => setSnapPreUpdate(e.target.checked)}
+              />
+              Pre-update
+            </label>
+            <button
+              type="submit"
+              className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              Create Snapshot
+            </button>
+          </form>
+        )}
+
+        {snapshots.length > 0 && (
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                placeholder="Cross-domain target (e.g. staging.example.com)"
+                value={restoreDomain}
+                onChange={(e) => setRestoreDomain(e.target.value)}
+                className="w-72 rounded border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-white"
+              />
+            </div>
+            {snapshots.map((s) => (
+              <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-gray-800 bg-gray-950/60 px-3 py-2">
+                <div>
+                  <span className="font-medium text-white">{s.snapshot_tag}</span>{' '}
+                  <span className="text-gray-400">
+                    · {s.encrypted ? 'Restic Encrypted' : 'Plain'} · {s.status} · {s.checksum_sha256.slice(0, 12)}…
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api.verifyResticSnapshot(s.id).then(() => {
+                        setS26Notice(`Checksum verified for ${s.snapshot_tag}.`);
+                        return loadData();
+                      })
+                    }
+                    className="rounded bg-gray-800 px-2 py-1 text-gray-200 hover:bg-gray-700"
+                  >
+                    Verify Checksum
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = restoreDomain.trim() || 'staging.example.com';
+                      void api.restoreResticSnapshotCrossDomain(s.id, target).then(() => {
+                        setS26Notice(`Cross-domain restore verified to ${target} (source untouched).`);
+                        return loadData();
+                      });
+                    }}
+                    className="rounded bg-emerald-700 px-2 py-1 text-white hover:bg-emerald-600"
+                  >
+                    Cross-Domain Restore
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };
