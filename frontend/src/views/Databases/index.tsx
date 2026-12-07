@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { api, DatabaseCredentials, DatabaseEngine, DatabaseRecord } from '../../api';
+import { DatabaseExplorerPanel } from '../../components/Sprint27Panels';
 
 interface FormErrors {
   nameError: string;
@@ -300,6 +301,8 @@ const DatabasesView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <DatabaseExplorerPanel databases={databases} />
     </div>
   );
 };
