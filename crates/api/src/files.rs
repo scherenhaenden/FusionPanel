@@ -226,7 +226,7 @@ async fn resolve_site_root(
         })?;
     match site.spec {
         WebsiteSpec::Static { document_root } => Ok(PathBuf::from(document_root)),
-        WebsiteSpec::ReverseProxy { .. } => Err(bad_request(
+        WebsiteSpec::ReverseProxy { .. } | WebsiteSpec::ManagedRuntime { .. } => Err(bad_request(
             "File manager is only available for static websites",
         )),
     }
