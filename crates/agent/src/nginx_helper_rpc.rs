@@ -442,7 +442,8 @@ fn site_spec_to_managed(spec: SiteSpec) -> ManagedSiteSpec {
                     &certificate_pem,
                     &private_key_pem,
                 ),
-                TlsCertificateSource::AcmeHttp01 { .. } => {
+                TlsCertificateSource::AcmeHttp01 { .. }
+                | TlsCertificateSource::AcmeDns01 { .. } => {
                     return error_response(
                         request_id,
                         "unsupported_operation",
