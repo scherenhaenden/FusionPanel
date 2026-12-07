@@ -141,6 +141,15 @@ async fn ingest_node_metrics(
         .lock()
         .await
         .push(node_id, sample.clone());
+    super::telemetry::persist_metric_sample(
+        &state,
+        node_id,
+        sample.cpu_usage_percent,
+        sample.memory_used_kb,
+        sample.memory_available_kb,
+        sample.disk_io_ops,
+    )
+    .await;
     super::alerts::evaluate_sample(&state, &sample).await?;
     Ok((StatusCode::CREATED, Json(json!({ "sample": sample }))))
 }

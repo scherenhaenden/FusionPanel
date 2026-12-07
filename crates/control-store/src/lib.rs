@@ -15,6 +15,7 @@ mod dns;
 mod mail;
 mod migrations;
 mod security;
+mod telemetry;
 mod tls;
 mod websites;
 mod wordpress;
@@ -52,6 +53,10 @@ pub use deployments::{
 pub use dns::{
     DnsOperation, DnsOperationReservation, DnsRecordEntry, DnsRecordMutation, DnsZoneRecord,
     DnsZoneState, DnsZoneWithRecords,
+};
+pub use telemetry::{
+    CheckTransition, ConnectorDelivery, ConnectorForDispatch, ConnectorRecord, IncidentRecord,
+    MetricHistoryPoint, NetworkCheck, NewNetworkCheck, ResourceSample, StatusPageConfig,
 };
 pub use tls::{
     WebsiteTlsMode, WebsiteTlsOperation, WebsiteTlsOperationReservation, WebsiteTlsRecord,

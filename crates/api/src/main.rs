@@ -14,6 +14,7 @@ mod mail;
 mod metrics;
 mod migrations;
 mod node_jobs;
+mod telemetry;
 mod websites;
 mod wordpress;
 
@@ -300,6 +301,7 @@ fn app(state: AppState) -> Router {
         .merge(admin::routes())
         .merge(audit_mfa::routes())
         .merge(alerts::routes())
+        .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)

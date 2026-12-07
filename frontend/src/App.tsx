@@ -17,6 +17,8 @@ import ContainersView from './views/Containers';
 import DeploymentsView from './views/Deployments';
 import WordPressView from './views/WordPress';
 import MigrationsView from './views/Migrations';
+import ObservabilityView from './views/Observability';
+import StatusPageView from './views/StatusPage';
 import LoginView from './views/Login';
 
 function App() {
@@ -24,6 +26,7 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginView />} />
+        <Route path="/status/:slug" element={<StatusPageView />} />
 
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<DashboardLayout><Dashboard /></DashboardLayout>} />
@@ -42,6 +45,7 @@ function App() {
           <Route path="/deployments" element={<DashboardLayout><DeploymentsView /></DashboardLayout>} />
           <Route path="/wordpress" element={<DashboardLayout><WordPressView /></DashboardLayout>} />
           <Route path="/migrations" element={<DashboardLayout><MigrationsView /></DashboardLayout>} />
+          <Route path="/observability" element={<DashboardLayout><ObservabilityView /></DashboardLayout>} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />
