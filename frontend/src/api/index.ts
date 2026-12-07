@@ -1113,6 +1113,81 @@ export const api = {
     await apiClient.delete(`/v1/auth/oidc/providers/${encodeURIComponent(id)}`);
   },
 
+  // Sprint 24: WAF, Brute-Force Jails, SSH Hardening & CVE/SBOM Gates
+  getWebsiteWaf: async (siteId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`);
+    return response.data;
+  },
+
+  updateWebsiteWaf: async (
+    siteId: string,
+    data: { mode: 'off' | 'detection_only' | 'on'; crs_preset?: string; excluded_rule_ids?: number[] },
+  ): Promise<any> => {
+    const response = await apiClient.put<any>(`/v1/websites/${encodeURIComponent(siteId)}/waf`, data);
+    return response.data;
+  },
+
+  getSecurityJails: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ jails: any[] }>('/v1/security/jails');
+    return response.data.jails ?? [];
+  },
+
+  updateSecurityJail: async (data: {
+    jail_name: string;
+    enabled: boolean;
+    max_retries: number;
+    ban_seconds: number;
+    allowlist_cidrs?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.put<any>('/v1/security/jails', data);
+    return response.data;
+  },
+
+  unbanSecurityJailIp: async (jail_name: string, ip: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/jails/unban', { jail_name, ip });
+    return response.data;
+  },
+
+  getSshHardeningRevisions: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ revisions: any[] }>('/v1/security/ssh');
+    return response.data.revisions ?? [];
+  },
+
+  applySshHardening: async (data: {
+    port: number;
+    password_authentication: boolean;
+    allowed_key_types?: string[];
+    allow_users?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/security/ssh/apply', data);
+    return response.data;
+  },
+
+  confirmSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/confirm`, {});
+    return response.data;
+  },
+
+  rollbackSshHardening: async (id: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/v1/security/ssh/${encodeURIComponent(id)}/rollback`, {});
+    return response.data;
+  },
+
+  scanContainerImage: async (image: string, findings: any[] = []): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/scan', { image, findings });
+    return response.data;
+  },
+
+  getContainerSbom: async (containerId: string): Promise<any> => {
+    const response = await apiClient.get<any>(`/v1/containers/${encodeURIComponent(containerId)}/sbom`);
+    return response.data;
+  },
+
+  createCveWaiver: async (image: string, cve_id: string, reason: string): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/containers/waivers', { image, cve_id, reason });
+    return response.data;
+  },
+
   revokeApiToken: async (tokenId: string): Promise<void> => {
     await apiClient.delete(`/v1/admin/tokens/${encodeURIComponent(tokenId)}`);
   },
