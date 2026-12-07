@@ -26,21 +26,25 @@ This plan extends the [Sprints 11–20 delivery plan](SPRINTS_11_20_PLAN.md) and
 ---
 
 ## Sprint 21 · App Catalog, Node.js & Python Hosting
+- **Detailed plan:** [SPRINT_21_PLAN.md](SPRINT_21_PLAN.md)
 - **Scope:** Curated one-click app templates from `modules/app-catalog/`, private/public registry image update detection, and managed Node.js/Python runtime reverse-proxy templates (zero PHP).
 - **Branches:** `feat/sprint-21-app-catalog-api`, `feat/sprint-21-node-python-runtimes`, `feat/sprint-21-catalog-ui`, `test/sprint-21-catalog-e2e`.
 - **Release gate:** Deploy one catalog template and one pinned Node.js/Python app behind Nginx/TLS, verify health, update detection, and clean removal.
 
 ## Sprint 22 · Advanced TLS, Caching & Edge Controls
+- **Detailed plan:** [SPRINT_22_PLAN.md](SPRINT_22_PLAN.md)
 - **Scope:** DNS-01 wildcard certificates, HTTP→HTTPS / canonical redirects, HSTS policies, FastCGI & Redis cache toggles, and CDN purge/integration hooks.
 - **Branches:** `feat/sprint-22-wildcard-tls`, `feat/sprint-22-cache-redirects`, `feat/sprint-22-edge-ui`, `test/sprint-22-edge-e2e`.
 - **Release gate:** Issue a wildcard cert against a disposable DNS fixture, verify HSTS/redirect headers and cache hit/purge behavior.
 
 ## Sprint 23 · Passkeys, OIDC/SSO & API Governance
+- **Detailed plan:** [SPRINT_23_PLAN.md](SPRINT_23_PLAN.md)
 - **Scope:** WebAuthn/Passkeys enrollment & sign-in, external OIDC/OAuth SSO provider binding, scoped API key lifecycle, per-key IP allowlists, and rate limiting.
 - **Branches:** `feat/sprint-23-webauthn-oidc`, `feat/sprint-23-api-governance`, `feat/sprint-23-auth-ui`, `test/sprint-23-auth-e2e`.
 - **Release gate:** Authenticate via Passkey and mock OIDC provider, enforce IP allowlist `403` and rate-limit `429` on API keys.
 
 ## Sprint 24 · WAF, Brute-Force, SSH Hardening & SBOM/CVE Gates
+- **Detailed plan:** [SPRINT_24_PLAN.md](SPRINT_24_PLAN.md)
 - **Scope:** ModSecurity/WAF rule profiles, fail2ban/brute-force protection, SSH hardening policy revisions, and Trivy/Grype CVE/SBOM deployment gates (`modules/app-catalog/src/scanner/`).
 - **Branches:** `feat/sprint-24-waf-bruteforce`, `feat/sprint-24-ssh-sbom-gates`, `feat/sprint-24-security-ui`, `test/sprint-24-security-e2e`.
 - **Release gate:** Block a simulated SQLi/XSS probe via WAF, block critical-CVE container deployment, and verify SSH policy rollback safety.
