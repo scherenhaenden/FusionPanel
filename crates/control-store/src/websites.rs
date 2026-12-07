@@ -12,6 +12,17 @@ use uuid::Uuid;
 pub enum WebsiteSpec {
     Static { document_root: String },
     ReverseProxy { upstream_url: String },
+    ManagedRuntime {
+        runtime: String,
+        runtime_version: String,
+        entrypoint: String,
+        port: u16,
+        image: String,
+        #[serde(default)]
+        healthcheck_path: Option<String>,
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -28,12 +28,24 @@ import {
   MailDkimOperationResponse,
 } from '../types';
 
-export type WebsiteKind = 'static' | 'reverse_proxy';
+export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
+export type ManagedRuntimeKind = 'nodejs' | 'python';
 
 export type CreateWebsiteRequest =
   | { domain: string; kind: 'static'; document_root: string }
-  | { domain: string; kind: 'reverse_proxy'; upstream_url: string };
+  | { domain: string; kind: 'reverse_proxy'; upstream_url: string }
+  | {
+      domain: string;
+      kind: 'managed_runtime';
+      runtime: ManagedRuntimeKind;
+      runtime_version: string;
+      entrypoint: string;
+      port: number;
+      image: string;
+      healthcheck_path?: string;
+      env?: Record<string, string>;
+    };
 
 interface WebsiteRecordBase {
   id: string;
@@ -48,6 +60,15 @@ export type WebsiteRecord = WebsiteRecordBase &
   (
     | { kind: 'static'; document_root: string }
     | { kind: 'reverse_proxy'; upstream_url: string }
+    | {
+        kind: 'managed_runtime';
+        runtime: ManagedRuntimeKind;
+        runtime_version: string;
+        entrypoint: string;
+        port: number;
+        image: string;
+        healthcheck_path?: string | null;
+      }
   );
 
 export interface WebsiteOperationResponse {
@@ -429,12 +450,24 @@ export type ContainerState =
   | 'deleting'
   | 'unknown';
 
+export interface ContainerUpdateStatus {
+  container_id: string;
+  name: string;
+  image: string;
+  current_digest?: string | null;
+  latest_digest?: string | null;
+  update_available: boolean;
+  checked_at: string;
+}
+
 export interface ContainerCatalogApp {
   id: string;
   name: string;
+  category?: string;
   image: string;
   description?: string;
   default_port?: number | null;
+  default_host_port?: number | null;
   pinned?: boolean;
 }
 
@@ -1004,6 +1037,11 @@ export const api = {
       '/v1/containers/catalog',
     );
     return Array.isArray(response.data) ? response.data : (response.data.apps ?? []);
+  },
+
+  getCatalogUpdates: async (): Promise<ContainerUpdateStatus[]> => {
+    const response = await apiClient.get<{ updates: ContainerUpdateStatus[] }>('/v1/catalog/updates');
+    return response.data.updates ?? [];
   },
 
   getContainers: async (): Promise<ContainerRecord[]> => {
