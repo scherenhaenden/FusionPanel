@@ -92,6 +92,168 @@ pub(super) fn routes() -> Router<AppState> {
             get(get_website_edge_policy).put(update_website_edge_policy),
         )
         .route("/v1/websites/{id}/cache/purge", axum::routing::post(purge_website_cache))
+        .route(
+            "/v1/websites/{id}/waf",
+            get(get_website_waf_policy).put(update_website_waf_policy),
+        )
+        .route("/v1/websites/{id}/waf/probe", axum::routing::post(probe_website_waf))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateWebsiteWafRequest {
+    mode: String,
+    #[serde(default = "default_crs_preset")]
+    crs_preset: String,
+    #[serde(default)]
+    excluded_rule_ids: Vec<u32>,
+}
+
+fn default_crs_preset() -> String {
+    "default".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeWafRequest {
+    payload: String,
+}
+
+fn render_modsecurity_directives(policy: &fusionpanel_control_store::WebsiteWafPolicy) -> String {
+    if policy.mode == "off" {
+        return "modsecurity off;".to_string();
+    }
+    let engine = if policy.mode == "detection_only" {
+        "DetectionOnly"
+    } else {
+        "On"
+    };
+    let mut lines = vec![
+        "modsecurity on;".to_string(),
+        format!("SecRuleEngine {engine}"),
+    ];
+    if policy.crs_preset == "wordpress" {
+        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_wordpress=1\"".to_string());
+    } else if policy.crs_preset == "nextcloud" {
+        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_nextcloud=1\"".to_string());
+    }
+    for rule_id in &policy.excluded_rule_ids {
+        lines.push(format!("SecRuleRemoveById {rule_id}"));
+    }
+    lines.join("\n")
+}
+
+fn detect_waf_signature(payload: &str) -> Option<(u32, &'static str)> {
+    let lower = payload.to_ascii_lowercase();
+    if lower.contains("union select") || lower.contains("' or '1'='1") || lower.contains("' or 1=1") {
+        return Some((942100, "SQL Injection Attack Detected via libinjection"));
+    }
+    if lower.contains("<script") || lower.contains("onerror=") || lower.contains("javascript:") {
+        return Some((941100, "XSS Attack Detected via libinjection"));
+    }
+    None
+}
+
+async fn get_website_waf_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_waf_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteWafPolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let directives = render_modsecurity_directives(&policy);
+    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+}
+
+async fn update_website_waf_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateWebsiteWafRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    if !matches!(req.mode.as_str(), "off" | "detection_only" | "on") {
+        return Err(node_jobs::bad_request());
+    }
+    if !matches!(req.crs_preset.as_str(), "default" | "wordpress" | "nextcloud") {
+        return Err(node_jobs::bad_request());
+    }
+    if req.excluded_rule_ids.len() > 64 {
+        return Err(node_jobs::bad_request());
+    }
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let policy = fusionpanel_control_store::WebsiteWafPolicy {
+        site_id,
+        tenant_id: context.tenant_id.to_uuid(),
+        mode: req.mode,
+        crs_preset: req.crs_preset,
+        excluded_rule_ids: req.excluded_rule_ids,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    store
+        .upsert_website_waf_policy(&policy)
+        .map_err(map_store_error)?;
+    let directives = render_modsecurity_directives(&policy);
+    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+}
+
+async fn probe_website_waf(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ProbeWafRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let _site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_waf_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteWafPolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let matched = if policy.mode == "off" {
+        None
+    } else {
+        detect_waf_signature(&req.payload).filter(|(rule_id, _)| !policy.excluded_rule_ids.contains(rule_id))
+    };
+    let blocked = policy.mode == "on" && matched.is_some();
+    Ok(Json(json!({
+        "mode": policy.mode,
+        "blocked": blocked,
+        "matched_rule_id": matched.map(|(r, _)| r),
+        "matched_message": matched.map(|(_, m)| m),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -2184,5 +2346,76 @@ mod tests {
         assert_eq!(purge_json["purged"], true);
         assert_eq!(purge_json["fastcgi"], true);
         assert_eq!(purge_json["redis"], true);
+    }
+
+    #[tokio::test]
+    async fn waf_policy_directives_and_sqli_xss_probe_blocking_work() {
+        let (app, _dir, _identity_store) = test_app();
+        let create_resp = send(
+            &app,
+            "POST",
+            "/v1/websites",
+            Some(ADMIN_TOKEN),
+            Some("waf-site-1"),
+            Some(json!({
+                "domain": "waf.example.com",
+                "kind": "static",
+                "document_root": "/srv/fusionpanel/sites/waf.example.com"
+            })),
+        )
+        .await;
+        assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
+        let site_id = response_json(create_resp).await["site"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let put_waf = send(
+            &app,
+            "PUT",
+            &format!("/v1/websites/{site_id}/waf"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({
+                "mode": "on",
+                "crs_preset": "wordpress",
+                "excluded_rule_ids": [941100]
+            })),
+        )
+        .await;
+        assert_eq!(put_waf.status(), StatusCode::OK);
+        let waf_json = response_json(put_waf).await;
+        assert!(waf_json["modsecurity_directives"]
+            .as_str()
+            .unwrap()
+            .contains("SecRuleEngine On"));
+
+        // SQLi probe must be blocked
+        let sqli_probe = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/waf/probe"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({ "payload": "id=1 UNION SELECT password FROM users" })),
+        )
+        .await;
+        assert_eq!(sqli_probe.status(), StatusCode::OK);
+        let sqli_json = response_json(sqli_probe).await;
+        assert_eq!(sqli_json["blocked"], true);
+        assert_eq!(sqli_json["matched_rule_id"], 942100);
+
+        // Excluded XSS rule 941100 must not block
+        let xss_probe = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/waf/probe"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({ "payload": "<script>alert(1)</script>" })),
+        )
+        .await;
+        assert_eq!(xss_probe.status(), StatusCode::OK);
+        assert_eq!(response_json(xss_probe).await["blocked"], false);
     }
 }

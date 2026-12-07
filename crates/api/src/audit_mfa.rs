@@ -106,6 +106,106 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/v1/auth/oidc/login", post(start_oidc_login))
         .route("/v1/auth/oidc/callback", post(oidc_callback))
+        .route(
+            "/v1/security/jails",
+            get(list_security_jails).put(update_security_jail),
+        )
+        .route("/v1/security/jails/unban", post(unban_security_jail_ip))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateJailRequest {
+    jail_name: String,
+    enabled: bool,
+    max_retries: u32,
+    ban_seconds: u32,
+    #[serde(default)]
+    allowlist_cidrs: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnbanJailRequest {
+    jail_name: String,
+    ip: String,
+}
+
+async fn list_security_jails(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let jails = state
+        .control_store
+        .lock()
+        .await
+        .list_jail_policies(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "jails": jails })))
+}
+
+async fn update_security_jail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateJailRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if !matches!(body.jail_name.as_str(), "sshd" | "nginx_http" | "postfix_sasl" | "bot_guard") {
+        return Err(bad_request_msg("Unsupported jail_name"));
+    }
+    if body.max_retries == 0 || body.max_retries > 100 || body.ban_seconds < 60 || body.ban_seconds > 604_800 {
+        return Err(bad_request_msg("Invalid jail retry or ban duration"));
+    }
+    if body.allowlist_cidrs.iter().any(|c| !fusionpanel_control_store::valid_cidr(c)) {
+        return Err(bad_request_msg("Invalid CIDR in allowlist_cidrs"));
+    }
+    let now = Utc::now().to_rfc3339();
+    state
+        .control_store
+        .lock()
+        .await
+        .upsert_jail_policy(
+            context.tenant_id.to_uuid(),
+            &body.jail_name,
+            body.enabled,
+            body.max_retries,
+            body.ban_seconds,
+            &body.allowlist_cidrs,
+            &now,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({
+        "jail": {
+            "jail_name": body.jail_name,
+            "enabled": body.enabled,
+            "max_retries": body.max_retries,
+            "ban_seconds": body.ban_seconds,
+            "allowlist_cidrs": body.allowlist_cidrs,
+            "updated_at": now,
+        }
+    })))
+}
+
+async fn unban_security_jail_ip(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UnbanJailRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if body.ip.trim().parse::<std::net::IpAddr>().is_err() {
+        return Err(bad_request_msg("Invalid IP address"));
+    }
+    let unbanned = state
+        .control_store
+        .lock()
+        .await
+        .unban_jail_ip(context.tenant_id.to_uuid(), &body.jail_name, body.ip.trim())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "unbanned": unbanned, "ip": body.ip.trim() })))
 }
 
 #[derive(Deserialize)]
