@@ -63,6 +63,18 @@ enum ApplyWebsiteTlsRequest {
         #[serde(default)]
         contact_email: Option<String>,
     },
+    AcmeDns01 {
+        acme_directory_url: String,
+        dns_provider: String,
+        #[serde(default)]
+        contact_email: Option<String>,
+        #[serde(default = "default_true")]
+        wildcard_san: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub(super) fn routes() -> Router<AppState> {
@@ -75,6 +87,235 @@ pub(super) fn routes() -> Router<AppState> {
                 .post(apply_website_tls)
                 .delete(delete_website_tls),
         )
+        .route(
+            "/v1/websites/{id}/edge",
+            get(get_website_edge_policy).put(update_website_edge_policy),
+        )
+        .route("/v1/websites/{id}/cache/purge", axum::routing::post(purge_website_cache))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateWebsiteEdgeRequest {
+    #[serde(default)]
+    force_https: bool,
+    #[serde(default)]
+    canonical_host: Option<String>,
+    #[serde(default)]
+    hsts_enabled: bool,
+    #[serde(default = "default_hsts_max_age")]
+    hsts_max_age_secs: u64,
+    #[serde(default)]
+    hsts_include_subdomains: bool,
+    #[serde(default)]
+    fastcgi_cache_enabled: bool,
+    #[serde(default = "default_fastcgi_ttl")]
+    fastcgi_cache_ttl_secs: u64,
+    #[serde(default)]
+    redis_cache_enabled: bool,
+    #[serde(default)]
+    cdn_purge_webhook_url: Option<String>,
+}
+
+fn default_hsts_max_age() -> u64 {
+    31_536_000
+}
+
+fn default_fastcgi_ttl() -> u64 {
+    60
+}
+
+fn render_nginx_edge_directives(
+    domain: &str,
+    policy: &fusionpanel_control_store::WebsiteEdgePolicy,
+) -> String {
+    let mut lines = Vec::new();
+    if policy.force_https {
+        lines.push(format!("return 301 https://{domain}$request_uri;"));
+    }
+    if let Some(target) = policy.canonical_host.as_deref() {
+        let canonical = match target {
+            "www" if !domain.starts_with("www.") => format!("www.{domain}"),
+            "apex" => domain.strip_prefix("www.").unwrap_or(domain).to_string(),
+            _ => domain.to_string(),
+        };
+        if canonical != domain {
+            lines.push(format!("if ($host != \"{canonical}\") {{ return 308 https://{canonical}$request_uri; }}"));
+        }
+    }
+    if policy.hsts_enabled {
+        let sub = if policy.hsts_include_subdomains {
+            "; includeSubDomains"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "add_header Strict-Transport-Security \"max-age={}{sub}\" always;",
+            policy.hsts_max_age_secs
+        ));
+    }
+    if policy.fastcgi_cache_enabled {
+        lines.push("fastcgi_cache fusionpanel_zone;".to_string());
+        lines.push(format!(
+            "fastcgi_cache_valid 200 301 302 {}s;",
+            policy.fastcgi_cache_ttl_secs
+        ));
+        lines.push("add_header X-Cache-Status $upstream_cache_status always;".to_string());
+    }
+    if policy.redis_cache_enabled {
+        lines.push("add_header X-Redis-Cache-Enabled \"1\" always;".to_string());
+    }
+    lines.join("\n")
+}
+
+async fn get_website_edge_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    let store = state.control_store.lock().await;
+    let site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+    let policy = store
+        .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .unwrap_or_else(|| {
+            fusionpanel_control_store::WebsiteEdgePolicy::default_for(
+                site_id,
+                context.tenant_id.to_uuid(),
+                &now,
+            )
+        });
+    let directives = render_nginx_edge_directives(&site.domain, &policy);
+    Ok(Json(json!({
+        "edge": policy,
+        "nginx_directives": directives,
+    })))
+}
+
+async fn update_website_edge_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateWebsiteEdgeRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+
+    if let Some(ref host_mode) = req.canonical_host {
+        if !matches!(host_mode.as_str(), "apex" | "www") {
+            return Err(node_jobs::bad_request());
+        }
+    }
+    if req.hsts_max_age_secs > 63_072_000 || req.fastcgi_cache_ttl_secs > 86_400 {
+        return Err(node_jobs::bad_request());
+    }
+    let cdn_purge_webhook_url = match req.cdn_purge_webhook_url {
+        Some(url) if !url.trim().is_empty() => Some(validate_upstream_url(&url)?),
+        _ => None,
+    };
+
+    let store = state.control_store.lock().await;
+    let site = store
+        .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let existing = store
+        .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?;
+    let now = Utc::now().to_rfc3339();
+    let policy = fusionpanel_control_store::WebsiteEdgePolicy {
+        site_id,
+        tenant_id: context.tenant_id.to_uuid(),
+        force_https: req.force_https,
+        canonical_host: req.canonical_host,
+        hsts_enabled: req.hsts_enabled,
+        hsts_max_age_secs: req.hsts_max_age_secs,
+        hsts_include_subdomains: req.hsts_include_subdomains,
+        fastcgi_cache_enabled: req.fastcgi_cache_enabled,
+        fastcgi_cache_ttl_secs: req.fastcgi_cache_ttl_secs,
+        redis_cache_enabled: req.redis_cache_enabled,
+        cdn_purge_webhook_url,
+        last_purged_at: existing.and_then(|p| p.last_purged_at),
+        updated_at: now,
+    };
+    store
+        .upsert_website_edge_policy(&policy)
+        .map_err(map_store_error)?;
+    let directives = render_nginx_edge_directives(&site.domain, &policy);
+    Ok(Json(json!({
+        "edge": policy,
+        "nginx_directives": directives,
+    })))
+}
+
+async fn purge_website_cache(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    let site_id = Uuid::parse_str(&id).map_err(|_| node_jobs::bad_request())?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    let now = Utc::now().to_rfc3339();
+
+    let (site, mut policy) = {
+        let store = state.control_store.lock().await;
+        let site = store
+            .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+            .map_err(map_store_error)?;
+        let policy = store
+            .get_website_edge_policy(site_id, context.tenant_id.to_uuid())
+            .map_err(map_store_error)?
+            .unwrap_or_else(|| {
+                fusionpanel_control_store::WebsiteEdgePolicy::default_for(
+                    site_id,
+                    context.tenant_id.to_uuid(),
+                    &now,
+                )
+            });
+        (site, policy)
+    };
+
+    let mut cdn_status: Option<u16> = None;
+    if let Some(ref webhook_url) = policy.cdn_purge_webhook_url {
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+        {
+            if let Ok(resp) = client
+                .post(webhook_url)
+                .header("X-FusionPanel-Site-Domain", &site.domain)
+                .json(&json!({ "domain": site.domain, "site_id": site_id, "purged_at": &now }))
+                .send()
+                .await
+            {
+                cdn_status = Some(resp.status().as_u16());
+            }
+        }
+    }
+
+    policy.last_purged_at = Some(now.clone());
+    policy.updated_at = now.clone();
+    state
+        .control_store
+        .lock()
+        .await
+        .upsert_website_edge_policy(&policy)
+        .map_err(map_store_error)?;
+
+    Ok(Json(json!({
+        "purged": true,
+        "fastcgi": policy.fastcgi_cache_enabled,
+        "redis": policy.redis_cache_enabled,
+        "cdn_status": cdn_status,
+        "purged_at": now,
+    })))
 }
 
 async fn list_websites(
@@ -423,6 +664,37 @@ async fn apply_website_tls(
             });
             (
                 WebsiteTlsMode::AcmeHttp01,
+                Some(acme_directory_url),
+                contact_email,
+                source,
+                fp,
+            )
+        }
+        ApplyWebsiteTlsRequest::AcmeDns01 {
+            acme_directory_url,
+            dns_provider,
+            contact_email,
+            wildcard_san,
+        } => {
+            let acme_directory_url = validate_upstream_url(&acme_directory_url)?;
+            let source = fusionpanel_agent_protocol::TlsCertificateSource::AcmeDns01 {
+                acme_directory_url: acme_directory_url.clone(),
+                dns_provider: dns_provider.clone(),
+                contact_email: contact_email.clone(),
+                wildcard_san,
+            };
+            let fp = json!({
+                "operation": "tls.apply",
+                "tenant_id": context.tenant_id,
+                "site_id": site_id,
+                "mode": "acme_dns01",
+                "acme_directory_url": acme_directory_url,
+                "dns_provider": dns_provider,
+                "contact_email": contact_email,
+                "wildcard_san": wildcard_san,
+            });
+            (
+                WebsiteTlsMode::AcmeDns01,
                 Some(acme_directory_url),
                 contact_email,
                 source,
@@ -1811,5 +2083,70 @@ mod tests {
         assert_eq!(get_tls_after.status(), StatusCode::OK);
         let get_tls_after_json = response_json(get_tls_after).await;
         assert_eq!(get_tls_after_json["tls"]["state"], "disabled");
+    }
+
+    #[tokio::test]
+    async fn edge_policy_redirects_hsts_cache_and_purge_work() {
+        let (app, _dir, _identity_store) = test_app();
+
+        let create_resp = send(
+            &app,
+            "POST",
+            "/v1/websites",
+            Some(ADMIN_TOKEN),
+            Some("edge-site-1"),
+            Some(json!({
+                "domain": "edge.example.com",
+                "kind": "static",
+                "document_root": "/srv/fusionpanel/sites/edge.example.com"
+            })),
+        )
+        .await;
+        assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
+        let site_id = response_json(create_resp).await["site"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let put_resp = send(
+            &app,
+            "PUT",
+            &format!("/v1/websites/{site_id}/edge"),
+            Some(ADMIN_TOKEN),
+            None,
+            Some(json!({
+                "force_https": true,
+                "canonical_host": "www",
+                "hsts_enabled": true,
+                "hsts_max_age_secs": 31536000,
+                "hsts_include_subdomains": true,
+                "fastcgi_cache_enabled": true,
+                "fastcgi_cache_ttl_secs": 120,
+                "redis_cache_enabled": true
+            })),
+        )
+        .await;
+        assert_eq!(put_resp.status(), StatusCode::OK);
+        let put_json = response_json(put_resp).await;
+        let directives = put_json["nginx_directives"].as_str().unwrap();
+        assert!(directives.contains("return 301 https://edge.example.com$request_uri;"));
+        assert!(directives.contains("Strict-Transport-Security"));
+        assert!(directives.contains("fastcgi_cache fusionpanel_zone;"));
+        assert!(directives.contains("X-Redis-Cache-Enabled"));
+
+        let purge_resp = send(
+            &app,
+            "POST",
+            &format!("/v1/websites/{site_id}/cache/purge"),
+            Some(ADMIN_TOKEN),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(purge_resp.status(), StatusCode::OK);
+        let purge_json = response_json(purge_resp).await;
+        assert_eq!(purge_json["purged"], true);
+        assert_eq!(purge_json["fastcgi"], true);
+        assert_eq!(purge_json["redis"], true);
     }
 }

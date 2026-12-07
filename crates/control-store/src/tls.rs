@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub enum WebsiteTlsMode {
     CustomPem,
     AcmeHttp01,
+    AcmeDns01,
 }
 
 impl WebsiteTlsMode {
@@ -20,6 +21,7 @@ impl WebsiteTlsMode {
         match self {
             Self::CustomPem => "custom_pem",
             Self::AcmeHttp01 => "acme_http01",
+            Self::AcmeDns01 => "acme_dns01",
         }
     }
 }
@@ -31,6 +33,7 @@ impl FromStr for WebsiteTlsMode {
         match value {
             "custom_pem" => Ok(Self::CustomPem),
             "acme_http01" => Ok(Self::AcmeHttp01),
+            "acme_dns01" => Ok(Self::AcmeDns01),
             other => Err(StoreError::Parse(format!("Unknown TLS mode: {other}"))),
         }
     }
