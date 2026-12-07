@@ -6,7 +6,7 @@
 // A blocked/unrun case is not a pass."
 
 #[test]
-#[allow(clippy::assertions_on_constants)]
+#[ignore = "BLOCKED: Requires Node agent runtime capabilities (S26) to actually provision files and bind ports."]
 fn test_e2e_provisioning_flow() {
     println!("BLOCKED: Requires Node agent runtime capabilities (S26) to actually provision files and bind ports.");
 
@@ -16,6 +16,4 @@ fn test_e2e_provisioning_flow() {
     // 3. Upload content to `document_root` (BLOCKED: missing file manager/upload capability)
     // 4. Assert HTTP GET `http://test.e2e.local` returns uploaded content (BLOCKED)
     // 5. Test compensation/undo on failed provision (BLOCKED)
-
-    assert!(true, "E2E is correctly recorded as BLOCKED.");
 }
