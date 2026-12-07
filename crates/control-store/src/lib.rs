@@ -59,7 +59,7 @@ pub use tls::{
 };
 pub use websites::{
     WebsiteEdgePolicy, WebsiteOperation, WebsiteOperationReservation, WebsiteRecord, WebsiteSpec,
-    WebsiteState,
+    WebsiteState, WebsiteWafPolicy,
 };
 pub use wordpress::{
     NewWordPressInstallSpec, UpdateWordPressSpec, WordPressInstanceRecord, WordPressOperation,
