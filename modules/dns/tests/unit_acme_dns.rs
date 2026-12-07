@@ -47,7 +47,9 @@ fn test_acme_dns_manager_lifecycle() {
     assert!(is_present);
 
     // check propagation readiness
-    let ready = manager.check_propagation_readiness(zone_id, &domain, token).unwrap();
+    let ready = manager
+        .check_propagation_readiness(zone_id, &domain, token)
+        .unwrap();
     assert!(ready);
 
     // check ttl is 60 (we can observe zone)
@@ -93,7 +95,9 @@ fn test_acme_dns_manager_wildcard() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].name().as_str(), "_acme-challenge.example.com");
 
-    manager.cleanup_challenge(zone_id, &wildcard, token).unwrap();
+    manager
+        .cleanup_challenge(zone_id, &wildcard, token)
+        .unwrap();
     let is_present_after = manager.verify_presence(zone_id, &wildcard, token).unwrap();
     assert!(!is_present_after);
 }

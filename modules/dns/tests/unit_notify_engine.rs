@@ -23,15 +23,21 @@ fn test_notify_format() {
     // example.com
     let qname_start = 12;
     assert_eq!(wire[qname_start], 7);
-    assert_eq!(&wire[qname_start+1..qname_start+8], b"example");
-    assert_eq!(wire[qname_start+8], 3);
-    assert_eq!(&wire[qname_start+9..qname_start+12], b"com");
-    assert_eq!(wire[qname_start+12], 0);
+    assert_eq!(&wire[qname_start + 1..qname_start + 8], b"example");
+    assert_eq!(wire[qname_start + 8], 3);
+    assert_eq!(&wire[qname_start + 9..qname_start + 12], b"com");
+    assert_eq!(wire[qname_start + 12], 0);
 
     // QTYPE = SOA (6)
-    assert_eq!(u16::from_be_bytes([wire[qname_start+13], wire[qname_start+14]]), 6);
+    assert_eq!(
+        u16::from_be_bytes([wire[qname_start + 13], wire[qname_start + 14]]),
+        6
+    );
     // QCLASS = IN (1)
-    assert_eq!(u16::from_be_bytes([wire[qname_start+15], wire[qname_start+16]]), 1);
+    assert_eq!(
+        u16::from_be_bytes([wire[qname_start + 15], wire[qname_start + 16]]),
+        1
+    );
 }
 
 #[test]
@@ -48,7 +54,7 @@ fn test_engine_schedule_and_ack() {
     // build an ACK
     let mut ack = ready[0].1.clone();
     ack[2] |= 0x80; // set QR=1
-    // Opcode=4, RCODE=0 already ok
+                    // Opcode=4, RCODE=0 already ok
 
     let res = engine.handle_ack(&ack);
     assert!(res.is_ok());

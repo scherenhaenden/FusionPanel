@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
+use monitoring::webhook_retry::{RetrySchedule, WebhookDispatcher};
 use std::time::Duration;
-use monitoring::webhook_retry::{WebhookDispatcher, RetrySchedule};
 
 #[test]
 fn test_hmac_signature() {
     let dispatcher = WebhookDispatcher::new("secret".to_string());
-    let sig = dispatcher.sign_payload("test payload").expect("Signing failed");
+    let sig = dispatcher
+        .sign_payload("test payload")
+        .expect("Signing failed");
 
     // Test payload with "secret" HMAC-SHA256:
     // echo -n "test payload" | openssl dgst -sha256 -hmac "secret"
@@ -17,32 +19,27 @@ fn test_hmac_signature() {
 
 #[test]
 fn test_retry_schedule() {
-    let schedule = RetrySchedule::new(
-        Duration::from_secs(1),
-        2.0,
-        Duration::from_secs(60),
-        5,
-    );
+    let schedule = RetrySchedule::new(Duration::from_secs(1), 2.0, Duration::from_secs(60), 5);
 
     // attempt 0: delay should be 1.0 * jitter (0.8 - 1.2)
     let delay_0 = schedule.get_delay(0).unwrap().as_secs_f64();
-    assert!(delay_0 >= 0.8 && delay_0 <= 1.2);
+    assert!((0.8..=1.2).contains(&delay_0));
 
     // attempt 1: delay should be 1.0 * 2.0 = 2.0 * jitter
     let delay_1 = schedule.get_delay(1).unwrap().as_secs_f64();
-    assert!(delay_1 >= 1.6 && delay_1 <= 2.4);
+    assert!((1.6..=2.4).contains(&delay_1));
 
     // attempt 2: delay should be 1.0 * 4.0 = 4.0 * jitter
     let delay_2 = schedule.get_delay(2).unwrap().as_secs_f64();
-    assert!(delay_2 >= 3.2 && delay_2 <= 4.8);
+    assert!((3.2..=4.8).contains(&delay_2));
 
     // attempt 3: delay should be 1.0 * 8.0 = 8.0 * jitter
     let delay_3 = schedule.get_delay(3).unwrap().as_secs_f64();
-    assert!(delay_3 >= 6.4 && delay_3 <= 9.6);
+    assert!((6.4..=9.6).contains(&delay_3));
 
     // attempt 4: delay should be 1.0 * 16.0 = 16.0 * jitter
     let delay_4 = schedule.get_delay(4).unwrap().as_secs_f64();
-    assert!(delay_4 >= 12.8 && delay_4 <= 19.2);
+    assert!((12.8..=19.2).contains(&delay_4));
 
     // attempt 5: max 5 attempts means index 5 is None
     assert!(schedule.get_delay(5).is_none());

@@ -4,20 +4,22 @@ pub mod bbr_advisor;
 pub use bbr_advisor::*;
 
 pub mod alert_notifier;
-pub mod webhook_retry;
 pub mod collector;
 pub mod cpu_anomaly;
+pub mod disk_saturation;
 pub mod governor;
 pub mod incident;
-pub mod prometheus;
-pub mod rules;
-pub mod thermal;
-pub mod swap_thrashing;
-pub mod disk_saturation;
 pub mod procfs_collector;
+pub mod prometheus;
 pub mod psi_parser;
+pub mod rules;
+pub mod swap_thrashing;
+pub mod thermal;
+pub mod webhook_retry;
+#[allow(ambiguous_glob_reexports)]
 pub use psi_parser::*;
 pub mod io_psi;
+#[allow(ambiguous_glob_reexports)]
 pub use io_psi::*;
 pub mod socket_monitor;
 

@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use monitoring::io_psi::{IoPsiMonitor, IoPressureState};
-use tempfile::NamedTempFile;
+use monitoring::io_psi::{IoPressureState, IoPsiMonitor};
 use std::fs;
+use tempfile::NamedTempFile;
 
 #[test]
 fn test_parse_psi_normal() {
@@ -17,7 +17,7 @@ fn test_parse_psi_normal() {
     let monitor = IoPsiMonitor::default();
     let report = monitor.analyze(&data);
     assert_eq!(report.state, IoPressureState::Normal);
-    assert_eq!(report.is_bottleneck, false);
+    assert!(!report.is_bottleneck);
 }
 
 #[test]
@@ -28,7 +28,7 @@ fn test_parse_psi_elevated() {
     let monitor = IoPsiMonitor::default();
     let report = monitor.analyze(&data);
     assert_eq!(report.state, IoPressureState::Elevated);
-    assert_eq!(report.is_bottleneck, false);
+    assert!(!report.is_bottleneck);
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn test_parse_psi_critical_bottleneck() {
     let monitor = IoPsiMonitor::default();
     let report = monitor.analyze(&data);
     assert_eq!(report.state, IoPressureState::Critical);
-    assert_eq!(report.is_bottleneck, true);
+    assert!(report.is_bottleneck);
 }
 
 #[test]

@@ -30,7 +30,7 @@ fn test_cached_record_remaining_ttl() {
     let query_time_3 = arrival_time + Duration::from_secs(400);
     assert_eq!(record.remaining_ttl_at(query_time_3), Duration::ZERO);
     assert!(record.is_expired_at(query_time_3));
-    
+
     // Negative elapsed time (clock skew)
     let query_time_early = arrival_time - Duration::from_secs(10);
     assert_eq!(record.remaining_ttl_at(query_time_early), initial_ttl);
@@ -69,7 +69,7 @@ fn test_min_remaining_ttl_batch() {
         min_remaining_ttl(&batch, query_time),
         Some(Duration::from_secs(150))
     );
-    
+
     // Empty batch
     let empty_batch: Vec<CachedRecord<&str>> = vec![];
     assert_eq!(min_remaining_ttl(&empty_batch, arrival_time), None);
@@ -79,7 +79,7 @@ fn test_min_remaining_ttl_batch() {
 fn test_soa_tracker_transitions() {
     let start_time = Instant::now();
     let refresh_interval = Duration::from_secs(3600); // 1 hour
-    let retry_interval = Duration::from_secs(600);    // 10 minutes
+    let retry_interval = Duration::from_secs(600); // 10 minutes
     let expire_interval = Duration::from_secs(86400); // 24 hours
 
     let mut tracker = SoaTracker::new(
@@ -100,19 +100,19 @@ fn test_soa_tracker_transitions() {
     // Needs refresh exactly at refresh_interval
     let query_2 = start_time + refresh_interval;
     assert_eq!(tracker.status_at(query_2), SoaStatus::NeedsRefresh);
-    
+
     // Needs refresh past refresh_interval
     let query_3 = start_time + refresh_interval + Duration::from_secs(10);
     assert_eq!(tracker.status_at(query_3), SoaStatus::NeedsRefresh);
 
     // Attempt refresh but fail
     tracker.mark_attempt(query_3);
-    
+
     // Status should be Ok? No, it should not prompt another attempt immediately.
     // If last_attempt > last_success, we check if elapsed since last_attempt >= retry_interval.
     // Right after attempt:
     assert_eq!(tracker.status_at(query_3), SoaStatus::Ok);
-    
+
     // Before retry interval
     let query_4 = query_3 + Duration::from_secs(300);
     assert_eq!(tracker.status_at(query_4), SoaStatus::Ok);
@@ -132,7 +132,7 @@ fn test_soa_tracker_transitions() {
     // Mark success at query_7, everything resets relative to query_7
     tracker.mark_success(query_7);
     assert_eq!(tracker.status_at(query_7), SoaStatus::Ok);
-    
+
     // Needs refresh again after 1 hour from query_7
     let query_8 = query_7 + refresh_interval;
     assert_eq!(tracker.status_at(query_8), SoaStatus::NeedsRefresh);

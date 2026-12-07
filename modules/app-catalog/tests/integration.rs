@@ -17,7 +17,7 @@ fn check_docker() -> Result<(), String> {
     }
 
     let output = Command::new("docker")
-        .args(&["compose", "version"])
+        .args(["compose", "version"])
         .output()
         .map_err(|e| format!("Failed to run docker compose: {}", e))?;
 
@@ -27,7 +27,7 @@ fn check_docker() -> Result<(), String> {
 
     // Check if we can run containers
     let output = Command::new("docker")
-        .args(&["run", "--rm", "alpine:latest", "echo", "test"])
+        .args(["run", "--rm", "alpine:latest", "echo", "test"])
         .output()
         .map_err(|e| format!("Failed to run test container: {}", e))?;
 

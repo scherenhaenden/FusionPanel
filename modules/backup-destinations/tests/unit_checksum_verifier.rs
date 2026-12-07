@@ -3,9 +3,9 @@
 use backup_destinations::checksum_verifier::{
     format_sha256_file, parse_sha256_file, ChecksumVerifier, VerificationResult,
 };
-use tempfile::NamedTempFile;
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 use std::io::Write;
+use tempfile::NamedTempFile;
 
 #[test]
 fn test_format_sha256_file() {
@@ -20,7 +20,8 @@ fn test_format_sha256_file() {
 
 #[test]
 fn test_parse_sha256_file() {
-    let contents = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  archive.tar.gz\n";
+    let contents =
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  archive.tar.gz\n";
     let parsed = parse_sha256_file(contents);
     assert_eq!(
         parsed,
@@ -31,7 +32,8 @@ fn test_parse_sha256_file() {
     );
 
     // Test with single space and asterisk
-    let contents_asterisk = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *archive.tar.gz\n";
+    let contents_asterisk =
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *archive.tar.gz\n";
     let parsed_asterisk = parse_sha256_file(contents_asterisk);
     assert_eq!(
         parsed_asterisk,
@@ -90,6 +92,7 @@ async fn test_verify_file_mismatch() {
 #[tokio::test]
 async fn test_verify_file_missing() {
     let expected_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-    let result = ChecksumVerifier::verify_file("/non/existent/path/to/archive", expected_hash).await;
+    let result =
+        ChecksumVerifier::verify_file("/non/existent/path/to/archive", expected_hash).await;
     assert_eq!(result, VerificationResult::ReadError);
 }

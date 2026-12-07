@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
-use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerificationResult {
@@ -25,7 +25,7 @@ pub fn parse_sha256_file(contents: &str) -> Option<(String, String)> {
         return None;
     }
 
-    let filename = rest.trim_start_matches(|c| c == ' ' || c == '*');
+    let filename = rest.trim_start_matches([' ', '*']);
     Some((hash.to_string(), filename.to_string()))
 }
 
