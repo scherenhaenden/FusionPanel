@@ -57,6 +57,9 @@ master                                (verified sprint releases only)
 
 **Why this sequencing:** Without **Sprint 2** (`agent` + `jobs`), the control-plane API cannot apply real changes to any host; UI views would remain disconnected. From Sprint 3 onward, each sprint delivers a complete, usable end-to-end capability while keeping PHP out of the critical path.
 
+- **Sprints 11–20 Plan & Release Matrix:** [SPRINTS_11_20_PLAN.md](SPRINTS_11_20_PLAN.md) · [SPRINT_20_RELEASE_MATRIX.md](../releases/SPRINT_20_RELEASE_MATRIX.md)
+- **Sprints 21–30 Plan (PHP deferred to Priority 20 / Sprint 30):** [SPRINTS_21_30_PLAN.md](SPRINTS_21_30_PLAN.md)
+
 ---
 
 ## 3. Verified Sprint Gates
