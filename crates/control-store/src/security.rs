@@ -396,6 +396,366 @@ fn row_to_api_token(row: &rusqlite::Row<'_>) -> Result<ApiTokenRecord, rusqlite:
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebAuthnCredentialRecord {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub tenant_id: Uuid,
+    pub credential_id: String,
+    pub public_key: String,
+    pub label: String,
+    pub sign_count: u32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcProviderRecord {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub name: String,
+    pub issuer_url: String,
+    pub client_id: String,
+    pub default_role: String,
+    pub created_at: String,
+}
+
+impl ControlStore {
+    fn ensure_auth_ext_tables(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS webauthn_credentials (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                credential_id TEXT NOT NULL UNIQUE,
+                public_key TEXT NOT NULL,
+                label TEXT NOT NULL,
+                sign_count INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webauthn_challenges (
+                challenge TEXT PRIMARY KEY,
+                user_id TEXT,
+                tenant_id TEXT,
+                kind TEXT NOT NULL,
+                expires_at_unix INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS oidc_providers (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                issuer_url TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                client_secret TEXT NOT NULL,
+                default_role TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS oidc_auth_states (
+                state TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                code_challenge TEXT NOT NULL,
+                expires_at_unix INTEGER NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn save_webauthn_challenge(
+        &self,
+        challenge: &str,
+        user_id: Option<Uuid>,
+        tenant_id: Option<Uuid>,
+        kind: &str,
+        expires_at_unix: i64,
+    ) -> Result<(), StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO webauthn_challenges (challenge, user_id, tenant_id, kind, expires_at_unix)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                challenge,
+                user_id.map(|u| u.to_string()),
+                tenant_id.map(|t| t.to_string()),
+                kind,
+                expires_at_unix
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn consume_webauthn_challenge(
+        &self,
+        challenge: &str,
+        expected_kind: &str,
+        now_unix: i64,
+    ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let row: Option<(Option<String>, Option<String>, String, i64)> = self
+            .conn
+            .query_row(
+                "SELECT user_id, tenant_id, kind, expires_at_unix FROM webauthn_challenges WHERE challenge = ?1",
+                [challenge],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        self.conn
+            .execute("DELETE FROM webauthn_challenges WHERE challenge = ?1", [challenge])?;
+        let Some((u, t, kind, exp)) = row else {
+            return Ok(None);
+        };
+        if kind != expected_kind || exp < now_unix {
+            return Ok(None);
+        }
+        let user_id = u.as_deref().map(Uuid::parse_str).transpose().map_err(|e| StoreError::Parse(e.to_string()))?;
+        let tenant_id = t.as_deref().map(Uuid::parse_str).transpose().map_err(|e| StoreError::Parse(e.to_string()))?;
+        Ok(Some((user_id, tenant_id)))
+    }
+
+    pub fn register_webauthn_credential(
+        &self,
+        record: &WebAuthnCredentialRecord,
+    ) -> Result<(), StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO webauthn_credentials (id, user_id, tenant_id, credential_id, public_key, label, sign_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                record.id.to_string(),
+                record.user_id.to_string(),
+                record.tenant_id.to_string(),
+                record.credential_id,
+                record.public_key,
+                record.label,
+                record.sign_count as i64,
+                record.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_webauthn_credentials(
+        &self,
+        user_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Vec<WebAuthnCredentialRecord>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, user_id, tenant_id, credential_id, public_key, label, sign_count, created_at
+             FROM webauthn_credentials WHERE user_id = ?1 AND tenant_id = ?2 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![user_id.to_string(), tenant_id.to_string()], |r| {
+            let id_s: String = r.get(0)?;
+            let u_s: String = r.get(1)?;
+            let t_s: String = r.get(2)?;
+            let sc: i64 = r.get(6)?;
+            Ok(WebAuthnCredentialRecord {
+                id: Uuid::parse_str(&id_s).unwrap_or_default(),
+                user_id: Uuid::parse_str(&u_s).unwrap_or_default(),
+                tenant_id: Uuid::parse_str(&t_s).unwrap_or_default(),
+                credential_id: r.get(3)?,
+                public_key: r.get(4)?,
+                label: r.get(5)?,
+                sign_count: sc.max(0) as u32,
+                created_at: r.get(7)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    pub fn get_webauthn_credential_by_cred_id(
+        &self,
+        credential_id: &str,
+    ) -> Result<Option<WebAuthnCredentialRecord>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT id, user_id, tenant_id, credential_id, public_key, label, sign_count, created_at
+                 FROM webauthn_credentials WHERE credential_id = ?1",
+                [credential_id],
+                |r| {
+                    let id_s: String = r.get(0)?;
+                    let u_s: String = r.get(1)?;
+                    let t_s: String = r.get(2)?;
+                    let sc: i64 = r.get(6)?;
+                    Ok(WebAuthnCredentialRecord {
+                        id: Uuid::parse_str(&id_s).unwrap_or_default(),
+                        user_id: Uuid::parse_str(&u_s).unwrap_or_default(),
+                        tenant_id: Uuid::parse_str(&t_s).unwrap_or_default(),
+                        credential_id: r.get(3)?,
+                        public_key: r.get(4)?,
+                        label: r.get(5)?,
+                        sign_count: sc.max(0) as u32,
+                        created_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    pub fn advance_webauthn_sign_count(
+        &self,
+        credential_id: &str,
+        new_count: u32,
+    ) -> Result<bool, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let affected = self.conn.execute(
+            "UPDATE webauthn_credentials SET sign_count = ?1 WHERE credential_id = ?2 AND sign_count < ?1",
+            params![new_count as i64, credential_id],
+        )?;
+        Ok(affected == 1)
+    }
+
+    pub fn delete_webauthn_credential(
+        &self,
+        id: Uuid,
+        user_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let affected = self.conn.execute(
+            "DELETE FROM webauthn_credentials WHERE id = ?1 AND user_id = ?2 AND tenant_id = ?3",
+            params![id.to_string(), user_id.to_string(), tenant_id.to_string()],
+        )?;
+        Ok(affected == 1)
+    }
+
+    pub fn create_oidc_provider(
+        &self,
+        record: &OidcProviderRecord,
+        client_secret: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO oidc_providers (id, tenant_id, name, issuer_url, client_id, client_secret, default_role, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                record.id.to_string(),
+                record.tenant_id.to_string(),
+                record.name,
+                record.issuer_url,
+                record.client_id,
+                client_secret,
+                record.default_role,
+                record.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_oidc_providers(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<OidcProviderRecord>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tenant_id, name, issuer_url, client_id, default_role, created_at
+             FROM oidc_providers WHERE tenant_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([tenant_id.to_string()], |r| {
+            let id_s: String = r.get(0)?;
+            let t_s: String = r.get(1)?;
+            Ok(OidcProviderRecord {
+                id: Uuid::parse_str(&id_s).unwrap_or_default(),
+                tenant_id: Uuid::parse_str(&t_s).unwrap_or_default(),
+                name: r.get(2)?,
+                issuer_url: r.get(3)?,
+                client_id: r.get(4)?,
+                default_role: r.get(5)?,
+                created_at: r.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    pub fn get_oidc_provider(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<OidcProviderRecord>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT id, tenant_id, name, issuer_url, client_id, default_role, created_at
+                 FROM oidc_providers WHERE id = ?1",
+                [id.to_string()],
+                |r| {
+                    let id_s: String = r.get(0)?;
+                    let t_s: String = r.get(1)?;
+                    Ok(OidcProviderRecord {
+                        id: Uuid::parse_str(&id_s).unwrap_or_default(),
+                        tenant_id: Uuid::parse_str(&t_s).unwrap_or_default(),
+                        name: r.get(2)?,
+                        issuer_url: r.get(3)?,
+                        client_id: r.get(4)?,
+                        default_role: r.get(5)?,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    pub fn delete_oidc_provider(&self, id: Uuid, tenant_id: Uuid) -> Result<bool, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let affected = self.conn.execute(
+            "DELETE FROM oidc_providers WHERE id = ?1 AND tenant_id = ?2",
+            params![id.to_string(), tenant_id.to_string()],
+        )?;
+        Ok(affected == 1)
+    }
+
+    pub fn save_oidc_auth_state(
+        &self,
+        state: &str,
+        provider_id: Uuid,
+        tenant_id: Uuid,
+        code_challenge: &str,
+        expires_at_unix: i64,
+    ) -> Result<(), StoreError> {
+        self.ensure_auth_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO oidc_auth_states (state, provider_id, tenant_id, code_challenge, expires_at_unix)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                state,
+                provider_id.to_string(),
+                tenant_id.to_string(),
+                code_challenge,
+                expires_at_unix
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn consume_oidc_auth_state(
+        &self,
+        state: &str,
+        now_unix: i64,
+    ) -> Result<Option<(Uuid, Uuid, String)>, StoreError> {
+        self.ensure_auth_ext_tables()?;
+        let row: Option<(String, String, String, i64)> = self
+            .conn
+            .query_row(
+                "SELECT provider_id, tenant_id, code_challenge, expires_at_unix FROM oidc_auth_states WHERE state = ?1",
+                [state],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        self.conn
+            .execute("DELETE FROM oidc_auth_states WHERE state = ?1", [state])?;
+        let Some((p_s, t_s, code_challenge, exp)) = row else {
+            return Ok(None);
+        };
+        if exp < now_unix {
+            return Ok(None);
+        }
+        let pid = Uuid::parse_str(&p_s).map_err(|e| StoreError::Parse(e.to_string()))?;
+        let tid = Uuid::parse_str(&t_s).map_err(|e| StoreError::Parse(e.to_string()))?;
+        Ok(Some((pid, tid, code_challenge)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
