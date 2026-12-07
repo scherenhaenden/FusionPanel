@@ -111,6 +111,143 @@ pub(super) fn routes() -> Router<AppState> {
             get(list_security_jails).put(update_security_jail),
         )
         .route("/v1/security/jails/unban", post(unban_security_jail_ip))
+        .route("/v1/security/ssh", get(list_ssh_hardening_revisions))
+        .route("/v1/security/ssh/apply", post(apply_ssh_hardening))
+        .route("/v1/security/ssh/{id}/confirm", post(confirm_ssh_hardening))
+        .route("/v1/security/ssh/{id}/rollback", post(rollback_ssh_hardening))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplySshHardeningRequest {
+    port: u16,
+    password_authentication: bool,
+    #[serde(default)]
+    allowed_key_types: Vec<String>,
+    #[serde(default)]
+    allow_users: Vec<String>,
+}
+
+fn render_sshd_config(req: &ApplySshHardeningRequest) -> String {
+    let mut lines = vec![
+        format!("Port {}", req.port),
+        format!(
+            "PasswordAuthentication {}",
+            if req.password_authentication { "yes" } else { "no" }
+        ),
+        "PermitRootLogin prohibit-password".to_string(),
+    ];
+    if !req.allowed_key_types.is_empty() {
+        lines.push(format!(
+            "PubkeyAcceptedAlgorithms {}",
+            req.allowed_key_types.join(",")
+        ));
+    }
+    if !req.allow_users.is_empty() {
+        lines.push(format!("AllowUsers {}", req.allow_users.join(" ")));
+    }
+    lines.join("\n")
+}
+
+async fn list_ssh_hardening_revisions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let revisions = state
+        .control_store
+        .lock()
+        .await
+        .list_ssh_hardening_revisions(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "revisions": revisions })))
+}
+
+async fn apply_ssh_hardening(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ApplySshHardeningRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if body.port != 22 && body.port < 1024 {
+        return Err(bad_request_msg("SSH port must be 22 or >= 1024"));
+    }
+    for kt in &body.allowed_key_types {
+        if !matches!(
+            kt.as_str(),
+            "ssh-ed25519" | "ecdsa-sha2-nistp256" | "rsa-sha2-512" | "rsa-sha2-256"
+        ) {
+            return Err(bad_request_msg("Unsupported SSH key algorithm"));
+        }
+    }
+    if body
+        .allow_users
+        .iter()
+        .any(|u| u.is_empty() || !u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    {
+        return Err(bad_request_msg("Invalid username in allow_users"));
+    }
+    let sshd_config = render_sshd_config(&body);
+    let policy_json = json!({
+        "port": body.port,
+        "password_authentication": body.password_authentication,
+        "allowed_key_types": body.allowed_key_types,
+        "allow_users": body.allow_users,
+    });
+    let now = Utc::now().to_rfc3339();
+    let rev = state
+        .control_store
+        .lock()
+        .await
+        .create_ssh_hardening_revision(context.tenant_id.to_uuid(), &policy_json, &sshd_config, &now)
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "revision": rev }))))
+}
+
+async fn confirm_ssh_hardening(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request_msg("Invalid revision ID"))?;
+    let ok = state
+        .control_store
+        .lock()
+        .await
+        .transition_ssh_hardening_revision(id, context.tenant_id.to_uuid(), "confirmed", &Utc::now().to_rfc3339())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !ok {
+        return Err(ErrorResponse {
+            error: ErrorDetail { code: "not_found", message: "SSH revision not found" },
+        });
+    }
+    Ok(Json(json!({ "id": id, "state": "confirmed" })))
+}
+
+async fn rollback_ssh_hardening(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request_msg("Invalid revision ID"))?;
+    let ok = state
+        .control_store
+        .lock()
+        .await
+        .transition_ssh_hardening_revision(id, context.tenant_id.to_uuid(), "rolled_back", &Utc::now().to_rfc3339())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !ok {
+        return Err(ErrorResponse {
+            error: ErrorDetail { code: "not_found", message: "SSH revision not found" },
+        });
+    }
+    Ok(Json(json!({ "id": id, "state": "rolled_back" })))
 }
 
 #[derive(Deserialize)]
@@ -1686,6 +1823,62 @@ mod tests {
             .unwrap();
         assert_eq!(callback.status(), StatusCode::OK);
         assert!(callback.headers().get("set-cookie").is_some());
+    }
+
+    #[tokio::test]
+    async fn ssh_hardening_apply_confirm_and_rollback_work() {
+        let (router, _dir) = test_app();
+        let apply = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/ssh/apply")
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "port": 2222,
+                            "password_authentication": false,
+                            "allowed_key_types": ["ssh-ed25519"],
+                            "allow_users": ["deploy"]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(apply.status(), StatusCode::ACCEPTED);
+        let rev = serde_json::from_slice::<Value>(
+            &apply.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        let rev_id = rev["revision"]["id"].as_str().unwrap().to_string();
+        assert!(rev["revision"]["sshd_config"]
+            .as_str()
+            .unwrap()
+            .contains("PasswordAuthentication no"));
+
+        let rollback = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/security/ssh/{rev_id}/rollback"))
+                    .header(AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+                    .header("x-fusionpanel-tenant-id", ADMIN_TENANT_ID)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rollback.status(), StatusCode::OK);
+        let rb_json = serde_json::from_slice::<Value>(
+            &rollback.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(rb_json["state"], "rolled_back");
     }
 }
 
