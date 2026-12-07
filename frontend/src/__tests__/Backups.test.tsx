@@ -293,4 +293,86 @@ describe('BackupsView (Unit Evidence)', () => {
       expect(JSON.parse(postReq!.data)).toEqual({ target_database_name: 'appdb_restored' });
     });
   });
+
+  it('renders multi-destination Restic targets, snapshots, and restore confidence (Sprint 26)', async () => {
+    mock.onGet('/v1/backups').reply(200, { backups: [] });
+    mock.onGet('/v1/websites').reply(200, { websites: [] });
+    mock.onGet('/v1/databases').reply(200, { databases: [] });
+    mock.onGet('/v1/backups/schedules').reply(200, { schedules: [] });
+    mock.onGet('/v1/backups/destinations').reply(200, {
+      destinations: [
+        {
+          id: 'dest-1',
+          tenant_id: 'ten-1',
+          name: 'B2 Offsite',
+          kind: 'b2',
+          endpoint: 'b2://bucket-1',
+          bucket_or_path: '/restic',
+          username: null,
+          has_secret: true,
+          restic_enabled: true,
+          restic_repo: 'b2:bucket-1:/restic',
+          has_restic_password: true,
+          enabled: true,
+          last_verified_at: null,
+          last_status: 'verified',
+          created_at: '2026-12-07T10:00:00Z',
+        },
+      ],
+    });
+    mock.onGet('/v1/backups/restic/snapshots').reply(200, {
+      snapshots: [
+        {
+          id: 'snap-1',
+          tenant_id: 'ten-1',
+          destination_id: 'dest-1',
+          site_id: null,
+          snapshot_tag: 'pre-update-v2',
+          pre_update: true,
+          encrypted: true,
+          checksum_sha256: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+          size_bytes: 4096,
+          status: 'verified',
+          created_at: '2026-12-07T10:05:00Z',
+        },
+      ],
+    });
+    mock.onGet('/v1/backups/confidence').reply(200, {
+      confidence: {
+        total_snapshots: 1,
+        verified_snapshots: 1,
+        failed_snapshots: 0,
+        restore_verifications: 1,
+        confidence_percent: 100,
+        last_verified_at: '2026-12-07T10:06:00Z',
+        recent_verifications: [],
+      },
+    });
+    mock.onPost('/v1/backups/restic/snapshots/snap-1/restore').reply(200, {
+      verification: {
+        id: 'ver-1',
+        tenant_id: 'ten-1',
+        snapshot_id: 'snap-1',
+        target_domain: 'staging.example.com',
+        checksum_ok: true,
+        restore_ok: true,
+        notes: 'ok',
+        verified_at: '2026-12-07T10:07:00Z',
+      },
+      source_untouched: true,
+    });
+
+    render(<BackupsView />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('B2 Offsite').length).toBeGreaterThan(0);
+      expect(screen.getByText('pre-update-v2')).toBeInTheDocument();
+      expect(screen.getByText(/Restore Confidence:/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cross-Domain Restore' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Cross-domain restore verified to staging\.example\.com/)).toBeInTheDocument();
+    });
+  });
 });

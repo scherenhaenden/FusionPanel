@@ -12,6 +12,7 @@ mod cron;
 mod databases;
 mod deployments;
 mod dns;
+mod backup_destinations;
 mod mail;
 mod migrations;
 mod security;
@@ -20,6 +21,10 @@ mod tls;
 mod websites;
 mod wordpress;
 
+pub use backup_destinations::{
+    BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination,
+    RestoreVerificationRecord, ResticSnapshotRecord,
+};
 pub use backups::{
     BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
     BackupScheduleRecord, BackupScheduleRunRecord, BackupScheduleRunStatus, BackupState,

@@ -43,6 +43,14 @@ import {
   TelemetryIncidentRecord,
   UpdateStatusPageRequest,
 } from '../types/telemetry';
+import {
+  BackupConfidenceSummary,
+  BackupDestinationRecord,
+  CreateBackupDestinationRequest,
+  CreateResticSnapshotRequest,
+  ResticSnapshotRecord,
+  RestoreVerificationRecord,
+} from '../types/backups';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -1887,6 +1895,82 @@ export const api = {
       `/v1/status/${encodeURIComponent(slug)}`,
     );
     return response.data;
+  },
+
+  listBackupDestinations: async (): Promise<BackupDestinationRecord[]> => {
+    const response = await apiClient.get<{ destinations: BackupDestinationRecord[] }>(
+      '/v1/backups/destinations',
+    );
+    return response.data.destinations ?? [];
+  },
+
+  createBackupDestination: async (
+    payload: CreateBackupDestinationRequest,
+  ): Promise<BackupDestinationRecord> => {
+    const response = await apiClient.post<{ destination: BackupDestinationRecord }>(
+      '/v1/backups/destinations',
+      payload,
+    );
+    return response.data.destination;
+  },
+
+  deleteBackupDestination: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/backups/destinations/${encodeURIComponent(id)}`);
+  },
+
+  verifyBackupDestination: async (id: string): Promise<BackupDestinationRecord> => {
+    const response = await apiClient.post<{ destination: BackupDestinationRecord }>(
+      `/v1/backups/destinations/${encodeURIComponent(id)}/verify`,
+      {},
+    );
+    return response.data.destination;
+  },
+
+  listResticSnapshots: async (): Promise<ResticSnapshotRecord[]> => {
+    const response = await apiClient.get<{ snapshots: ResticSnapshotRecord[] }>(
+      '/v1/backups/restic/snapshots',
+    );
+    return response.data.snapshots ?? [];
+  },
+
+  createResticSnapshot: async (
+    payload: CreateResticSnapshotRequest,
+  ): Promise<ResticSnapshotRecord> => {
+    const response = await apiClient.post<{ snapshot: ResticSnapshotRecord }>(
+      '/v1/backups/restic/snapshots',
+      payload,
+    );
+    return response.data.snapshot;
+  },
+
+  verifyResticSnapshot: async (
+    id: string,
+  ): Promise<{ snapshot: ResticSnapshotRecord; checksum_ok: boolean }> => {
+    const response = await apiClient.post<{ snapshot: ResticSnapshotRecord; checksum_ok: boolean }>(
+      `/v1/backups/restic/snapshots/${encodeURIComponent(id)}/verify`,
+      {},
+    );
+    return response.data;
+  },
+
+  restoreResticSnapshotCrossDomain: async (
+    id: string,
+    targetDomain: string,
+  ): Promise<{ verification: RestoreVerificationRecord; source_untouched: boolean }> => {
+    const response = await apiClient.post<{
+      verification: RestoreVerificationRecord;
+      source_untouched: boolean;
+    }>(`/v1/backups/restic/snapshots/${encodeURIComponent(id)}/restore`, {
+      target_domain: targetDomain,
+    });
+    return response.data;
+  },
+
+  getBackupConfidence: async (): Promise<BackupConfidenceSummary> => {
+    const response = await apiClient.get<{ confidence: BackupConfidenceSummary }>(
+      '/v1/backups/confidence',
+    );
+    return response.data.confidence;
   },
 };
 
