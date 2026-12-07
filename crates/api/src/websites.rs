@@ -1212,13 +1212,49 @@ pub(super) async fn website_authorization_context(
     if let Some(ref bearer) = raw_bearer {
         if bearer.starts_with("fp_tok_") {
             let token_hash = node_jobs::hash_token(bearer);
-            let token_rec = state
-                .control_store
-                .lock()
-                .await
-                .lookup_active_api_token_by_hash(&token_hash)
-                .map_err(|_| node_jobs::internal_error())?
-                .ok_or_else(node_jobs::unauthorized)?;
+            let client_ip = headers
+                .get("x-forwarded-for")
+                .or_else(|| headers.get("x-real-ip"))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(',').next())
+                .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok())
+                .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+            let now_dt = Utc::now();
+            let now_unix = now_dt.timestamp();
+            let now_rfc = now_dt.to_rfc3339();
+            let token_rec = {
+                let mut store = state.control_store.lock().await;
+                let rec = store
+                    .lookup_active_api_token_by_hash(&token_hash)
+                    .map_err(|_| node_jobs::internal_error())?
+                    .ok_or_else(node_jobs::unauthorized)?;
+                match store
+                    .check_api_token_governance(rec.id, client_ip, now_unix, &now_rfc)
+                    .map_err(|_| node_jobs::internal_error())?
+                {
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::Allowed => {}
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::Expired => {
+                        return Err(node_jobs::unauthorized());
+                    }
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::IpDenied => {
+                        return Err(ErrorResponse {
+                            error: ErrorDetail {
+                                code: "forbidden",
+                                message: "API token is not allowed from this client IP",
+                            },
+                        });
+                    }
+                    fusionpanel_control_store::ApiTokenGovernanceVerdict::RateLimited => {
+                        return Err(ErrorResponse {
+                            error: ErrorDetail {
+                                code: "rate_limited",
+                                message: "API token rate limit exceeded",
+                            },
+                        });
+                    }
+                }
+                rec
+            };
             let user_id = identity::UserId::from(token_rec.user_id);
             let bindings = state
                 .identity_store

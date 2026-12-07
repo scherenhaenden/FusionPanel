@@ -754,6 +754,161 @@ impl ControlStore {
         let tid = Uuid::parse_str(&t_s).map_err(|e| StoreError::Parse(e.to_string()))?;
         Ok(Some((pid, tid, code_challenge)))
     }
+
+    fn ensure_token_governance_tables(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS api_token_governance (
+                token_id TEXT PRIMARY KEY,
+                allowed_cidrs_json TEXT NOT NULL,
+                rate_limit_rpm INTEGER,
+                expires_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS api_token_rate_buckets (
+                token_id TEXT NOT NULL,
+                minute_bucket INTEGER NOT NULL,
+                count INTEGER NOT NULL,
+                PRIMARY KEY (token_id, minute_bucket)
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn set_api_token_governance(
+        &self,
+        token_id: Uuid,
+        allowed_cidrs: &[String],
+        rate_limit_rpm: Option<u32>,
+        expires_at: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.ensure_token_governance_tables()?;
+        let cidrs_json =
+            serde_json::to_string(allowed_cidrs).map_err(|e| StoreError::Parse(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO api_token_governance (token_id, allowed_cidrs_json, rate_limit_rpm, expires_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(token_id) DO UPDATE SET
+                allowed_cidrs_json = excluded.allowed_cidrs_json,
+                rate_limit_rpm = excluded.rate_limit_rpm,
+                expires_at = excluded.expires_at",
+            params![
+                token_id.to_string(),
+                cidrs_json,
+                rate_limit_rpm.map(|v| v as i64),
+                expires_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn check_api_token_governance(
+        &self,
+        token_id: Uuid,
+        client_ip: std::net::IpAddr,
+        now_unix: i64,
+        now_rfc3339: &str,
+    ) -> Result<ApiTokenGovernanceVerdict, StoreError> {
+        self.ensure_token_governance_tables()?;
+        let row: Option<(String, Option<i64>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT allowed_cidrs_json, rate_limit_rpm, expires_at FROM api_token_governance WHERE token_id = ?1",
+                [token_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((cidrs_json, rate_limit_rpm, expires_at)) = row else {
+            return Ok(ApiTokenGovernanceVerdict::Allowed);
+        };
+        if let Some(exp) = expires_at {
+            if exp.as_str() <= now_rfc3339 {
+                return Ok(ApiTokenGovernanceVerdict::Expired);
+            }
+        }
+        let cidrs: Vec<String> =
+            serde_json::from_str(&cidrs_json).map_err(|e| StoreError::Parse(e.to_string()))?;
+        if !cidrs.is_empty() && !cidrs.iter().any(|c| ip_matches_cidr(client_ip, c)) {
+            return Ok(ApiTokenGovernanceVerdict::IpDenied);
+        }
+        if let Some(limit) = rate_limit_rpm {
+            if limit > 0 {
+                let bucket = now_unix.div_euclid(60);
+                let current: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT count FROM api_token_rate_buckets WHERE token_id = ?1 AND minute_bucket = ?2",
+                        params![token_id.to_string(), bucket],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let count = current.unwrap_or(0);
+                if count >= limit {
+                    return Ok(ApiTokenGovernanceVerdict::RateLimited);
+                }
+                self.conn.execute(
+                    "INSERT INTO api_token_rate_buckets (token_id, minute_bucket, count)
+                     VALUES (?1, ?2, 1)
+                     ON CONFLICT(token_id, minute_bucket) DO UPDATE SET count = count + 1",
+                    params![token_id.to_string(), bucket],
+                )?;
+            }
+        }
+        Ok(ApiTokenGovernanceVerdict::Allowed)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiTokenGovernanceVerdict {
+    Allowed,
+    Expired,
+    IpDenied,
+    RateLimited,
+}
+
+pub fn valid_cidr(cidr: &str) -> bool {
+    let Some((ip_str, prefix_str)) = cidr.trim().split_once('/') else {
+        return false;
+    };
+    let Ok(ip) = ip_str.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix_str.parse::<u8>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(_) => prefix <= 32,
+        std::net::IpAddr::V6(_) => prefix <= 128,
+    }
+}
+
+fn ip_matches_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
+    let Some((net_str, prefix_str)) = cidr.trim().split_once('/') else {
+        return false;
+    };
+    let (Ok(net), Ok(prefix)) = (
+        net_str.parse::<std::net::IpAddr>(),
+        prefix_str.parse::<u8>(),
+    ) else {
+        return false;
+    };
+    match (ip, net) {
+        (std::net::IpAddr::V4(a), std::net::IpAddr::V4(b)) if prefix <= 32 => {
+            let mask = if prefix == 0 {
+                0u32
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            (u32::from(a) & mask) == (u32::from(b) & mask)
+        }
+        (std::net::IpAddr::V6(a), std::net::IpAddr::V6(b)) if prefix <= 128 => {
+            let mask = if prefix == 0 {
+                0u128
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            (u128::from(a) & mask) == (u128::from(b) & mask)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
