@@ -59,7 +59,7 @@ export interface CreateNetworkCheckRequest {
 
 export interface RunNetworkCheckResponse {
   check: NetworkCheckRecord | null;
-  ok: boolean;
+  success: boolean;
   latency_ms: number | null;
   recovery_triggered: boolean;
 }

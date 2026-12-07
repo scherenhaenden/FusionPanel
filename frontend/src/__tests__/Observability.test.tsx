@@ -143,7 +143,7 @@ describe('ObservabilityView & StatusPageView', () => {
   it('renders observability telemetry, checks, incidents, connectors, and runs a check', async () => {
     mockedApi.runNetworkCheck.mockResolvedValue({
       check: null,
-      ok: true,
+      success: true,
       latency_ms: 3,
       recovery_triggered: false,
     });
