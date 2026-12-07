@@ -7,18 +7,20 @@
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use chrono::Utc;
-use fusionpanel_control_store::ResourceSample;
+use fusionpanel_control_store::{ContainerOperation, NewNetworkCheck, ResourceSample};
 use identity::Permission;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use super::{
+    alerts::{is_loopback_host, safe_target_addresses, validate_webhook_url},
     node_jobs,
     websites::{require_website_permission, website_authorization_context},
     AppState, ErrorDetail, ErrorResponse,
@@ -36,6 +38,25 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/nodes/{id}/resources",
             post(ingest_resource_sample).layer(DefaultBodyLimit::max(4096)),
         )
+        .route(
+            "/v1/telemetry/checks",
+            get(list_checks).post(create_check),
+        )
+        .route("/v1/telemetry/checks/{id}", delete(delete_check))
+        .route("/v1/telemetry/checks/{id}/run", post(run_check_now))
+        .route("/v1/telemetry/incidents", get(list_incidents))
+        .route(
+            "/v1/telemetry/connectors",
+            get(list_connectors).post(create_connector),
+        )
+        .route("/v1/telemetry/connectors/{id}", delete(delete_connector))
+        .route("/v1/telemetry/connectors/deliveries", get(list_connector_deliveries))
+        .route("/v1/telemetry/diagnostics", get(diagnostics_bundle))
+        .route(
+            "/v1/telemetry/status-page",
+            get(get_status_page).put(update_status_page),
+        )
+        .route("/v1/status/{slug}", get(public_status_page))
 }
 
 fn bad_request(message: &'static str) -> ErrorResponse {
@@ -229,6 +250,542 @@ async fn ingest_resource_sample(
         .record_resource_sample(req.tenant_id, &sample, now.timestamp())
         .map_err(|_| node_jobs::internal_error())?;
     Ok((StatusCode::CREATED, Json(json!({ "sample": sample }))))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCheckRequest {
+    name: String,
+    kind: String,
+    host: String,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default = "default_interval")]
+    interval_seconds: u64,
+    #[serde(default = "default_timeout")]
+    timeout_millis: u64,
+    #[serde(default = "default_threshold")]
+    failure_threshold: u32,
+    #[serde(default)]
+    recovery_container_id: Option<Uuid>,
+    #[serde(default = "default_cooldown")]
+    recovery_cooldown_secs: u64,
+    #[serde(default)]
+    show_on_status_page: bool,
+}
+
+fn default_interval() -> u64 {
+    60
+}
+fn default_timeout() -> u64 {
+    2000
+}
+fn default_threshold() -> u32 {
+    2
+}
+fn default_cooldown() -> u64 {
+    300
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+}
+
+async fn list_checks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let checks = state
+        .control_store
+        .lock()
+        .await
+        .list_network_checks(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "checks": checks })))
+}
+
+async fn create_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateCheckRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    let name = req.name.trim();
+    let host = req.host.trim();
+    if name.is_empty() || name.len() > 80 || !valid_host(host) {
+        return Err(bad_request("Invalid check name or host"));
+    }
+    if !matches!(req.kind.as_str(), "tcp" | "ping") {
+        return Err(bad_request("kind must be 'tcp' or 'ping'"));
+    }
+    if req.kind == "tcp" && req.port.is_none_or(|p| p == 0) {
+        return Err(bad_request("TCP check requires a valid port"));
+    }
+    if !(10..=3600).contains(&req.interval_seconds)
+        || !(100..=30_000).contains(&req.timeout_millis)
+        || !(1..=20).contains(&req.failure_threshold)
+    {
+        return Err(bad_request("Check interval, timeout, or threshold out of range"));
+    }
+    let tenant_id = context.tenant_id.to_uuid();
+    if let Some(cid) = req.recovery_container_id {
+        let owns = state
+            .control_store
+            .lock()
+            .await
+            .get_container_for_tenant(cid, tenant_id)
+            .map_err(|_| node_jobs::internal_error())?
+            .is_some();
+        if !owns {
+            return Err(not_found("Recovery container not found"));
+        }
+    }
+    let check = state
+        .control_store
+        .lock()
+        .await
+        .create_network_check(
+            tenant_id,
+            &NewNetworkCheck {
+                name: name.to_string(),
+                kind: req.kind,
+                host: host.to_string(),
+                port: req.port,
+                interval_seconds: req.interval_seconds,
+                timeout_millis: req.timeout_millis,
+                failure_threshold: req.failure_threshold,
+                recovery_container_id: req.recovery_container_id,
+                recovery_cooldown_secs: req.recovery_cooldown_secs,
+                show_on_status_page: req.show_on_status_page,
+            },
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::CREATED, Json(json!({ "check": check }))))
+}
+
+async fn delete_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid check id"))?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_network_check(id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !deleted {
+        return Err(not_found("Check not found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn probe_network_check(
+    kind: &str,
+    host: &str,
+    port: Option<u16>,
+    timeout_millis: u64,
+) -> (bool, u64, Option<&'static str>) {
+    let started = Instant::now();
+    let timeout = Duration::from_millis(timeout_millis);
+    let target_port = match kind {
+        "tcp" => port.unwrap_or(80),
+        _ => port.unwrap_or(80),
+    };
+    let addr = format!("{host}:{target_port}");
+    match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(&addr)).await {
+        Ok(Ok(_stream)) => (
+            true,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            None,
+        ),
+        Ok(Err(_)) => (
+            false,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            Some("connect_refused"),
+        ),
+        Err(_) => (
+            false,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            Some("timeout"),
+        ),
+    }
+}
+
+async fn dispatch_connectors(
+    state: &AppState,
+    tenant_id: Uuid,
+    incident: &fusionpanel_control_store::IncidentRecord,
+    event: &str,
+) {
+    let connectors = {
+        let store = state.control_store.lock().await;
+        store.connectors_for_dispatch(tenant_id).unwrap_or_default()
+    };
+    for conn in connectors {
+        let body = if conn.kind == "pagerduty" {
+            json!({
+                "routing_key": conn.secret.as_deref().unwrap_or(""),
+                "event_action": if event == "down" { "trigger" } else { "resolve" },
+                "dedup_key": incident.id.to_string(),
+                "payload": {
+                    "summary": format!("FusionPanel check '{}' is {}", incident.check_name, incident.state),
+                    "severity": if event == "down" { "critical" } else { "info" },
+                    "source": "fusionpanel",
+                }
+            })
+        } else {
+            json!({
+                "text": format!("[FusionPanel] {} check '{}' is {} (incident {})", event.to_uppercase(), incident.check_name, incident.state, incident.id),
+                "event": event,
+                "incident_id": incident.id,
+                "check_name": incident.check_name,
+            })
+        };
+        let (status_str, http_status, err_code) = match validate_webhook_url(&conn.url) {
+            Err(_) => ("failed", None, Some("invalid_url")),
+            Ok(url) => {
+                let host = url.host_str().unwrap_or_default();
+                let mut builder = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(3))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy();
+                if !is_loopback_host(host) && host.parse::<std::net::IpAddr>().is_err() {
+                    if let Some(addrs) = safe_target_addresses(&url).await {
+                        if let Some(addr) = addrs.first() {
+                            builder = builder.resolve(host, *addr);
+                        }
+                    }
+                }
+                match builder.build() {
+                    Err(_) => ("failed", None, Some("client_error")),
+                    Ok(client) => match client.post(url).json(&body).send().await {
+                        Ok(resp) if resp.status().is_success() => {
+                            ("delivered", Some(resp.status().as_u16()), None)
+                        }
+                        Ok(resp) => ("failed", Some(resp.status().as_u16()), Some("http_error")),
+                        Err(_) => ("failed", None, Some("transport_error")),
+                    },
+                }
+            }
+        };
+        let _ = state.control_store.lock().await.record_connector_delivery(
+            tenant_id,
+            conn.id,
+            incident.id,
+            event,
+            status_str,
+            http_status,
+            err_code,
+            &Utc::now().to_rfc3339(),
+        );
+    }
+}
+
+async fn run_check_now(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteUpdate, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid check id"))?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let check = state
+        .control_store
+        .lock()
+        .await
+        .get_network_check(id, tenant_id)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| not_found("Check not found"))?;
+
+    let (success, latency_ms, error_code) =
+        probe_network_check(&check.kind, &check.host, check.port, check.timeout_millis).await;
+    let now = Utc::now();
+    let now_rfc = now.to_rfc3339();
+    let now_unix = now.timestamp();
+
+    let transition = state
+        .control_store
+        .lock()
+        .await
+        .record_network_check_result(id, success, latency_ms, error_code, &now_rfc, now_unix)
+        .map_err(|_| node_jobs::internal_error())?;
+
+    let mut recovery_triggered = false;
+    if let Some((tr, incident)) = transition {
+        let ev = match tr {
+            fusionpanel_control_store::CheckTransition::Down => "down",
+            fusionpanel_control_store::CheckTransition::Recovered => "recovered",
+        };
+        dispatch_connectors(&state, tenant_id, &incident, ev).await;
+        if ev == "down" {
+            if let Some(cid) = check.recovery_container_id {
+                let claimed = state
+                    .control_store
+                    .lock()
+                    .await
+                    .claim_recovery_slot(id, &now_rfc, now_unix)
+                    .unwrap_or(false);
+                if claimed {
+                    let idem = format!("auto-recover-{}-{}", id, now_unix);
+                    recovery_triggered = super::containers::lifecycle_container_inner(
+                        &state,
+                        tenant_id,
+                        cid,
+                        &idem,
+                        ContainerOperation::Restart,
+                    )
+                    .await
+                    .is_ok();
+                }
+            }
+        }
+    }
+
+    let updated = state
+        .control_store
+        .lock()
+        .await
+        .get_network_check(id, tenant_id)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| not_found("Check not found"))?;
+    Ok(Json(json!({
+        "check": updated,
+        "success": success,
+        "latency_ms": latency_ms,
+        "recovery_triggered": recovery_triggered,
+    })))
+}
+
+async fn list_incidents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let incidents = state
+        .control_store
+        .lock()
+        .await
+        .list_telemetry_incidents(context.tenant_id.to_uuid(), 100)
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "incidents": incidents })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateConnectorRequest {
+    kind: String,
+    name: String,
+    url: String,
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+async fn list_connectors(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let connectors = state
+        .control_store
+        .lock()
+        .await
+        .list_connectors(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "connectors": connectors })))
+}
+
+async fn create_connector(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateConnectorRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    if !matches!(req.kind.as_str(), "slack" | "pagerduty" | "webhook") {
+        return Err(bad_request("kind must be 'slack', 'pagerduty', or 'webhook'"));
+    }
+    let name = req.name.trim();
+    if name.is_empty() || name.len() > 80 {
+        return Err(bad_request("Invalid connector name"));
+    }
+    let url = validate_webhook_url(req.url.trim())?;
+    let secret = req.secret.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let connector = state
+        .control_store
+        .lock()
+        .await
+        .create_connector(
+            context.tenant_id.to_uuid(),
+            &req.kind,
+            name,
+            url.as_str(),
+            secret,
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok((StatusCode::CREATED, Json(json!({ "connector": connector }))))
+}
+
+async fn delete_connector(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<StatusCode, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid connector id"))?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_connector(id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    if !deleted {
+        return Err(not_found("Connector not found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_connector_deliveries(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let deliveries = state
+        .control_store
+        .lock()
+        .await
+        .list_connector_deliveries(context.tenant_id.to_uuid(), 100)
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "deliveries": deliveries })))
+}
+
+async fn diagnostics_bundle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let store = state.control_store.lock().await;
+    let checks = store
+        .list_network_checks(tenant_id)
+        .map_err(|_| node_jobs::internal_error())?;
+    let incidents = store
+        .list_telemetry_incidents(tenant_id, 25)
+        .map_err(|_| node_jobs::internal_error())?;
+    let containers = store
+        .list_containers_for_tenant(tenant_id)
+        .map_err(|_| node_jobs::internal_error())?;
+    let websites = store
+        .list_websites_for_tenant(tenant_id)
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({
+        "generated_at": Utc::now().to_rfc3339(),
+        "tenant_id": tenant_id,
+        "summary": {
+            "websites_count": websites.len(),
+            "containers_count": containers.len(),
+            "checks_count": checks.len(),
+            "open_incidents": incidents.iter().filter(|i| i.state == "open").count(),
+        },
+        "checks": checks,
+        "recent_incidents": incidents,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateStatusPageRequest {
+    slug: String,
+    title: String,
+    enabled: bool,
+}
+
+fn valid_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 48
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+async fn get_status_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let page = state
+        .control_store
+        .lock()
+        .await
+        .get_status_page(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "status_page": page })))
+}
+
+async fn update_status_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateStatusPageRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteUpdate, None)?;
+    let slug = req.slug.trim().to_ascii_lowercase();
+    let title = req.title.trim();
+    if !valid_slug(&slug) || title.is_empty() || title.len() > 80 {
+        return Err(bad_request("Invalid status page slug or title"));
+    }
+    let tenant_id = context.tenant_id.to_uuid();
+    let store = state.control_store.lock().await;
+    if store
+        .status_slug_taken(&slug, tenant_id)
+        .map_err(|_| node_jobs::internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Status page slug is already taken",
+            },
+        });
+    }
+    let page = store
+        .upsert_status_page(tenant_id, &slug, title, req.enabled, &Utc::now().to_rfc3339())
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(Json(json!({ "status_page": page })))
+}
+
+async fn public_status_page(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let slug = slug.trim().to_ascii_lowercase();
+    if !valid_slug(&slug) {
+        return Err(not_found("Status page not found"));
+    }
+    let page = state
+        .control_store
+        .lock()
+        .await
+        .public_status(&slug)
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(|| not_found("Status page not found"))?;
+    Ok(Json(page))
 }
 
 #[cfg(test)]
