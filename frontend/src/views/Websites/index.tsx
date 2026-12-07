@@ -322,7 +322,9 @@ export const WebsitesView: React.FC = () => {
   const handleApplyTls = async (site: WebsiteRecord, request: ApplyWebsiteTlsRequest): Promise<boolean> => {
     const signature = request.mode === 'acme_http01'
       ? `acme:${request.acme_directory_url}:${request.contact_email || ''}`
-      : `custom:${request.certificate_pem.length}`;
+      : request.mode === 'acme_dns01'
+        ? `acme_dns01:${request.acme_directory_url}:${request.dns_provider}:${request.contact_email || ''}`
+        : `custom:${request.certificate_pem.length}`;
     const existing = pendingTlsApplyKeysRef.current.get(site.id);
     const idempotencyKey = existing?.signature === signature ? existing.key : createIdempotencyKey();
     pendingTlsApplyKeysRef.current.set(site.id, { signature, key: idempotencyKey });
