@@ -1035,12 +1035,82 @@ export const api = {
     return response.data.tokens;
   },
 
-  createApiToken: async (name: string, scopes: string[]): Promise<CreateApiTokenResponse> => {
+  createApiToken: async (
+    name: string,
+    scopes: string[],
+    options?: { allowed_cidrs?: string[]; rate_limit_rpm?: number; expires_at?: string },
+  ): Promise<CreateApiTokenResponse> => {
     const response = await apiClient.post<CreateApiTokenResponse>('/v1/admin/tokens', {
       name,
       scopes,
+      ...(options?.allowed_cidrs?.length ? { allowed_cidrs: options.allowed_cidrs } : {}),
+      ...(options?.rate_limit_rpm ? { rate_limit_rpm: options.rate_limit_rpm } : {}),
+      ...(options?.expires_at ? { expires_at: options.expires_at } : {}),
     });
     return response.data;
+  },
+
+  // Passkeys (WebAuthn) & OIDC/SSO
+  listWebAuthnCredentials: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ credentials: any[] }>('/v1/auth/webauthn/credentials');
+    return response.data.credentials ?? [];
+  },
+
+  startWebAuthnRegister: async (): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/start', {});
+    return response.data;
+  },
+
+  finishWebAuthnRegister: async (payload: {
+    challenge: string;
+    credential_id: string;
+    public_key: string;
+    label?: string;
+    sign_count?: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/register/finish', payload);
+    return response.data;
+  },
+
+  deleteWebAuthnCredential: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/webauthn/credentials/${encodeURIComponent(id)}`);
+  },
+
+  startWebAuthnLogin: async (): Promise<{ challenge: string; rpId: string; timeout: number }> => {
+    const response = await apiClient.post<{ challenge: string; rpId: string; timeout: number }>(
+      '/v1/auth/webauthn/login/start',
+      {},
+    );
+    return response.data;
+  },
+
+  finishWebAuthnLogin: async (payload: {
+    challenge: string;
+    credential_id: string;
+    sign_count: number;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/webauthn/login/finish', payload);
+    return response.data;
+  },
+
+  listOidcProviders: async (): Promise<any[]> => {
+    const response = await apiClient.get<{ providers: any[] }>('/v1/auth/oidc/providers');
+    return response.data.providers ?? [];
+  },
+
+  createOidcProvider: async (data: {
+    name: string;
+    issuer_url: string;
+    client_id: string;
+    client_secret: string;
+    default_role?: string;
+  }): Promise<any> => {
+    const response = await apiClient.post<any>('/v1/auth/oidc/providers', data);
+    return response.data;
+  },
+
+  deleteOidcProvider: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/auth/oidc/providers/${encodeURIComponent(id)}`);
   },
 
   revokeApiToken: async (tokenId: string): Promise<void> => {
