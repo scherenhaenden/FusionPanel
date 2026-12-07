@@ -295,16 +295,22 @@ async fn create_token(
             .iter()
             .any(|c| !fusionpanel_control_store::valid_cidr(c))
     {
-        return Err(bad_request_msg("allowed_cidrs must contain valid CIDR entries"));
+        return Err(bad_request_msg(
+            "allowed_cidrs must contain valid CIDR entries",
+        ));
     }
     if let Some(rpm) = body.rate_limit_rpm {
         if rpm == 0 || rpm > 100_000 {
-            return Err(bad_request_msg("rate_limit_rpm must be between 1 and 100000"));
+            return Err(bad_request_msg(
+                "rate_limit_rpm must be between 1 and 100000",
+            ));
         }
     }
     if let Some(ref exp) = body.expires_at {
         if chrono::DateTime::parse_from_rfc3339(exp.trim()).is_err() {
-            return Err(bad_request_msg("expires_at must be valid RFC3339 timestamp"));
+            return Err(bad_request_msg(
+                "expires_at must be valid RFC3339 timestamp",
+            ));
         }
     }
 
@@ -334,7 +340,8 @@ async fn create_token(
         )
         .map_err(|_| node_jobs::internal_error())?;
 
-    if !body.allowed_cidrs.is_empty() || body.rate_limit_rpm.is_some() || body.expires_at.is_some() {
+    if !body.allowed_cidrs.is_empty() || body.rate_limit_rpm.is_some() || body.expires_at.is_some()
+    {
         store
             .set_api_token_governance(
                 token_id,
@@ -650,10 +657,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tok_res.status(), StatusCode::CREATED);
-        let tok_json: Value = serde_json::from_slice(
-            &tok_res.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let tok_json: Value =
+            serde_json::from_slice(&tok_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         let raw_tok = tok_json["token"].as_str().unwrap().to_string();
 
         // Disallowed IP -> 403 Forbidden
@@ -704,7 +710,10 @@ mod tests {
             .unwrap();
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(
-            limited.headers().get("retry-after").and_then(|v| v.to_str().ok()),
+            limited
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
             Some("60")
         );
     }

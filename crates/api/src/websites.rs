@@ -91,12 +91,18 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/websites/{id}/edge",
             get(get_website_edge_policy).put(update_website_edge_policy),
         )
-        .route("/v1/websites/{id}/cache/purge", axum::routing::post(purge_website_cache))
+        .route(
+            "/v1/websites/{id}/cache/purge",
+            axum::routing::post(purge_website_cache),
+        )
         .route(
             "/v1/websites/{id}/waf",
             get(get_website_waf_policy).put(update_website_waf_policy),
         )
-        .route("/v1/websites/{id}/waf/probe", axum::routing::post(probe_website_waf))
+        .route(
+            "/v1/websites/{id}/waf/probe",
+            axum::routing::post(probe_website_waf),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,9 +139,15 @@ fn render_modsecurity_directives(policy: &fusionpanel_control_store::WebsiteWafP
         format!("SecRuleEngine {engine}"),
     ];
     if policy.crs_preset == "wordpress" {
-        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_wordpress=1\"".to_string());
+        lines.push(
+            "SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_wordpress=1\""
+                .to_string(),
+        );
     } else if policy.crs_preset == "nextcloud" {
-        lines.push("SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_nextcloud=1\"".to_string());
+        lines.push(
+            "SecAction \"id:10000,phase:1,pass,nolog,setvar:tx.crs_exclusions_nextcloud=1\""
+                .to_string(),
+        );
     }
     for rule_id in &policy.excluded_rule_ids {
         lines.push(format!("SecRuleRemoveById {rule_id}"));
@@ -145,7 +157,8 @@ fn render_modsecurity_directives(policy: &fusionpanel_control_store::WebsiteWafP
 
 fn detect_waf_signature(payload: &str) -> Option<(u32, &'static str)> {
     let lower = payload.to_ascii_lowercase();
-    if lower.contains("union select") || lower.contains("' or '1'='1") || lower.contains("' or 1=1") {
+    if lower.contains("union select") || lower.contains("' or '1'='1") || lower.contains("' or 1=1")
+    {
         return Some((942100, "SQL Injection Attack Detected via libinjection"));
     }
     if lower.contains("<script") || lower.contains("onerror=") || lower.contains("javascript:") {
@@ -178,7 +191,9 @@ async fn get_website_waf_policy(
             )
         });
     let directives = render_modsecurity_directives(&policy);
-    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+    Ok(Json(
+        json!({ "waf": policy, "modsecurity_directives": directives }),
+    ))
 }
 
 async fn update_website_waf_policy(
@@ -193,7 +208,10 @@ async fn update_website_waf_policy(
     if !matches!(req.mode.as_str(), "off" | "detection_only" | "on") {
         return Err(node_jobs::bad_request());
     }
-    if !matches!(req.crs_preset.as_str(), "default" | "wordpress" | "nextcloud") {
+    if !matches!(
+        req.crs_preset.as_str(),
+        "default" | "wordpress" | "nextcloud"
+    ) {
         return Err(node_jobs::bad_request());
     }
     if req.excluded_rule_ids.len() > 64 {
@@ -215,7 +233,9 @@ async fn update_website_waf_policy(
         .upsert_website_waf_policy(&policy)
         .map_err(map_store_error)?;
     let directives = render_modsecurity_directives(&policy);
-    Ok(Json(json!({ "waf": policy, "modsecurity_directives": directives })))
+    Ok(Json(
+        json!({ "waf": policy, "modsecurity_directives": directives }),
+    ))
 }
 
 async fn probe_website_waf(
@@ -245,7 +265,8 @@ async fn probe_website_waf(
     let matched = if policy.mode == "off" {
         None
     } else {
-        detect_waf_signature(&req.payload).filter(|(rule_id, _)| !policy.excluded_rule_ids.contains(rule_id))
+        detect_waf_signature(&req.payload)
+            .filter(|(rule_id, _)| !policy.excluded_rule_ids.contains(rule_id))
     };
     let blocked = policy.mode == "on" && matched.is_some();
     Ok(Json(json!({
@@ -302,7 +323,9 @@ fn render_nginx_edge_directives(
             _ => domain.to_string(),
         };
         if canonical != domain {
-            lines.push(format!("if ($host != \"{canonical}\") {{ return 308 https://{canonical}$request_uri; }}"));
+            lines.push(format!(
+                "if ($host != \"{canonical}\") {{ return 308 https://{canonical}$request_uri; }}"
+            ));
         }
     }
     if policy.hsts_enabled {

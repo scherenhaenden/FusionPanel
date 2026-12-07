@@ -2428,10 +2428,7 @@ fn valid_managed_runtime(
         || entrypoint.len() > 256
         || entrypoint.contains("..")
         || entrypoint.bytes().any(|b| {
-            b == b'\0'
-                || b == b'\n'
-                || b == b'\r'
-                || matches!(b, b';' | b'&' | b'|' | b'`' | b'$')
+            b == b'\0' || b == b'\n' || b == b'\r' || matches!(b, b';' | b'&' | b'|' | b'`' | b'$')
         })
     {
         return false;
@@ -2446,7 +2443,9 @@ fn valid_managed_runtime(
         if !path.starts_with('/')
             || path.len() > 256
             || path.contains("..")
-            || path.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || path
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         {
             return false;
         }

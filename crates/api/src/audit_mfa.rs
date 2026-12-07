@@ -100,10 +100,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/auth/oidc/providers",
             get(list_oidc_providers).post(create_oidc_provider),
         )
-        .route(
-            "/v1/auth/oidc/providers/{id}",
-            delete(delete_oidc_provider),
-        )
+        .route("/v1/auth/oidc/providers/{id}", delete(delete_oidc_provider))
         .route("/v1/auth/oidc/login", post(start_oidc_login))
         .route("/v1/auth/oidc/callback", post(oidc_callback))
         .route(
@@ -114,7 +111,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/security/ssh", get(list_ssh_hardening_revisions))
         .route("/v1/security/ssh/apply", post(apply_ssh_hardening))
         .route("/v1/security/ssh/{id}/confirm", post(confirm_ssh_hardening))
-        .route("/v1/security/ssh/{id}/rollback", post(rollback_ssh_hardening))
+        .route(
+            "/v1/security/ssh/{id}/rollback",
+            post(rollback_ssh_hardening),
+        )
 }
 
 #[derive(Deserialize)]
@@ -133,7 +133,11 @@ fn render_sshd_config(req: &ApplySshHardeningRequest) -> String {
         format!("Port {}", req.port),
         format!(
             "PasswordAuthentication {}",
-            if req.password_authentication { "yes" } else { "no" }
+            if req.password_authentication {
+                "yes"
+            } else {
+                "no"
+            }
         ),
         "PermitRootLogin prohibit-password".to_string(),
     ];
@@ -182,11 +186,12 @@ async fn apply_ssh_hardening(
             return Err(bad_request_msg("Unsupported SSH key algorithm"));
         }
     }
-    if body
-        .allow_users
-        .iter()
-        .any(|u| u.is_empty() || !u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-    {
+    if body.allow_users.iter().any(|u| {
+        u.is_empty()
+            || !u
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }) {
         return Err(bad_request_msg("Invalid username in allow_users"));
     }
     let sshd_config = render_sshd_config(&body);
@@ -201,7 +206,12 @@ async fn apply_ssh_hardening(
         .control_store
         .lock()
         .await
-        .create_ssh_hardening_revision(context.tenant_id.to_uuid(), &policy_json, &sshd_config, &now)
+        .create_ssh_hardening_revision(
+            context.tenant_id.to_uuid(),
+            &policy_json,
+            &sshd_config,
+            &now,
+        )
         .map_err(|_| node_jobs::internal_error())?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "revision": rev }))))
 }
@@ -218,11 +228,19 @@ async fn confirm_ssh_hardening(
         .control_store
         .lock()
         .await
-        .transition_ssh_hardening_revision(id, context.tenant_id.to_uuid(), "confirmed", &Utc::now().to_rfc3339())
+        .transition_ssh_hardening_revision(
+            id,
+            context.tenant_id.to_uuid(),
+            "confirmed",
+            &Utc::now().to_rfc3339(),
+        )
         .map_err(|_| node_jobs::internal_error())?;
     if !ok {
         return Err(ErrorResponse {
-            error: ErrorDetail { code: "not_found", message: "SSH revision not found" },
+            error: ErrorDetail {
+                code: "not_found",
+                message: "SSH revision not found",
+            },
         });
     }
     Ok(Json(json!({ "id": id, "state": "confirmed" })))
@@ -240,11 +258,19 @@ async fn rollback_ssh_hardening(
         .control_store
         .lock()
         .await
-        .transition_ssh_hardening_revision(id, context.tenant_id.to_uuid(), "rolled_back", &Utc::now().to_rfc3339())
+        .transition_ssh_hardening_revision(
+            id,
+            context.tenant_id.to_uuid(),
+            "rolled_back",
+            &Utc::now().to_rfc3339(),
+        )
         .map_err(|_| node_jobs::internal_error())?;
     if !ok {
         return Err(ErrorResponse {
-            error: ErrorDetail { code: "not_found", message: "SSH revision not found" },
+            error: ErrorDetail {
+                code: "not_found",
+                message: "SSH revision not found",
+            },
         });
     }
     Ok(Json(json!({ "id": id, "state": "rolled_back" })))
@@ -290,13 +316,24 @@ async fn update_security_jail(
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::TenantManageUsers, None)?;
-    if !matches!(body.jail_name.as_str(), "sshd" | "nginx_http" | "postfix_sasl" | "bot_guard") {
+    if !matches!(
+        body.jail_name.as_str(),
+        "sshd" | "nginx_http" | "postfix_sasl" | "bot_guard"
+    ) {
         return Err(bad_request_msg("Unsupported jail_name"));
     }
-    if body.max_retries == 0 || body.max_retries > 100 || body.ban_seconds < 60 || body.ban_seconds > 604_800 {
+    if body.max_retries == 0
+        || body.max_retries > 100
+        || body.ban_seconds < 60
+        || body.ban_seconds > 604_800
+    {
         return Err(bad_request_msg("Invalid jail retry or ban duration"));
     }
-    if body.allowlist_cidrs.iter().any(|c| !fusionpanel_control_store::valid_cidr(c)) {
+    if body
+        .allowlist_cidrs
+        .iter()
+        .any(|c| !fusionpanel_control_store::valid_cidr(c))
+    {
         return Err(bad_request_msg("Invalid CIDR in allowlist_cidrs"));
     }
     let now = Utc::now().to_rfc3339();
@@ -577,12 +614,14 @@ async fn finish_webauthn_login(
         .consume_webauthn_challenge(&body.challenge, "login", now_ts)
         .map_err(|_| node_jobs::internal_error())?;
     if consumed.is_none() {
-        return Err(bad_request_msg("Invalid or expired WebAuthn login challenge"));
+        return Err(bad_request_msg(
+            "Invalid or expired WebAuthn login challenge",
+        ));
     }
     let cred = store
         .get_webauthn_credential_by_cred_id(body.credential_id.trim())
         .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(|| ErrorResponse {
+        .ok_or(ErrorResponse {
             error: ErrorDetail {
                 code: "unauthorized",
                 message: "Unknown passkey credential",
@@ -617,12 +656,14 @@ async fn finish_webauthn_login(
     let sid = session.id().to_string();
     let mut resp = (
         StatusCode::OK,
-        Json(json!({ "authenticated": true, "user_id": cred.user_id, "tenant_id": cred.tenant_id })),
+        Json(
+            json!({ "authenticated": true, "user_id": cred.user_id, "tenant_id": cred.tenant_id }),
+        ),
     )
         .into_response();
-    if let Ok(cookie_val) =
-        axum::http::HeaderValue::from_str(&format!("SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"))
-    {
+    if let Ok(cookie_val) = axum::http::HeaderValue::from_str(&format!(
+        "SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"
+    )) {
         resp.headers_mut()
             .insert(axum::http::header::SET_COOKIE, cookie_val);
     }
@@ -727,7 +768,7 @@ async fn start_oidc_login(
     let provider = store
         .get_oidc_provider(body.provider_id)
         .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(|| ErrorResponse {
+        .ok_or(ErrorResponse {
             error: ErrorDetail {
                 code: "not_found",
                 message: "OIDC provider not found",
@@ -837,9 +878,9 @@ async fn oidc_callback(
         })),
     )
         .into_response();
-    if let Ok(cookie_val) =
-        axum::http::HeaderValue::from_str(&format!("SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"))
-    {
+    if let Ok(cookie_val) = axum::http::HeaderValue::from_str(&format!(
+        "SESSION_ID={sid}; HttpOnly; Path=/; SameSite=Lax"
+    )) {
         resp.headers_mut()
             .insert(axum::http::header::SET_COOKIE, cookie_val);
     }
@@ -1627,10 +1668,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reg_start.status(), StatusCode::OK);
-        let reg_start_json: Value = serde_json::from_slice(
-            &reg_start.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let reg_start_json: Value =
+            serde_json::from_slice(&reg_start.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         let reg_challenge = reg_start_json["challenge"].as_str().unwrap().to_string();
 
         let reg_finish = router
@@ -1851,10 +1891,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(apply.status(), StatusCode::ACCEPTED);
-        let rev = serde_json::from_slice::<Value>(
-            &apply.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let rev =
+            serde_json::from_slice::<Value>(&apply.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         let rev_id = rev["revision"]["id"].as_str().unwrap().to_string();
         assert!(rev["revision"]["sshd_config"]
             .as_str()
@@ -2071,7 +2110,7 @@ async fn confirm_security_policy(
     let updated = store
         .transition_security_policy_revision(revision_id, tenant_id, "confirmed", None, &now)
         .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(|| ErrorResponse {
+        .ok_or(ErrorResponse {
             error: ErrorDetail {
                 code: "not_found",
                 message: "Security policy revision not found",
@@ -2115,7 +2154,7 @@ async fn rollback_security_policy(
                 &now,
             )
             .map_err(|_| node_jobs::internal_error())?
-            .ok_or_else(|| ErrorResponse {
+            .ok_or(ErrorResponse {
                 error: ErrorDetail {
                     code: "not_found",
                     message: "Security policy revision not found",
@@ -2265,7 +2304,7 @@ async fn complete_secret_rotation(
             &Utc::now().to_rfc3339(),
         )
         .map_err(|_| node_jobs::internal_error())?
-        .ok_or_else(|| ErrorResponse {
+        .ok_or(ErrorResponse {
             error: ErrorDetail {
                 code: "not_found",
                 message: "Secret rotation not found",
