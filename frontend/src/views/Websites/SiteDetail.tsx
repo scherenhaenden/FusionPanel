@@ -37,6 +37,7 @@ const tlsStateLabels: Record<WebsiteTlsState, string> = {
 
 const tlsModeLabels: Record<WebsiteTlsMode, string> = {
   acme_http01: 'ACME HTTP-01',
+  acme_dns01: 'ACME DNS-01 (Wildcard)',
   custom_pem: 'Custom PEM',
 };
 
@@ -79,18 +80,27 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
     setValidationError(null);
     let payload: ApplyWebsiteTlsRequest;
 
-    if (mode === 'acme_http01') {
+    if (mode === 'acme_http01' || mode === 'acme_dns01') {
       const directory = acmeDirectoryUrl.trim();
       if (!directory || (!directory.startsWith('https://') && !directory.startsWith('http://'))) {
         setValidationError('ACME directory URL must start with http:// or https://.');
         return;
       }
       const trimmedEmail = contactEmail.trim();
-      payload = {
-        mode: 'acme_http01',
-        acme_directory_url: directory,
-        ...(trimmedEmail ? { contact_email: trimmedEmail } : {}),
-      };
+      payload =
+        mode === 'acme_dns01'
+          ? {
+              mode: 'acme_dns01',
+              acme_directory_url: directory,
+              dns_provider: 'local_dns',
+              wildcard_san: true,
+              ...(trimmedEmail ? { contact_email: trimmedEmail } : {}),
+            }
+          : {
+              mode: 'acme_http01',
+              acme_directory_url: directory,
+              ...(trimmedEmail ? { contact_email: trimmedEmail } : {}),
+            };
     } else {
       const cert = certificatePem.trim();
       const key = privateKeyPem.trim();
@@ -228,6 +238,17 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
             <input
               type="radio"
               name="tls-mode"
+              value="acme_dns01"
+              checked={mode === 'acme_dns01'}
+              onChange={() => setMode('acme_dns01')}
+              disabled={!canConfigureTls}
+            />
+            ACME DNS-01 (Wildcard)
+          </label>
+          <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+            <input
+              type="radio"
+              name="tls-mode"
               value="custom_pem"
               checked={mode === 'custom_pem'}
               onChange={() => setMode('custom_pem')}
@@ -237,7 +258,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           </label>
         </div>
 
-        {mode === 'acme_http01' ? (
+        {mode === 'acme_http01' || mode === 'acme_dns01' ? (
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="tls-acme-directory" className="block text-sm font-medium text-gray-700 dark:text-gray-200">

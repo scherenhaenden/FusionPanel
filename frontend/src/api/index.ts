@@ -182,7 +182,7 @@ export interface MfaEnrollResponse {
   enabled: boolean;
 }
 
-export type WebsiteTlsMode = 'custom_pem' | 'acme_http01';
+export type WebsiteTlsMode = 'custom_pem' | 'acme_http01' | 'acme_dns01';
 export type WebsiteTlsState = 'disabled' | 'provisioning' | 'active' | 'failed' | 'deleting';
 
 export interface WebsiteTlsRecord {
@@ -199,7 +199,30 @@ export interface WebsiteTlsRecord {
 
 export type ApplyWebsiteTlsRequest =
   | { mode: 'custom_pem'; certificate_pem: string; private_key_pem: string }
-  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null };
+  | { mode: 'acme_http01'; acme_directory_url: string; contact_email?: string | null }
+  | {
+      mode: 'acme_dns01';
+      acme_directory_url: string;
+      dns_provider: string;
+      contact_email?: string | null;
+      wildcard_san?: boolean;
+    };
+
+export interface WebsiteEdgePolicy {
+  site_id: string;
+  tenant_id: string;
+  force_https: boolean;
+  canonical_host: string | null;
+  hsts_enabled: boolean;
+  hsts_max_age_secs: number;
+  hsts_include_subdomains: boolean;
+  fastcgi_cache_enabled: boolean;
+  fastcgi_cache_ttl_secs: number;
+  redis_cache_enabled: boolean;
+  cdn_purge_webhook_url: string | null;
+  last_purged_at: string | null;
+  updated_at: string;
+}
 
 export interface WebsiteTlsOperationResponse {
   tls: WebsiteTlsRecord;
@@ -666,6 +689,36 @@ export const api = {
     const response = await apiClient.delete<WebsiteOperationResponse>(`/v1/websites/${encodeURIComponent(id)}`, {
       headers: { 'Idempotency-Key': idempotencyKey },
     });
+    return response.data;
+  },
+
+  getWebsiteEdge: async (id: string): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.get<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+    );
+    return response.data;
+  },
+
+  updateWebsiteEdge: async (
+    id: string,
+    data: Partial<WebsiteEdgePolicy>,
+  ): Promise<{ edge: WebsiteEdgePolicy; nginx_directives: string }> => {
+    const response = await apiClient.put<{ edge: WebsiteEdgePolicy; nginx_directives: string }>(
+      `/v1/websites/${encodeURIComponent(id)}/edge`,
+      data,
+    );
+    return response.data;
+  },
+
+  purgeWebsiteCache: async (
+    id: string,
+  ): Promise<{ purged: boolean; fastcgi: boolean; redis: boolean; cdn_status: number | null }> => {
+    const response = await apiClient.post<{
+      purged: boolean;
+      fastcgi: boolean;
+      redis: boolean;
+      cdn_status: number | null;
+    }>(`/v1/websites/${encodeURIComponent(id)}/cache/purge`, {});
     return response.data;
   },
 
