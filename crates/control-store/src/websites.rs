@@ -10,8 +10,12 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WebsiteSpec {
-    Static { document_root: String },
-    ReverseProxy { upstream_url: String },
+    Static {
+        document_root: String,
+    },
+    ReverseProxy {
+        upstream_url: String,
+    },
     ManagedRuntime {
         runtime: String,
         runtime_version: String,
@@ -658,10 +662,7 @@ impl ControlStore {
             .transpose()
     }
 
-    pub fn upsert_website_edge_policy(
-        &self,
-        policy: &WebsiteEdgePolicy,
-    ) -> Result<(), StoreError> {
+    pub fn upsert_website_edge_policy(&self, policy: &WebsiteEdgePolicy) -> Result<(), StoreError> {
         self.ensure_edge_policy_table()?;
         let raw = serde_json::to_string(policy).map_err(|e| StoreError::Parse(e.to_string()))?;
         self.conn.execute(
