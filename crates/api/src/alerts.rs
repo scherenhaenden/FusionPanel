@@ -353,7 +353,7 @@ fn validate_rule(request: &CreateAlertRuleRequest) -> Result<(), ErrorResponse> 
     Ok(())
 }
 
-fn validate_webhook_url(raw_url: &str) -> Result<reqwest::Url, ErrorResponse> {
+pub(super) fn validate_webhook_url(raw_url: &str) -> Result<reqwest::Url, ErrorResponse> {
     if raw_url.len() > 2048 || raw_url.chars().any(char::is_control) {
         return Err(node_jobs::bad_request());
     }
@@ -388,7 +388,7 @@ fn validate_uptime_target(target: &NewUptimeTarget) -> Result<reqwest::Url, Erro
     validate_webhook_url(&target.url)
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub(super) fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host
             .parse::<IpAddr>()
@@ -858,7 +858,7 @@ async fn deliver_webhook(
     }
 }
 
-async fn safe_target_addresses(url: &reqwest::Url) -> Option<Vec<SocketAddr>> {
+pub(super) async fn safe_target_addresses(url: &reqwest::Url) -> Option<Vec<SocketAddr>> {
     let host = url.host_str()?;
     let port = url.port_or_known_default()?;
     let loopback_target = is_loopback_host(host);
