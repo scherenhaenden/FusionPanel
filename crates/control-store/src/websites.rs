@@ -680,6 +680,79 @@ impl ControlStore {
         )?;
         Ok(())
     }
+
+    fn ensure_waf_policy_table(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS website_waf_policies (
+                site_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                policy_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn get_website_waf_policy(
+        &self,
+        site_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<WebsiteWafPolicy>, StoreError> {
+        self.ensure_waf_policy_table()?;
+        let row: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT policy_json FROM website_waf_policies WHERE site_id = ?1 AND tenant_id = ?2",
+                params![site_id.to_string(), tenant_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        row.map(|raw| serde_json::from_str(&raw).map_err(|e| StoreError::Parse(e.to_string())))
+            .transpose()
+    }
+
+    pub fn upsert_website_waf_policy(&self, policy: &WebsiteWafPolicy) -> Result<(), StoreError> {
+        self.ensure_waf_policy_table()?;
+        let raw = serde_json::to_string(policy).map_err(|e| StoreError::Parse(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO website_waf_policies (site_id, tenant_id, policy_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(site_id) DO UPDATE SET
+                tenant_id = excluded.tenant_id,
+                policy_json = excluded.policy_json,
+                updated_at = excluded.updated_at",
+            params![
+                policy.site_id.to_string(),
+                policy.tenant_id.to_string(),
+                raw,
+                policy.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebsiteWafPolicy {
+    pub site_id: Uuid,
+    pub tenant_id: Uuid,
+    pub mode: String,
+    pub crs_preset: String,
+    pub excluded_rule_ids: Vec<u32>,
+    pub updated_at: String,
+}
+
+impl WebsiteWafPolicy {
+    pub fn default_for(site_id: Uuid, tenant_id: Uuid, now: &str) -> Self {
+        Self {
+            site_id,
+            tenant_id,
+            mode: "off".to_string(),
+            crs_preset: "default".to_string(),
+            excluded_rule_ids: Vec::new(),
+            updated_at: now.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

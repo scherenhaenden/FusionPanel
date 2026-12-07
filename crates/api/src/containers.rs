@@ -94,6 +94,148 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/v1/containers/{id}/stop", post(stop_container))
         .route("/v1/containers/{id}/restart", post(restart_container))
         .route("/api/v1/containers/{id}/restart", post(restart_container))
+        .route("/v1/containers/scan", post(scan_container_image))
+        .route("/api/v1/containers/scan", post(scan_container_image))
+        .route("/v1/containers/waivers", post(create_cve_waiver))
+        .route("/api/v1/containers/waivers", post(create_cve_waiver))
+        .route("/v1/containers/{id}/sbom", get(get_container_sbom))
+        .route("/api/v1/containers/{id}/sbom", get(get_container_sbom))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScanImageRequest {
+    image: String,
+    #[serde(default)]
+    findings: Vec<CveFindingInput>,
+}
+
+#[derive(Deserialize, serde::Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct CveFindingInput {
+    cve_id: String,
+    severity: String,
+    affected_package: String,
+    #[serde(default)]
+    fixed_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCveWaiverRequest {
+    image: String,
+    cve_id: String,
+    reason: String,
+}
+
+async fn scan_container_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ScanImageRequest>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    let image = body.image.trim();
+    if !fusionpanel_agent_protocol::valid_pinned_image_ref(image) {
+        return Err(bad_request("Container image must be a valid sha256 digest-pinned reference"));
+    }
+    let tenant_id = context.tenant_id.to_uuid();
+    let now = Utc::now().to_rfc3339();
+    let store = state.control_store.lock().await;
+
+    let mut blocking_cves = Vec::new();
+    for f in &body.findings {
+        if f.severity.eq_ignore_ascii_case("CRITICAL")
+            && !store
+                .has_cve_waiver(tenant_id, image, &f.cve_id)
+                .map_err(|_| node_jobs::internal_error())?
+        {
+            blocking_cves.push(f.cve_id.clone());
+        }
+    }
+
+    let sbom = json!({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "timestamp": &now,
+            "component": { "type": "container", "name": image }
+        },
+        "vulnerabilities": &body.findings
+    });
+    store
+        .upsert_container_sbom(tenant_id, image, &sbom, &now)
+        .map_err(|_| node_jobs::internal_error())?;
+
+    Ok(Json(json!({
+        "image": image,
+        "allowed": blocking_cves.is_empty(),
+        "blocking_cves": blocking_cves,
+        "sbom": sbom,
+    })))
+}
+
+async fn create_cve_waiver(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateCveWaiverRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::TenantManageUsers, None)?;
+    if body.cve_id.trim().is_empty() || body.reason.trim().is_empty() {
+        return Err(bad_request("cve_id and reason are required"));
+    }
+    let now = Utc::now().to_rfc3339();
+    let mut store = state.control_store.lock().await;
+    let id = store
+        .add_cve_waiver(
+            context.tenant_id.to_uuid(),
+            body.image.trim(),
+            body.cve_id.trim(),
+            body.reason.trim(),
+            &now,
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    let _ = store.record_audit_log(
+        context.tenant_id.to_uuid(),
+        &context.tenant_id.to_string(),
+        "container.cve_waiver",
+        "container_image",
+        body.image.trim(),
+        "success",
+        Some(body.cve_id.trim()),
+        &now,
+    );
+    Ok((StatusCode::CREATED, Json(json!({ "waiver_id": id, "cve_id": body.cve_id.trim() }))))
+}
+
+async fn get_container_sbom(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let container_id = parse_uuid(&id)?;
+    let store = state.control_store.lock().await;
+    let container = store
+        .get_container_for_tenant(container_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    let sbom = store
+        .get_container_sbom(context.tenant_id.to_uuid(), &container.image)
+        .map_err(|_| node_jobs::internal_error())?
+        .unwrap_or_else(|| {
+            json!({
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "version": 1,
+                "metadata": { "component": { "type": "container", "name": container.image } },
+                "vulnerabilities": []
+            })
+        });
+    Ok(Json(json!({ "container_id": container.id, "sbom": sbom })))
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -1297,5 +1439,99 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updates_json["update_available"], false);
+    }
+
+    #[tokio::test]
+    async fn cve_scan_blocks_critical_and_allows_after_audited_waiver_with_sbom() {
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let admin = create_session(&state, tenant, Role::tenant_admin()).await;
+        let router = app(state);
+        let image = format!("ghcr.io/fusionpanel/app:1.0@sha256:{}", "b".repeat(64));
+
+        // 1. Critical CVE blocks admission and persists SBOM
+        let scan1 = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/containers/scan")
+                    .header(header::COOKIE, format!("SESSION_ID={admin}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "image": image,
+                            "findings": [{
+                                "cve_id": "CVE-2026-9999",
+                                "severity": "CRITICAL",
+                                "affected_package": "openssl",
+                                "fixed_version": "3.0.15"
+                            }]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(scan1.status(), StatusCode::OK);
+        let s1_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(scan1.into_body(), 64 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s1_json["allowed"], false);
+        assert_eq!(s1_json["blocking_cves"][0], "CVE-2026-9999");
+        assert_eq!(s1_json["sbom"]["bomFormat"], "CycloneDX");
+
+        // 2. Audited waiver unblocks
+        let waiver = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/containers/waivers")
+                    .header(header::COOKIE, format!("SESSION_ID={admin}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "image": image,
+                            "cve_id": "CVE-2026-9999",
+                            "reason": "Mitigated by network policy"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(waiver.status(), StatusCode::CREATED);
+
+        let scan2 = router
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/containers/scan")
+                    .header(header::COOKIE, format!("SESSION_ID={admin}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "image": image,
+                            "findings": [{
+                                "cve_id": "CVE-2026-9999",
+                                "severity": "CRITICAL",
+                                "affected_package": "openssl"
+                            }]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let s2_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(scan2.into_body(), 64 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s2_json["allowed"], true);
     }
 }
