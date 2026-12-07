@@ -169,6 +169,15 @@ pub enum TlsCertificateSource {
         #[serde(default)]
         contact_email: Option<String>,
     },
+    #[serde(rename = "acme_dns01")]
+    AcmeDns01 {
+        acme_directory_url: String,
+        dns_provider: String,
+        #[serde(default)]
+        contact_email: Option<String>,
+        #[serde(default)]
+        wildcard_san: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1347,6 +1356,27 @@ impl TlsApplyPayload {
                 contact_email,
             } => {
                 if !valid_http_upstream_url(acme_directory_url) {
+                    return Err(ValidationError::InvalidAcmeUrl);
+                }
+                if let Some(email) = contact_email {
+                    if !valid_contact_email(email) {
+                        return Err(ValidationError::InvalidContactEmail);
+                    }
+                }
+            }
+            TlsCertificateSource::AcmeDns01 {
+                acme_directory_url,
+                dns_provider,
+                contact_email,
+                ..
+            } => {
+                if !valid_http_upstream_url(acme_directory_url) {
+                    return Err(ValidationError::InvalidAcmeUrl);
+                }
+                if !matches!(
+                    dns_provider.as_str(),
+                    "local_dns" | "bind9" | "powerdns" | "webhook"
+                ) {
                     return Err(ValidationError::InvalidAcmeUrl);
                 }
                 if let Some(email) = contact_email {

@@ -63,6 +63,18 @@ enum ApplyWebsiteTlsRequest {
         #[serde(default)]
         contact_email: Option<String>,
     },
+    AcmeDns01 {
+        acme_directory_url: String,
+        dns_provider: String,
+        #[serde(default)]
+        contact_email: Option<String>,
+        #[serde(default = "default_true")]
+        wildcard_san: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub(super) fn routes() -> Router<AppState> {
@@ -423,6 +435,37 @@ async fn apply_website_tls(
             });
             (
                 WebsiteTlsMode::AcmeHttp01,
+                Some(acme_directory_url),
+                contact_email,
+                source,
+                fp,
+            )
+        }
+        ApplyWebsiteTlsRequest::AcmeDns01 {
+            acme_directory_url,
+            dns_provider,
+            contact_email,
+            wildcard_san,
+        } => {
+            let acme_directory_url = validate_upstream_url(&acme_directory_url)?;
+            let source = fusionpanel_agent_protocol::TlsCertificateSource::AcmeDns01 {
+                acme_directory_url: acme_directory_url.clone(),
+                dns_provider: dns_provider.clone(),
+                contact_email: contact_email.clone(),
+                wildcard_san,
+            };
+            let fp = json!({
+                "operation": "tls.apply",
+                "tenant_id": context.tenant_id,
+                "site_id": site_id,
+                "mode": "acme_dns01",
+                "acme_directory_url": acme_directory_url,
+                "dns_provider": dns_provider,
+                "contact_email": contact_email,
+                "wildcard_san": wildcard_san,
+            });
+            (
+                WebsiteTlsMode::AcmeDns01,
                 Some(acme_directory_url),
                 contact_email,
                 source,

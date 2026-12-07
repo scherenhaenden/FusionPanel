@@ -1471,8 +1471,9 @@ fn execute_operation(
                 Ok(()) => OperationOutcome::success(format!("tls.apply completed for {domain}")),
                 Err(error) => OperationOutcome::failure(site_apply_failure_message(&error)),
             },
-            fusionpanel_agent_protocol::TlsCertificateSource::AcmeHttp01 { .. } => {
-                OperationOutcome::failure("tls.apply ACME HTTP-01 requires async worker execution")
+            fusionpanel_agent_protocol::TlsCertificateSource::AcmeHttp01 { .. }
+            | fusionpanel_agent_protocol::TlsCertificateSource::AcmeDns01 { .. } => {
+                OperationOutcome::failure("tls.apply ACME requires async worker execution")
             }
         },
         TypedOperation::TlsDelete {
