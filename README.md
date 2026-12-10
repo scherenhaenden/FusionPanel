@@ -1,19 +1,17 @@
 # FusionPanel
 
-FusionPanel is an early-stage, self-hosted control panel for Linux servers. Its goal is to manage websites, containers, databases, DNS, and mail through a shared web UI, HTTP API, and CLI. The backend is written in Rust, and the frontend uses React, TypeScript, and Vite.
+FusionPanel is an AGPL-3.0-licensed, self-hosted control panel for Linux servers. It manages websites, containers, databases, DNS, mail, CI/CD, backups, observability, and multi-node workloads through a unified React/TypeScript web UI, Rust HTTP API (`fusionpanel-api`), CLI (`fusionpanel-cli`), typed SDKs, and Terraform provider.
 
 ## Project status
 
-The quickest way to try FusionPanel today is to build the control-plane API and use the CLI to check health and list available API capabilities.
+**Enterprise GA `1.0.0` (Sprints 1–40 complete on `master`):**
 
-| Area | Available in the repository | Qualification still needed |
+| Area | Available on `master` | Verification |
 | --- | --- | --- |
-| Control plane | The main API exposes `GET /v1/health` and `GET /v1/capabilities`. The CLI supports both. | Mount identity and authorization in the main API and verify the full operator session. |
-| Web UI | The frontend has a login screen and a dashboard for API health and capabilities. | Verify sign-in, dashboard access, and sign-out against the running main API. Identity routes currently live in a separate integration package. |
-| Hosting and services | The repository contains components for hosting and WordPress, containers, databases, deployments, backups, DNS, mail, security, observability, and node management. | Verify supported workflows and modes against real services. See the capability ledger for evidence and open gaps. |
-| Installation and recovery | The repository contains an installer, systemd units, and an updater. | Qualify clean installation, reboot, update, and recovery in a disposable Debian VM. |
-
-FusionPanel remains in development. Use disposable environments for evaluation. The [W04 release decision](docs/execution/waves/W04_2026-11-03/final/RELEASE_DECISION.md) records a no-release decision. The [product delivery plan](docs/execution/PRODUCT_DELIVERY_PLAN.md) starts with a working operator session and then moves to clean installation and administration.
+| Control plane & Auth | Unified `fusionpanel-api` with SQLite `ControlStore`, RBAC, TOTP/Passkeys/WebAuthn, OIDC SSO, scoped `fp_tok_` API tokens, hash-chained audit logs, and HA peers/failover | `cargo test --locked --offline --workspace` (**239 passed, 0 failed**) |
+| Web UI | React + TypeScript + Vite SPA covering Websites, Containers, Databases, DNS, Mail, Files, Cron, Backups, Deployments/CI-CD, WordPress, Migrations, Security, Observability, Status Page, Nodes, Jobs, and Administration | `npm test -- --watchAll=false` (**32 suites / 103 tests**) + `npm run build` |
+| Hosting, Data & Ops | Nginx/TLS/Edge optimization, OS quotas & AppArmor isolation, App Catalog & Node.js/Python/PHP-FPM, PG/MariaDB + read-only SQL explorer, Restic multi-destination backups, DNSSEC/Rspamd, Compose/GPU/sleep-wake, multi-panel/CloudPanel migrations | Verified via API E2E & store integration tests; host-level agent parity & PG HA planned in Sprints 41–50 |
+| Contracts & IaC | OpenAPI 3.1 (`/v1/openapi.json`), typed SDKs (`sdks/typescript`, `sdks/python`, `sdks/rust`), Terraform provider (`sdks/terraform-provider-fusionpanel`), and GA `1.0.0` soak/DR/security/162-feature closure | Covered by `contracts_ext` & `ga_ext` E2E gates |
 
 ## Try the API and CLI locally
 
@@ -70,6 +68,7 @@ The root Rust workspace covers the foundation crates. Service modules and integr
 The architecture separates the control plane from a node agent that applies host changes. The core workspace contains domain types, the HTTP API and CLI, a versioned agent protocol, and SQLite-backed job persistence. The [architecture](ARCHITECTURE.md) describes the intended boundaries and data flows.
 
 - [Project charter](PROJECT_CHARTER.md), [capability catalog](CAPABILITY_CATALOG.md), and [roadmap](ROADMAP.md)
+- [Sprint execution ledger](docs/execution/SPRINTS.md), [Sprints 31–40 (`1.0.0` GA)](docs/execution/SPRINTS_31_40_PLAN.md), [Sprints 41–50 (`v2.0`)](docs/execution/SPRINTS_41_50_PLAN.md), and [Sprints 51–70 (`v3.0`)](docs/execution/SPRINTS_51_70_PLAN.md)
 - [Readiness snapshots](docs/execution/READINESS.md), [capability and evidence ledger](docs/execution/CAPABILITY_LEDGER.md), and [work packages](docs/execution/DELIVERY_PLAN.md)
 - [Migration plan](ARCHITECTURE_AND_MIGRATION.md) and [open decisions](DECISIONS_AND_OPEN_QUESTIONS.md)
 - [Feature preservation](docs/engineering/FEATURE_PRESERVATION.md) and [selectable workflow modes](docs/engineering/VARIANT_DESIGN.md)

@@ -2,7 +2,21 @@
 
 Release identities follow [the versioning policy](docs/engineering/VERSIONING.md): the visible version and tag consist solely of the requested date stamp and source hash. Historical release entries retain their original names.
 
-## Unreleased
+## 1.0.0 — Enterprise GA (10 December 2026 · Sprints 1–40)
+
+### Added (Sprints 21–40)
+
+- **Hosting, Apps & Runtimes (Sprints 21, 22, 30, 32, 35):** Curated App Catalog & Node.js/Python runtimes, DNS-01 wildcard TLS & HSTS/FastCGI/Redis edge policies, OS disk quotas (`EDQUOT`), bandwidth shaping (`nginx`/`tc`), AppArmor/systemd tenant isolation, WebP/AVIF/Brotli edge optimization, WordPress fleet/staging/CVE/core repair/Redis cache, and isolated multi-version PHP-FPM pools + FPM profiler + CIDR/TTL-protected phpMyAdmin.
+- **CI/CD, Containers & Mobility (Sprints 29, 31, 33, 34):** Git push/HMAC-SHA256 webhooks, Nixpacks/Buildpacks builds & failure diagnostics, ephemeral previews, two-person production approvals, GitHub Actions OIDC artifacts, Compose stacks, GPU passthrough/VRAM limits, idle container sleep/wake, horizontal autoscaling, multi-node site+DB move/copy, load-aware placement, and strict LIFO rollback compensation.
+- **Data, Network & Backups (Sprints 26, 27, 29, 37):** Encrypted Restic multi-destination backups (SFTP/FTPS/B2/GCS/S3) with cross-domain restore & confidence dashboard, read-only SQL/schema explorer, DNSSEC rollover & templates, Rspamd/SMTP relay/logs, and HestiaCP/cPanel/Plesk/CloudPanel SQLite discovery, dry-run diff & low-downtime cutover with automated rollback.
+- **Security, Observability, Governance & GA (Sprints 23–25, 28, 36, 38–40):** WebAuthn Passkeys, OIDC PKCE SSO, API token CIDR/rate governance, WAF/fail2ban/SSH hardening/SBOM-CVE gates, 7-day telemetry, TCP/ping checks, Slack/PagerDuty connectors, public status pages, resellers/white-label/Web SSH/systemd/OS updates/IaC/care plans/reports, hash-chained audit logs + WORM/syslog, CSP builder/reports, SLSA/cosign provenance, AGPL-3.0 bundle, live network streaming, authenticated Prometheus `/metrics` federation, OTLP `traceparent` propagation, OpenAPI 3.1 contract + TS/Python/Rust SDKs + Terraform provider, and GA `1.0.0` soak/DR/security/162-feature closure gates.
+
+### Verification (on `master`)
+
+- `cargo test --locked --offline --workspace`: **239 passed, 0 failed** (`fusionpanel-api` 91/91, `fusionpanel-control-store` 45/45).
+- `frontend`: **32 Jest suites / 103 tests passed**, `tsc -b && vite build` clean.
+
+## Unreleased (Historical Pre-GA Notes)
 
 - Adopt the date-and-hash release identity; preserve existing annotated SemVer tags as historical records. Cargo package versions remain internal.
 

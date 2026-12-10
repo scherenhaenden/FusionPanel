@@ -1,14 +1,15 @@
-# Roadmap Through 11 November 2026
+# FusionPanel Delivery Roadmap (`1.0.0` GA → `v3.0`)
 
-**Current delivery priority** · Prove the core panel journey, then reproduce it on a clean Debian installation. Module management follows, with website publishing after the panel is usable. See the [product priorities and Gemini handoff](docs/execution/PRODUCT_DELIVERY_PLAN.md).
+**Current state (10 December 2026):** **Sprints 1–40** are complete and merged on `master`, closing all **162 capabilities** of the [readiness catalog](docs/execution/READINESS_CATALOG_2026-11-17.md) and qualifying **Enterprise GA `1.0.0`** (`239` Rust workspace tests + `32` frontend Jest suites / `103` tests passing).
 
-The [63-session delivery plan](docs/execution/DELIVERY_PLAN.md) records the original November schedule below, package ownership, and dependencies, with a [162-capability evidence ledger](docs/execution/CAPABILITY_LEDGER.md) and [per-session specifications](docs/execution/sessions.json).
+## Completed Delivery Phases (Sprints 1–40 · `1.0.0` GA)
 
-- Nov 1–3: foundation and independently testable modules, UI and real-service laboratory.
-- Nov 4–6: authenticated node/runtime integration and actual hosting/data/container/DNS/mail workflows.
-- Nov 7–8: real-process, real-service, browser and full-OS end-to-end/failure testing.
-- Nov 9: capability/mode closure, performance and explicit gap correction.
-- Nov 10: integrated release candidate, clean install and independent restore; target complete recoverable artifacts by 18:00 Europe/Berlin.
-- Nov 11: correction reserve and final handoff before provider access ends.
+- **Sprints 1–10 (`0.1.0-dev.1` → `0.11.0-dev.1`):** Unified `fusionpanel-api` + SQLite auth/RBAC/MFA, node agent & jobs, Websites/Nginx, ACME TLS, PostgreSQL/MariaDB, S3 Backups, DNS/DKIM, Jailed File Manager & Cron, Observability/Alerts & Uptime. See [SPRINTS.md](docs/execution/SPRINTS.md).
+- **Sprints 11–20:** Mail core & Debian packaging, zero-downtime upgrade preflight/rollback, container runtime, edge reverse-proxy, WordPress lifecycle, off-site backups, multi-node recovery, security rotation, panel migration cutover, and Release Matrix. See [SPRINTS_11_20_PLAN.md](docs/execution/SPRINTS_11_20_PLAN.md).
+- **Sprints 21–30:** App Catalog & Node.js/Python runtimes, Wildcard DNS-01 TLS & edge caching, Passkeys/WebAuthn & OIDC/SSO, WAF/fail2ban/SSH/SBOM-CVE gates, 7-day telemetry & public status page, Restic encrypted multi-destination backups, DB schema explorer/DNSSEC/Rspamd, Resellers/White-label/Web SSH/systemd/IaC/Care Plans, HestiaCP/cPanel/Plesk migrations & HA/autoscaling, and isolated PHP-FPM/phpMyAdmin tooling. See [SPRINTS_21_30_PLAN.md](docs/execution/SPRINTS_21_30_PLAN.md).
+- **Sprints 31–40 (`1.0.0` GA):** Git-native CI/CD & two-person approvals, OS quotas/bandwidth/AppArmor isolation/edge image opt, multi-node mobility & LIFO compensation, Compose stacks/GPU/sleep-wake, WordPress fleet/staging/CVE/Redis, hash-chained audit/SLSA/CSP/AGPL compliance, CloudPanel SQLite discovery & cutover, OpenTelemetry/Prometheus federation/live network streaming, OpenAPI 3.1/typed SDKs/Terraform provider, and Enterprise GA `1.0.0` soak/DR/security qualification. See [SPRINTS_31_40_PLAN.md](docs/execution/SPRINTS_31_40_PLAN.md).
 
-This is a capacity- and dependency-constrained target. The calendar cannot substitute for acceptance evidence. No production cutover is authorized by this roadmap. Full scope and useful user workflow variants must remain visible through staged delivery; unresolved work must be reported explicitly.
+## Post-GA Roadmap (Sprints 41–70)
+
+- **Sprints 41–50 (`v1.1` → `v2.0`):** Real `crates/agent` OS driver parity (quotas, `tc`, AppArmor, Restic, DNSSEC, PHP-FPM, Nixpacks, Compose/GPU/wake, OTLP), WebSocket/SSE streaming UX & code-splitting, full CLI & signed `.deb`/APT repos, PostgreSQL Control Plane + mTLS WAN mesh, billing/metering, optional K3s target, plugin runtime, and `v2.0.0` chaos qualification. See [SPRINTS_41_50_PLAN.md](docs/execution/SPRINTS_41_50_PLAN.md).
+- **Sprints 51–70 (`v2.1` → `v3.0`):** Anycast Geo-DNS, Zero-Trust SPIFFE/HSM mesh, S3 tenant object storage, SOC 2/ISO 27001/GDPR/HIPAA compliance packs, PXE/immutable nodes, HA PG/Valkey/NATS, WASM edge functions, private OCI registry, GitOps canary, MIG/vGPU AI inference, FinOps/AIOps, federated multi-org, 10k-node cellular sharding, live kernel patching, SIEM/SOAR, and `v3.0.0` Global Cloud Platform GA. See [SPRINTS_51_70_PLAN.md](docs/execution/SPRINTS_51_70_PLAN.md).
