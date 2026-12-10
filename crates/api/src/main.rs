@@ -25,6 +25,7 @@ mod php_ext;
 mod telemetry;
 mod websites;
 mod wordpress;
+mod wp_fleet_ext;
 
 use axum::{
     body::Body,
@@ -305,6 +306,7 @@ fn app(state: AppState) -> Router {
         .merge(containers::routes())
         .merge(deployments::routes())
         .merge(wordpress::routes())
+        .merge(wp_fleet_ext::routes())
         .merge(migrations::routes())
         .merge(admin::routes())
         .merge(audit_mfa::routes())
