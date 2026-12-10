@@ -10,6 +10,7 @@ mod admin_ext;
 mod backups;
 mod cicd_ext;
 mod containers;
+mod containers_adv_ext;
 mod cron;
 mod databases;
 mod deployments;
@@ -53,6 +54,12 @@ pub use cicd_ext::{
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
     ContainerResourceSpec, ContainerState, NewContainerSpec,
+};
+pub use containers_adv_ext::{
+    compose_isolated_network_name, validate_and_parse_compose_yaml, ComposeServiceSpec,
+    ComposeStackRecord, ContainerSleepPolicyRecord, ContainerSleepPolicySpec, ContainerWakeOutcome,
+    CreateComposeStackSpec, GpuPassthroughRecord, HostGpuRecord, ParsedComposeStack,
+    RegisterHostGpuSpec, SleepCheckOutcome,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
 pub use mail::{

@@ -129,6 +129,30 @@ import {
   TenantIsolationResponse,
   TenantIsolationSpec,
 } from '../types/limits_ext';
+import {
+  AtomicProvisionResponse,
+  NodeCapacityProfile,
+  PlacementCandidate,
+  PlacementRecommendResponse,
+  PlacementWeights,
+  ProvisioningTransactionRecord,
+  WorkloadPlacementRecord,
+  WorkloadTransferRecord,
+  WorkloadTransferResponse,
+} from '../types/mobility_ext';
+import {
+  AttachGpuPassthroughRequest,
+  ComposeStackRecord,
+  ContainerSleepPolicyRecord,
+  ContainerWakeOutcome,
+  CreateComposeStackRequest,
+  GpuPassthroughRecord,
+  HostGpuInventoryResponse,
+  HostGpuRecord,
+  RegisterHostGpuRequest,
+  SleepCheckOutcome,
+  UpsertContainerSleepPolicyRequest,
+} from '../types/containers_adv_ext';
 
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
@@ -2953,6 +2977,111 @@ export const api = {
     );
     return response.data.transactions;
   },
+
+  // Sprint 34: Compose Stacks, GPU Passthrough & Idle Container Sleep/Wake
+  listComposeStacks: async (): Promise<ComposeStackRecord[]> => {
+    const response = await apiClient.get<{ stacks: ComposeStackRecord[] }>(
+      '/v1/containers/compose/stacks',
+    );
+    return response.data.stacks;
+  },
+
+  createComposeStack: async (payload: CreateComposeStackRequest): Promise<ComposeStackRecord> => {
+    const response = await apiClient.post<{ stack: ComposeStackRecord }>(
+      '/v1/containers/compose/stacks',
+      payload,
+    );
+    return response.data.stack;
+  },
+
+  deployComposeStack: async (stackId: string): Promise<ComposeStackRecord> => {
+    const response = await apiClient.post<{ stack: ComposeStackRecord }>(
+      `/v1/containers/compose/stacks/${encodeURIComponent(stackId)}/deploy`,
+    );
+    return response.data.stack;
+  },
+
+  stopComposeStack: async (stackId: string): Promise<ComposeStackRecord> => {
+    const response = await apiClient.post<{ stack: ComposeStackRecord }>(
+      `/v1/containers/compose/stacks/${encodeURIComponent(stackId)}/stop`,
+    );
+    return response.data.stack;
+  },
+
+  deleteComposeStack: async (stackId: string): Promise<void> => {
+    await apiClient.delete(`/v1/containers/compose/stacks/${encodeURIComponent(stackId)}`);
+  },
+
+  listHostGpus: async (): Promise<HostGpuInventoryResponse> => {
+    const response = await apiClient.get<HostGpuInventoryResponse>('/v1/containers/gpus');
+    return response.data;
+  },
+
+  registerHostGpu: async (payload: RegisterHostGpuRequest): Promise<HostGpuRecord> => {
+    const response = await apiClient.post<{ gpu: HostGpuRecord }>('/v1/containers/gpus', payload);
+    return response.data.gpu;
+  },
+
+  listGpuAllocations: async (): Promise<GpuPassthroughRecord[]> => {
+    const response = await apiClient.get<{ allocations: GpuPassthroughRecord[] }>(
+      '/v1/containers/gpu-allocations',
+    );
+    return response.data.allocations;
+  },
+
+  attachContainerGpuPassthrough: async (
+    containerId: string,
+    payload: AttachGpuPassthroughRequest,
+  ): Promise<GpuPassthroughRecord> => {
+    const response = await apiClient.post<{ allocation: GpuPassthroughRecord }>(
+      `/v1/containers/${encodeURIComponent(containerId)}/gpu-passthrough`,
+      payload,
+    );
+    return response.data.allocation;
+  },
+
+  detachContainerGpuPassthrough: async (containerId: string): Promise<boolean> => {
+    const response = await apiClient.delete<{ detached: boolean }>(
+      `/v1/containers/${encodeURIComponent(containerId)}/gpu-passthrough`,
+    );
+    return response.data.detached;
+  },
+
+  listSleepPolicies: async (): Promise<ContainerSleepPolicyRecord[]> => {
+    const response = await apiClient.get<{ policies: ContainerSleepPolicyRecord[] }>(
+      '/v1/containers/sleep-policies',
+    );
+    return response.data.policies;
+  },
+
+  upsertContainerSleepPolicy: async (
+    containerId: string,
+    payload: UpsertContainerSleepPolicyRequest,
+  ): Promise<ContainerSleepPolicyRecord> => {
+    const response = await apiClient.put<{ policy: ContainerSleepPolicyRecord }>(
+      `/v1/containers/${encodeURIComponent(containerId)}/sleep-policy`,
+      payload,
+    );
+    return response.data.policy;
+  },
+
+  checkContainerSleep: async (
+    containerId: string,
+    inactiveSecs?: number,
+  ): Promise<SleepCheckOutcome> => {
+    const response = await apiClient.post<SleepCheckOutcome>(
+      `/v1/containers/${encodeURIComponent(containerId)}/sleep-check`,
+      inactiveSecs !== undefined ? { inactive_secs: inactiveSecs } : {},
+    );
+    return response.data;
+  },
+
+  wakeContainer: async (containerId: string): Promise<ContainerWakeOutcome> => {
+    const response = await apiClient.post<ContainerWakeOutcome>(
+      `/v1/containers/${encodeURIComponent(containerId)}/wake`,
+    );
+    return response.data;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -2960,5 +3089,6 @@ export * from '../types/php_ext';
 export * from '../types/cicd_ext';
 export * from '../types/limits_ext';
 export * from '../types/mobility_ext';
+export * from '../types/containers_adv_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';

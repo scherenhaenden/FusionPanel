@@ -6,6 +6,7 @@ mod alerts;
 mod audit_mfa;
 mod backups;
 mod containers;
+mod containers_adv_ext;
 mod cron;
 mod databases;
 mod deployments;
@@ -303,6 +304,7 @@ fn app(state: AppState) -> Router {
         .merge(metrics::routes())
         .merge(cron::routes())
         .merge(containers::routes())
+        .merge(containers_adv_ext::routes())
         .merge(deployments::routes())
         .merge(wordpress::routes())
         .merge(migrations::routes())
