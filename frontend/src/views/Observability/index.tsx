@@ -1,6 +1,7 @@
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ContainerRecord } from '../../api';
+import { Sprint38ObservabilityPanels } from '../../components/Sprint38Panels';
 import { NodeRecord } from '../../types';
 import {
   ConnectorDeliveryRecord,
@@ -711,6 +712,8 @@ export const ObservabilityView: React.FC = () => {
           </button>
         </form>
       </section>
+
+      <Sprint38ObservabilityPanels />
     </div>
   );
 };

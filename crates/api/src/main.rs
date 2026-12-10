@@ -23,6 +23,7 @@ mod compliance_ext;
 mod ha_mig_ext;
 mod limits_ext;
 mod net_db_ext;
+mod otel_ext;
 mod php_ext;
 mod telemetry;
 mod websites;
@@ -324,6 +325,7 @@ fn app(state: AppState) -> Router {
         .merge(limits_ext::routes())
         .merge(compliance_ext::routes())
         .merge(telemetry::routes())
+        .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)

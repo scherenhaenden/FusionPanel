@@ -23,6 +23,7 @@ mod mail;
 mod migrations;
 mod mobility_ext;
 mod net_db_ext;
+mod otel_ext;
 mod php_ext;
 mod security;
 mod telemetry;
@@ -86,6 +87,14 @@ pub use mobility_ext::{
 pub use net_db_ext::{
     is_safe_readonly_sql, DbColumnInfo, DbTableSchema, DnsTemplateRecordSpec, DnsZoneTemplate,
     DnssecKeyRecord, MailDeliveryLog, MailSecurityPolicy,
+};
+pub use otel_ext::{
+    format_traceparent, is_valid_network_scope_kind, is_valid_otel_protocol,
+    is_valid_prom_label_name, is_valid_scope_name, is_valid_span_kind, new_span_id, new_trace_id,
+    parse_traceparent, NetworkTrafficSample, NetworkTrafficStreamResult, NewNetworkTrafficSample,
+    NewOtelSpanSpec, OtelConfigSpec, OtelConfigView, OtelSpanRecord,
+    PrometheusFederationAuthRecord, PrometheusFederationConfigSpec,
+    PrometheusFederationConfigView, SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
 };
 pub use ha_mig_ext::{
     is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,

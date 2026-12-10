@@ -1,5 +1,15 @@
 import { apiClient } from './client';
 import {
+  NetworkTrafficSample,
+  NetworkTrafficScopeKind,
+  NetworkTrafficStreamResponse,
+  OtelExportConfig,
+  OtelProtocol,
+  OtelSpanRecord,
+  PrometheusFederationConfig,
+  PropagateOtelJobResponse,
+} from '../types/otel_ext';
+import {
   AlertDeliveryRecord,
   AlertRuleRecord,
   AlertStateRecord,
@@ -154,19 +164,6 @@ import {
   UpsertContainerSleepPolicyRequest,
 } from '../types/containers_adv_ext';
 
-
-import { apiClient } from './client';
-import type {
-  AtomicProvisionResponse,
-  NodeCapacityProfile,
-  PlacementCandidate,
-  PlacementRecommendResponse,
-  PlacementWeights,
-  ProvisioningTransactionRecord,
-  WorkloadPlacementRecord,
-  WorkloadTransferRecord,
-  WorkloadTransferResponse,
-} from '../types/mobility_ext';
 import type {
   WpAutoUpdateRunRecord,
   WpChecksumRepairRecord,
@@ -3455,6 +3452,105 @@ export const api = {
     );
     return response.data.bundle;
   },
+
+  // Sprint 38: OpenTelemetry OTLP, Prometheus Federation & Live Network Telemetry
+  ingestNetworkTraffic: async (payload: {
+    scope_kind: NetworkTrafficScopeKind;
+    scope_name: string;
+    node_id?: string | null;
+    rx_bytes: number;
+    tx_bytes: number;
+    rx_kbps: number;
+    tx_kbps: number;
+    active_conns: number;
+  }): Promise<NetworkTrafficSample> => {
+    const response = await apiClient.post<{ sample: NetworkTrafficSample }>(
+      '/v1/telemetry/network/ingest',
+      payload,
+    );
+    return response.data.sample;
+  },
+
+  streamNetworkTraffic: async (params?: {
+    since_seq?: number;
+    scope_kind?: NetworkTrafficScopeKind;
+    scope_name?: string;
+    limit?: number;
+  }): Promise<NetworkTrafficStreamResponse> => {
+    const response = await apiClient.get<NetworkTrafficStreamResponse>(
+      '/v1/telemetry/network/stream',
+      { params },
+    );
+    return response.data;
+  },
+
+  getPrometheusFederationConfig: async (): Promise<PrometheusFederationConfig> => {
+    const response = await apiClient.get<{ config: PrometheusFederationConfig }>(
+      '/v1/metrics/prometheus/config',
+    );
+    return response.data.config;
+  },
+
+  updatePrometheusFederationConfig: async (payload: {
+    enabled: boolean;
+    scrape_token?: string;
+    cluster: string;
+    region: string;
+    env: string;
+    extra_labels?: Record<string, string>;
+  }): Promise<PrometheusFederationConfig> => {
+    const response = await apiClient.put<{ config: PrometheusFederationConfig }>(
+      '/v1/metrics/prometheus/config',
+      payload,
+    );
+    return response.data.config;
+  },
+
+  getOtelConfig: async (): Promise<OtelExportConfig> => {
+    const response = await apiClient.get<{ config: OtelExportConfig }>(
+      '/v1/telemetry/otel/config',
+    );
+    return response.data.config;
+  },
+
+  updateOtelConfig: async (payload: {
+    endpoint_url: string;
+    protocol: OtelProtocol;
+    sample_rate: number;
+    enabled: boolean;
+    service_name?: string;
+    headers?: Record<string, string>;
+  }): Promise<OtelExportConfig> => {
+    const response = await apiClient.put<{ config: OtelExportConfig }>(
+      '/v1/telemetry/otel/config',
+      payload,
+    );
+    return response.data.config;
+  },
+
+  listOtelSpans: async (params?: {
+    trace_id?: string;
+    limit?: number;
+  }): Promise<OtelSpanRecord[]> => {
+    const response = await apiClient.get<{ spans: OtelSpanRecord[] }>(
+      '/v1/telemetry/otel/spans',
+      { params },
+    );
+    return response.data.spans;
+  },
+
+  propagateOtelJob: async (payload: {
+    job_kind: string;
+    node_id?: string;
+    traceparent?: string;
+    attributes?: Record<string, string>;
+  }): Promise<PropagateOtelJobResponse> => {
+    const response = await apiClient.post<PropagateOtelJobResponse>(
+      '/v1/telemetry/otel/propagate-job',
+      payload,
+    );
+    return response.data;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3465,5 +3561,6 @@ export * from '../types/mobility_ext';
 export * from '../types/containers_adv_ext';
 export * from '../types/wp_fleet_ext';
 export * from '../types/compliance_ext';
+export * from '../types/otel_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';

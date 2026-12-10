@@ -54,7 +54,7 @@ impl MetricsBuffer {
         samples.push_back(sample);
     }
 
-    fn latest(&self) -> Vec<NodeMetricSample> {
+    pub(super) fn latest(&self) -> Vec<NodeMetricSample> {
         let mut samples = self
             .nodes
             .values()
