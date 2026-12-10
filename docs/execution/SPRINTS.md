@@ -61,6 +61,7 @@ master                                (verified sprint releases only)
 - **Sprints 21–30 Plan (PHP deferred to Priority 20 / Sprint 30):** [SPRINTS_21_30_PLAN.md](SPRINTS_21_30_PLAN.md) · Detailed plans: [Sprint 21](SPRINT_21_PLAN.md) · [Sprint 22](SPRINT_22_PLAN.md) · [Sprint 23](SPRINT_23_PLAN.md) · [Sprint 24](SPRINT_24_PLAN.md)
 - **Sprints 31–40 Plan (Enterprise & GA Closure):** [SPRINTS_31_40_PLAN.md](SPRINTS_31_40_PLAN.md)
 - **Sprints 41–50 Plan (Post-GA `v1.1` → `v2.0` — Real Agent Parity, HA PG & Ecosystem):** [SPRINTS_41_50_PLAN.md](SPRINTS_41_50_PLAN.md)
+- **Sprints 51–70 Plan (Global Cloud Platform `v2.1` → `v3.0`):** [SPRINTS_51_70_PLAN.md](SPRINTS_51_70_PLAN.md)
 
 ---
 
