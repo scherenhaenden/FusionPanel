@@ -6,6 +6,7 @@ use std::path::Path;
 use thiserror::Error;
 use uuid::Uuid;
 
+mod admin_ext;
 mod backups;
 mod containers;
 mod cron;
@@ -22,6 +23,12 @@ mod tls;
 mod websites;
 mod wordpress;
 
+pub use admin_ext::{
+    is_allowed_restricted_ssh_command, is_allowed_systemd_unit, CarePlanRecord,
+    MonthlyClientReportRecord, NewResellerSpec, OsUpdateJobRecord, OsUpdatePackageRecord,
+    ResellerRecord, SshCommandAuditRecord, SystemdActionAuditRecord, SystemdServiceRecord,
+    UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
+};
 pub use backup_destinations::{
     BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination,
     RestoreVerificationRecord, ResticSnapshotRecord,

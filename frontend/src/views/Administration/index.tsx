@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { UserPlus, Shield, Activity, Users, KeyRound, Trash2 } from 'lucide-react';
+import { UserPlus, Shield, Activity, Users, KeyRound, Trash2, Building2, Terminal, FileCode2 } from 'lucide-react';
 import { AdminUserRecord, ApiTokenRecord, AuditLogRecord, api } from '../../api';
+import {
+  IacCareReportsPanel,
+  ResellersWhiteLabelPanel,
+  WebSshSystemdPanel,
+} from '../../components/Sprint28Panels';
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   if (typeof err === 'object' && err !== null && 'response' in err) {
@@ -22,7 +27,9 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export default function AdministrationView() {
-  const [activeTab, setActiveTab] = useState<'operators' | 'tokens' | 'audit'>('operators');
+  const [activeTab, setActiveTab] = useState<
+    'operators' | 'tokens' | 'audit' | 'resellers' | 'host_ops' | 'iac_reports'
+  >('operators');
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [tokens, setTokens] = useState<ApiTokenRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
@@ -202,6 +209,45 @@ export default function AdministrationView() {
               <Activity className="w-4 h-4" /> Audit Logs
             </div>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('resellers')}
+            className={`py-2 px-4 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'resellers'
+                ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4" /> Resellers & Branding
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('host_ops')}
+            className={`py-2 px-4 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'host_ops'
+                ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Terminal className="w-4 h-4" /> Web SSH & Host Ops
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('iac_reports')}
+            className={`py-2 px-4 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'iac_reports'
+                ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <FileCode2 className="w-4 h-4" /> IaC & Care Reports
+            </div>
+          </button>
         </nav>
       </div>
 
@@ -340,6 +386,12 @@ export default function AdministrationView() {
             </table>
           </div>
         </div>
+      ) : activeTab === 'resellers' ? (
+        <ResellersWhiteLabelPanel />
+      ) : activeTab === 'host_ops' ? (
+        <WebSshSystemdPanel />
+      ) : activeTab === 'iac_reports' ? (
+        <IacCareReportsPanel />
       ) : (
         <div className="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
           <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">

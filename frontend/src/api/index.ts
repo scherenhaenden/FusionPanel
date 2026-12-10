@@ -61,6 +61,24 @@ import {
   ReadonlyQueryResponse,
   UpdateMailPolicyRequest,
 } from '../types/net_db_ext';
+import {
+  CarePlanRecord,
+  CreateCarePlanRequest,
+  CreateResellerRequest,
+  IacExportResponse,
+  IacPlanResponse,
+  MonthlyClientReportRecord,
+  OsUpdateJobRecord,
+  OsUpdatePackageRecord,
+  ResellerQuotaCheckResponse,
+  ResellerRecord,
+  SshCommandAuditRecord,
+  SystemdActionAuditRecord,
+  SystemdServiceRecord,
+  UpdateWhiteLabelRequest,
+  WebSshSessionRecord,
+  WhiteLabelProfile,
+} from '../types/admin_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -2076,6 +2094,168 @@ export const api = {
     );
     return response.data.logs ?? [];
   },
+
+  listResellers: async (): Promise<ResellerRecord[]> => {
+    const response = await apiClient.get<{ resellers: ResellerRecord[] }>('/v1/admin/resellers');
+    return response.data.resellers ?? [];
+  },
+
+  createReseller: async (payload: CreateResellerRequest): Promise<ResellerRecord> => {
+    const response = await apiClient.post<{ reseller: ResellerRecord }>('/v1/admin/resellers', payload);
+    return response.data.reseller;
+  },
+
+  deleteReseller: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/admin/resellers/${encodeURIComponent(id)}`);
+  },
+
+  checkResellerQuota: async (
+    id: string,
+    payload: { sites?: number; databases?: number; disk_gb?: number; bandwidth_gb?: number },
+  ): Promise<ResellerQuotaCheckResponse> => {
+    const response = await apiClient.post<ResellerQuotaCheckResponse>(
+      `/v1/admin/resellers/${encodeURIComponent(id)}/quota-check`,
+      payload,
+    );
+    return response.data;
+  },
+
+  getWhiteLabelProfile: async (resellerId?: string): Promise<WhiteLabelProfile> => {
+    const qs = resellerId ? `?reseller_id=${encodeURIComponent(resellerId)}` : '';
+    const response = await apiClient.get<{ profile: WhiteLabelProfile }>(`/v1/admin/whitelabel${qs}`);
+    return response.data.profile;
+  },
+
+  updateWhiteLabelProfile: async (payload: UpdateWhiteLabelRequest): Promise<WhiteLabelProfile> => {
+    const response = await apiClient.put<{ profile: WhiteLabelProfile }>('/v1/admin/whitelabel', payload);
+    return response.data.profile;
+  },
+
+  listSshSessions: async (): Promise<WebSshSessionRecord[]> => {
+    const response = await apiClient.get<{ sessions: WebSshSessionRecord[] }>('/v1/admin/ssh/sessions');
+    return response.data.sessions ?? [];
+  },
+
+  createSshSession: async (payload: {
+    target_host: string;
+    target_user: string;
+    jail_root?: string;
+  }): Promise<WebSshSessionRecord> => {
+    const response = await apiClient.post<{ session: WebSshSessionRecord }>('/v1/admin/ssh/sessions', payload);
+    return response.data.session;
+  },
+
+  execSshCommand: async (
+    sessionId: string,
+    command: string,
+  ): Promise<{ audit: SshCommandAuditRecord; output: string }> => {
+    const response = await apiClient.post<{ audit: SshCommandAuditRecord; output: string }>(
+      `/v1/admin/ssh/sessions/${encodeURIComponent(sessionId)}/exec`,
+      { command },
+    );
+    return response.data;
+  },
+
+  closeSshSession: async (sessionId: string): Promise<WebSshSessionRecord> => {
+    const response = await apiClient.post<{ session: WebSshSessionRecord }>(
+      `/v1/admin/ssh/sessions/${encodeURIComponent(sessionId)}/close`,
+      {},
+    );
+    return response.data.session;
+  },
+
+  listSshAudit: async (sessionId: string): Promise<SshCommandAuditRecord[]> => {
+    const response = await apiClient.get<{ commands: SshCommandAuditRecord[] }>(
+      `/v1/admin/ssh/sessions/${encodeURIComponent(sessionId)}/audit`,
+    );
+    return response.data.commands ?? [];
+  },
+
+  listSystemdServices: async (): Promise<{
+    services: SystemdServiceRecord[];
+    audit: SystemdActionAuditRecord[];
+  }> => {
+    const response = await apiClient.get<{
+      services: SystemdServiceRecord[];
+      audit: SystemdActionAuditRecord[];
+    }>('/v1/admin/systemd/services');
+    return response.data;
+  },
+
+  runSystemdAction: async (
+    unit: string,
+    action: 'start' | 'stop' | 'restart' | 'reload',
+  ): Promise<{ service: SystemdServiceRecord; audit: SystemdActionAuditRecord }> => {
+    const response = await apiClient.post<{
+      service: SystemdServiceRecord;
+      audit: SystemdActionAuditRecord;
+    }>(`/v1/admin/systemd/services/${encodeURIComponent(unit)}/action`, { action });
+    return response.data;
+  },
+
+  listOsUpdates: async (): Promise<{
+    packages: OsUpdatePackageRecord[];
+    jobs: OsUpdateJobRecord[];
+  }> => {
+    const response = await apiClient.get<{
+      packages: OsUpdatePackageRecord[];
+      jobs: OsUpdateJobRecord[];
+    }>('/v1/admin/os-updates');
+    return response.data;
+  },
+
+  runOsUpdates: async (
+    mode: 'dry_run' | 'apply',
+    securityOnly: boolean,
+  ): Promise<{ job: OsUpdateJobRecord; packages: OsUpdatePackageRecord[] }> => {
+    const response = await apiClient.post<{
+      job: OsUpdateJobRecord;
+      packages: OsUpdatePackageRecord[];
+    }>('/v1/admin/os-updates/run', { mode, security_only: securityOnly });
+    return response.data;
+  },
+
+  exportIac: async (format: 'hcl' | 'json' = 'hcl'): Promise<IacExportResponse> => {
+    const response = await apiClient.get<IacExportResponse>(`/v1/admin/iac/export?format=${format}`);
+    return response.data;
+  },
+
+  planIac: async (format: 'hcl' | 'json', content: string): Promise<IacPlanResponse> => {
+    const response = await apiClient.post<IacPlanResponse>('/v1/admin/iac/plan', { format, content });
+    return response.data;
+  },
+
+  listCarePlans: async (): Promise<CarePlanRecord[]> => {
+    const response = await apiClient.get<{ care_plans: CarePlanRecord[] }>('/v1/admin/care-plans');
+    return response.data.care_plans ?? [];
+  },
+
+  createCarePlan: async (payload: CreateCarePlanRequest): Promise<CarePlanRecord> => {
+    const response = await apiClient.post<{ care_plan: CarePlanRecord }>('/v1/admin/care-plans', payload);
+    return response.data.care_plan;
+  },
+
+  deleteCarePlan: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/admin/care-plans/${encodeURIComponent(id)}`);
+  },
+
+  listMonthlyReports: async (): Promise<MonthlyClientReportRecord[]> => {
+    const response = await apiClient.get<{ reports: MonthlyClientReportRecord[] }>('/v1/admin/reports');
+    return response.data.reports ?? [];
+  },
+
+  generateMonthlyReport: async (payload: {
+    care_plan_id?: string | null;
+    client_name: string;
+    period_month: string;
+  }): Promise<MonthlyClientReportRecord> => {
+    const response = await apiClient.post<{ report: MonthlyClientReportRecord }>(
+      '/v1/admin/reports/generate',
+      payload,
+    );
+    return response.data.report;
+  },
 };
 
+export * from '../types/admin_ext';
 export * from './client';

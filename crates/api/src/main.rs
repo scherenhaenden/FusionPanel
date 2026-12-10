@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod admin;
+mod admin_ext;
 mod alerts;
 mod audit_mfa;
 mod backups;
@@ -305,6 +306,7 @@ fn app(state: AppState) -> Router {
         .merge(alerts::routes())
         .merge(backup_ext::routes())
         .merge(net_db_ext::routes())
+        .merge(admin_ext::routes())
         .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)
