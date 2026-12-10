@@ -11,6 +11,7 @@ import { JobRecord } from '../../types';
 import { CreateSiteModal } from './CreateSiteModal';
 import { SiteDetail } from './SiteDetail';
 import { SiteList } from './SiteList';
+import { PhpSitePoolsPanel } from '../../components/Sprint30Panels';
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -481,6 +482,8 @@ export const WebsitesView: React.FC = () => {
         onClose={() => setIsCreateModalOpen(false)}
         onSubmit={handleCreateSite}
       />
+
+      <PhpSitePoolsPanel sites={sites} />
     </main>
   );
 };
