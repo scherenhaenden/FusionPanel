@@ -23,6 +23,7 @@ import {
   MAX_CONTAINER_LOG_LINES,
 } from '../../api';
 import { ContainerAutoscalingPanel } from '../../components/Sprint29Panels';
+import { ContainerAdvancedExtPanel } from '../../components/Sprint34Panels';
 
 const READ_ONLY_ROLES = new Set(['viewer', 'readonly', 'read_only', 'auditor']);
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
@@ -856,6 +857,7 @@ export default function ContainersView() {
       )}
 
       <ContainerAutoscalingPanel containers={containers} />
+      <ContainerAdvancedExtPanel containers={containers} />
     </div>
   );
 }
