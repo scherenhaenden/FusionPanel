@@ -207,6 +207,14 @@ import {
   TerraformPlanResult,
   TerraformStateResponse,
 } from '../types/contracts_ext';
+import {
+  GaDrDrillRecord,
+  GaReadinessAuditRecord,
+  GaSecuritySweepRecord,
+  GaSignoffRecord,
+  GaSoakBenchmarkRecord,
+  GaStatusSummary,
+} from '../types/ga_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -3692,6 +3700,50 @@ export const api = {
     );
     return response.data;
   },
+
+  // Sprint 40: Enterprise GA Qualification, Multi-Region DR Drill & 162-Feature Closure
+  getGaStatus: async (): Promise<GaStatusSummary> => {
+    const response = await apiClient.get<GaStatusSummary>('/v1/ga/status');
+    return response.data;
+  },
+
+  runGaSoakBenchmark: async (payload?: {
+    tenant_count?: number;
+    ops_per_tenant?: number;
+    p95_slo_ms?: number;
+    p99_slo_ms?: number;
+  }): Promise<GaSoakBenchmarkRecord> => {
+    const response = await apiClient.post<GaSoakBenchmarkRecord>(
+      '/v1/ga/soak-benchmark',
+      payload || {},
+    );
+    return response.data;
+  },
+
+  runGaDrDrill: async (payload?: {
+    source_region?: string;
+    target_region?: string;
+    target_node_count?: number;
+    backup_manifest_sha256?: string;
+  }): Promise<GaDrDrillRecord> => {
+    const response = await apiClient.post<GaDrDrillRecord>('/v1/ga/dr-drill', payload || {});
+    return response.data;
+  },
+
+  runGaSecuritySweep: async (): Promise<GaSecuritySweepRecord> => {
+    const response = await apiClient.post<GaSecuritySweepRecord>('/v1/ga/security-sweep');
+    return response.data;
+  },
+
+  getGaReadinessAudit: async (): Promise<GaReadinessAuditRecord> => {
+    const response = await apiClient.get<GaReadinessAuditRecord>('/v1/ga/readiness-audit');
+    return response.data;
+  },
+
+  recordGaSignoff: async (payload?: { notes?: string }): Promise<GaSignoffRecord> => {
+    const response = await apiClient.post<GaSignoffRecord>('/v1/ga/signoff', payload || {});
+    return response.data;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3707,3 +3759,4 @@ export * from '../types/ha_mig_ext';
 export * from '../types/cloudpanel_ext';
 export * from '../types/otel_ext';
 export * from '../types/contracts_ext';
+export * from '../types/ga_ext';

@@ -18,6 +18,7 @@ mod cron;
 mod databases;
 mod deployments;
 mod dns;
+mod ga_ext;
 mod backup_destinations;
 mod ha_mig_ext;
 mod limits_ext;
@@ -89,6 +90,12 @@ pub use contracts_ext::{
     SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
+pub use ga_ext::{
+    evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
+    GaReadinessAuditRecord, GaSecuritySweepRecord, GaSignoffRecord, GaSignoffSpec,
+    GaSoakBenchmarkRecord, GaStatusSummary, RunDrDrillSpec, RunSoakBenchmarkSpec,
+    SecuritySweepCheck, CATALOG_TOTAL_FEATURES, GA_RELEASE_VERSION,
+};
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
     MailOperationReservation, MailResourceState, MailboxRecord,
@@ -238,6 +245,8 @@ pub enum StoreError {
     MailConflict(String),
     #[error("Mail operation is still in progress")]
     MailOperationInProgress,
+    #[error("GA qualification gate blocked: {0}")]
+    GaGateBlocked(String),
 }
 
 pub struct ControlStore {
@@ -1005,6 +1014,66 @@ impl ControlStore {
             )?;
             tx.pragma_update(None, "user_version", 19)?;
         }
+        if user_version < 20 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS ga_soak_benchmarks (
+                    id TEXT PRIMARY KEY,
+                    tenant_count INTEGER NOT NULL,
+                    ops_total INTEGER NOT NULL,
+                    websites_ops INTEGER NOT NULL,
+                    databases_ops INTEGER NOT NULL,
+                    containers_ops INTEGER NOT NULL,
+                    telemetry_ops INTEGER NOT NULL,
+                    p95_ms REAL NOT NULL,
+                    p99_ms REAL NOT NULL,
+                    error_rate_pct REAL NOT NULL,
+                    slo_passed INTEGER NOT NULL,
+                    executed_by TEXT NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ga_dr_drills (
+                    id TEXT PRIMARY KEY,
+                    source_region TEXT NOT NULL,
+                    target_region TEXT NOT NULL,
+                    backup_manifest_sha256 TEXT NOT NULL,
+                    restored_nodes INTEGER NOT NULL,
+                    promoted_leader_id TEXT NOT NULL,
+                    zero_data_loss INTEGER NOT NULL,
+                    post_dr_healthy INTEGER NOT NULL,
+                    rto_seconds REAL NOT NULL,
+                    rpo_seconds REAL NOT NULL,
+                    passed INTEGER NOT NULL,
+                    steps_json TEXT NOT NULL,
+                    executed_by TEXT NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ga_security_sweeps (
+                    id TEXT PRIMARY KEY,
+                    checks_json TEXT NOT NULL,
+                    passed_count INTEGER NOT NULL,
+                    total_count INTEGER NOT NULL,
+                    all_passed INTEGER NOT NULL,
+                    executed_by TEXT NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ga_signoffs (
+                    id TEXT PRIMARY KEY,
+                    release_version TEXT NOT NULL,
+                    soak_benchmark_id TEXT NOT NULL,
+                    dr_drill_id TEXT NOT NULL,
+                    security_sweep_id TEXT NOT NULL,
+                    catalog_total_features INTEGER NOT NULL,
+                    catalog_closed_features INTEGER NOT NULL,
+                    catalog_closure_pct REAL NOT NULL,
+                    signed_off_by TEXT NOT NULL,
+                    notes TEXT NOT NULL,
+                    signed_off_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 20)?;
+        }
 
         tx.commit()?;
         Ok(())
@@ -1720,7 +1789,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 19);
+            assert_eq!(user_version, 20);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1780,7 +1849,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 19);
+        assert_eq!(user_version, 20);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

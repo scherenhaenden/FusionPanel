@@ -4,6 +4,8 @@ Planning checkpoint · 7 December 2026 · Europe/Berlin
 
 This plan extends the [Sprints 21–30 delivery plan](SPRINTS_21_30_PLAN.md) and [roadmap](SPRINTS.md) to complete all remaining capabilities in the [readiness catalog](READINESS_CATALOG_2026-11-17.md) (`DEP`, `WP`, `NODE`, `HOST`, `CTR`, `SEC`, `MIG`, `OBS`, `ADM`, `DB`) and qualify FusionPanel for Enterprise General Availability (GA).
 
+> **Status Update (10 December 2026):** Sprints 31–40 are **DONE** on `master`, with all 162 readiness catalog features closed across `C/I/E/X` gates (100%) and Enterprise GA `1.0.0` qualification gates (soak benchmark, multi-region DR drill, security regression sweep, and GA sign-off) verified.
+
 > **Priority & Scope Directive:** Sprints 31–40 assume core infrastructure, security, observability, backups, multi-node, and migrations (Sprints 1–29) are landed. Legacy PHP management (`HOST-01`, `HOST-05`, `DB-07`) remains isolated in Sprint 30 (Priority 20) and never blocks Sprints 31–40.
 
 ---

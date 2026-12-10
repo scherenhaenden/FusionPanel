@@ -13,6 +13,7 @@ mod databases;
 mod deployments;
 mod dns;
 mod files;
+mod ga_ext;
 mod mail;
 mod metrics;
 mod migrations;
@@ -328,6 +329,7 @@ fn app(state: AppState) -> Router {
         .merge(limits_ext::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
+        .merge(ga_ext::routes())
         .merge(telemetry::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
