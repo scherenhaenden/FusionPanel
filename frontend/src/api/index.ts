@@ -101,6 +101,19 @@ import {
   PhpPoolResponse,
   PhpVersionInfo,
 } from '../types/php_ext';
+import {
+  CicdArtifactRecord,
+  CicdBuildLanguage,
+  CicdBuildRecord,
+  CicdBuildSystem,
+  CicdDeployWindowRecord,
+  CicdEnvironment,
+  CicdGitTargetRecord,
+  CicdOidcBindingRecord,
+  CicdPreviewRecord,
+  CicdPromotionRecord,
+  CreateCicdGitTargetRequest,
+} from '../types/cicd_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -2525,9 +2538,184 @@ export const api = {
     }>(`/v1/containers/${encodeURIComponent(containerId)}/autoscale/evaluate`, payload);
     return response.data;
   },
+
+  // Sprint 31: Git-native CI/CD, previews, deploy windows, two-person approvals & OIDC artifacts
+  listCicdTargets: async (): Promise<CicdGitTargetRecord[]> => {
+    const response = await apiClient.get<{ targets: CicdGitTargetRecord[] }>('/v1/cicd/targets');
+    return response.data.targets ?? [];
+  },
+
+  createCicdTarget: async (payload: CreateCicdGitTargetRequest): Promise<CicdGitTargetRecord> => {
+    const response = await apiClient.post<{ target: CicdGitTargetRecord }>('/v1/cicd/targets', payload);
+    return response.data.target;
+  },
+
+  deleteCicdTarget: async (targetId: string): Promise<{ deleted: boolean }> => {
+    const response = await apiClient.delete<{ deleted: boolean }>(
+      `/v1/cicd/targets/${encodeURIComponent(targetId)}`,
+    );
+    return response.data;
+  },
+
+  listCicdBuilds: async (targetId?: string): Promise<CicdBuildRecord[]> => {
+    const qs = targetId ? `?target_id=${encodeURIComponent(targetId)}` : '';
+    const response = await apiClient.get<{ builds: CicdBuildRecord[] }>(`/v1/cicd/builds${qs}`);
+    return response.data.builds ?? [];
+  },
+
+  triggerCicdBuild: async (
+    targetId: string,
+    payload: {
+      commit_sha: string;
+      branch?: string;
+      build_system?: CicdBuildSystem;
+      language?: CicdBuildLanguage;
+      fail_phase?: string;
+    },
+  ): Promise<CicdBuildRecord> => {
+    const response = await apiClient.post<{ build: CicdBuildRecord }>(
+      `/v1/cicd/targets/${encodeURIComponent(targetId)}/builds`,
+      payload,
+    );
+    return response.data.build;
+  },
+
+  listCicdPreviews: async (): Promise<CicdPreviewRecord[]> => {
+    const response = await apiClient.get<{ previews: CicdPreviewRecord[] }>('/v1/cicd/previews');
+    return response.data.previews ?? [];
+  },
+
+  createCicdPreview: async (payload: {
+    target_id: string;
+    build_id: string;
+    pr_number?: number;
+    ttl_hours?: number;
+  }): Promise<CicdPreviewRecord> => {
+    const response = await apiClient.post<{ preview: CicdPreviewRecord }>('/v1/cicd/previews', payload);
+    return response.data.preview;
+  },
+
+  cleanupCicdPreview: async (previewId: string): Promise<CicdPreviewRecord> => {
+    const response = await apiClient.delete<{ preview: CicdPreviewRecord }>(
+      `/v1/cicd/previews/${encodeURIComponent(previewId)}`,
+    );
+    return response.data.preview;
+  },
+
+  cleanupExpiredCicdPreviews: async (): Promise<{ cleaned_up: number }> => {
+    const response = await apiClient.post<{ cleaned_up: number }>('/v1/cicd/previews/cleanup', {});
+    return response.data;
+  },
+
+  listCicdWindows: async (): Promise<CicdDeployWindowRecord[]> => {
+    const response = await apiClient.get<{ windows: CicdDeployWindowRecord[] }>('/v1/cicd/windows');
+    return response.data.windows ?? [];
+  },
+
+  createCicdWindow: async (payload: {
+    target_id?: string;
+    name: string;
+    environment: CicdEnvironment;
+    window_start: string;
+    window_end: string;
+    enabled?: boolean;
+  }): Promise<CicdDeployWindowRecord> => {
+    const response = await apiClient.post<{ window: CicdDeployWindowRecord }>('/v1/cicd/windows', payload);
+    return response.data.window;
+  },
+
+  deleteCicdWindow: async (windowId: string): Promise<{ deleted: boolean }> => {
+    const response = await apiClient.delete<{ deleted: boolean }>(
+      `/v1/cicd/windows/${encodeURIComponent(windowId)}`,
+    );
+    return response.data;
+  },
+
+  listCicdPromotions: async (): Promise<CicdPromotionRecord[]> => {
+    const response = await apiClient.get<{ promotions: CicdPromotionRecord[] }>('/v1/cicd/promotions');
+    return response.data.promotions ?? [];
+  },
+
+  requestCicdPromotion: async (payload: {
+    target_id: string;
+    build_id: string;
+    preview_id?: string;
+    target_environment: CicdEnvironment;
+    window_id?: string;
+    requested_by?: string;
+  }): Promise<CicdPromotionRecord> => {
+    const response = await apiClient.post<{ promotion: CicdPromotionRecord }>('/v1/cicd/promotions', payload);
+    return response.data.promotion;
+  },
+
+  approveCicdPromotion: async (promotionId: string, approver?: string): Promise<CicdPromotionRecord> => {
+    const response = await apiClient.post<{ promotion: CicdPromotionRecord }>(
+      `/v1/cicd/promotions/${encodeURIComponent(promotionId)}/approve`,
+      approver ? { approver } : {},
+    );
+    return response.data.promotion;
+  },
+
+  rejectCicdPromotion: async (
+    promotionId: string,
+    payload?: { reviewer?: string; reason?: string },
+  ): Promise<CicdPromotionRecord> => {
+    const response = await apiClient.post<{ promotion: CicdPromotionRecord }>(
+      `/v1/cicd/promotions/${encodeURIComponent(promotionId)}/reject`,
+      payload ?? {},
+    );
+    return response.data.promotion;
+  },
+
+  listCicdOidcBindings: async (): Promise<CicdOidcBindingRecord[]> => {
+    const response = await apiClient.get<{ bindings: CicdOidcBindingRecord[] }>('/v1/cicd/oidc/bindings');
+    return response.data.bindings ?? [];
+  },
+
+  createCicdOidcBinding: async (payload: {
+    target_id?: string;
+    repo: string;
+    branch: string;
+    oidc_subject: string;
+    issuer?: string;
+  }): Promise<CicdOidcBindingRecord> => {
+    const response = await apiClient.post<{ binding: CicdOidcBindingRecord }>(
+      '/v1/cicd/oidc/bindings',
+      payload,
+    );
+    return response.data.binding;
+  },
+
+  deleteCicdOidcBinding: async (bindingId: string): Promise<{ deleted: boolean }> => {
+    const response = await apiClient.delete<{ deleted: boolean }>(
+      `/v1/cicd/oidc/bindings/${encodeURIComponent(bindingId)}`,
+    );
+    return response.data;
+  },
+
+  listCicdOidcArtifacts: async (): Promise<CicdArtifactRecord[]> => {
+    const response = await apiClient.get<{ artifacts: CicdArtifactRecord[] }>('/v1/cicd/oidc/artifacts');
+    return response.data.artifacts ?? [];
+  },
+
+  registerCicdOidcArtifact: async (payload: {
+    repo: string;
+    branch: string;
+    oidc_subject: string;
+    artifact_name: string;
+    digest: string;
+    workflow_run_id: string;
+  }): Promise<CicdArtifactRecord> => {
+    const response = await apiClient.post<{ artifact: CicdArtifactRecord }>(
+      '/v1/cicd/oidc/artifacts',
+      payload,
+    );
+    return response.data.artifact;
+  },
 };
 
 export * from '../types/admin_ext';
 export * from '../types/php_ext';
+export * from '../types/cicd_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';

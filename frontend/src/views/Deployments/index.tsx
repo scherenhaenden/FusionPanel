@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Rocket, RotateCcw, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
+import { Sprint31CicdPanels } from '../../components/Sprint31Panels';
 import type {
   DeploymentProjectRecord,
   DeploymentRevisionRecord,
@@ -482,6 +483,7 @@ export default function DeploymentsView() {
           </div>
         </div>
       )}
+      {!deniedMessage && <Sprint31CicdPanels />}
     </div>
   );
 }

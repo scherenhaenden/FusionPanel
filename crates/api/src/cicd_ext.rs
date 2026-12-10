@@ -1,0 +1,1651 @@
+#![forbid(unsafe_code)]
+
+//! Sprint 31 API: Git-native CI/CD targets & signed webhooks,
+//! Nixpacks/Buildpacks multi-language builds & failure diagnostics,
+//! ephemeral preview environments, staging/production promotions,
+//! scheduled deployment windows, two-person approval gates, and
+//! GitHub Actions OIDC trust bindings & artifact digests.
+
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use chrono::{DateTime, Duration, Utc};
+use fusionpanel_control_store::{
+    is_supported_build_language, is_supported_build_system, simulate_build_execution,
+    NewCicdGitTargetSpec, StoreError,
+};
+use identity::Permission;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+use super::{
+    node_jobs,
+    websites::{require_website_permission, website_authorization_context, WebsiteAuthorizationContext},
+    AppState, ErrorDetail, ErrorResponse,
+};
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        // DEP-01 & DEP-02: Git targets & signed webhooks
+        .route("/v1/cicd/targets", get(list_targets).post(create_target))
+        .route("/v1/cicd/targets/{id}", delete(delete_target))
+        .route("/v1/cicd/webhooks/{id}", post(receive_webhook))
+        // DEP-03 & DEP-11: Builds & failure diagnostics
+        .route("/v1/cicd/builds", get(list_builds))
+        .route("/v1/cicd/targets/{id}/builds", post(trigger_build))
+        .route("/v1/cicd/builds/{id}", get(get_build))
+        // DEP-05: Ephemeral preview environments
+        .route("/v1/cicd/previews", get(list_previews).post(create_preview))
+        .route("/v1/cicd/previews/cleanup", post(cleanup_expired_previews))
+        .route("/v1/cicd/previews/{id}", delete(cleanup_preview))
+        // DEP-08: Scheduled deployment windows
+        .route("/v1/cicd/windows", get(list_windows).post(create_window))
+        .route("/v1/cicd/windows/{id}", delete(delete_window))
+        // DEP-06 & DEP-09: Promotions & two-person approval gates
+        .route(
+            "/v1/cicd/promotions",
+            get(list_promotions).post(request_promotion),
+        )
+        .route("/v1/cicd/promotions/{id}/approve", post(approve_promotion))
+        .route("/v1/cicd/promotions/{id}/reject", post(reject_promotion))
+        // DEP-12: GitHub Actions OIDC bindings & artifact digests
+        .route(
+            "/v1/cicd/oidc/bindings",
+            get(list_oidc_bindings).post(create_oidc_binding),
+        )
+        .route("/v1/cicd/oidc/bindings/{id}", delete(delete_oidc_binding))
+        .route(
+            "/v1/cicd/oidc/artifacts",
+            get(list_oidc_artifacts).post(register_oidc_artifact),
+        )
+}
+
+fn bad_request(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "bad_request",
+            message,
+        },
+    }
+}
+
+fn not_found(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "not_found",
+            message,
+        },
+    }
+}
+
+fn unauthorized(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "unauthorized",
+            message,
+        },
+    }
+}
+
+fn forbidden(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "forbidden",
+            message,
+        },
+    }
+}
+
+fn conflict(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "conflict",
+            message,
+        },
+    }
+}
+
+fn map_store_err(_err: StoreError) -> ErrorResponse {
+    node_jobs::internal_error()
+}
+
+fn parse_uuid(raw: &str) -> Result<Uuid, ErrorResponse> {
+    Uuid::parse_str(raw.trim()).map_err(|_| bad_request("Invalid UUID"))
+}
+
+fn resolve_operator(
+    context: &WebsiteAuthorizationContext,
+    headers: &HeaderMap,
+    body_operator: Option<&str>,
+) -> String {
+    if let Some(uid) = &context.user_id {
+        return uid.to_string();
+    }
+    if let Some(op) = body_operator.map(str::trim).filter(|s| !s.is_empty()) {
+        return op.to_string();
+    }
+    if let Some(hdr) = headers
+        .get("x-operator-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return hdr.to_string();
+    }
+    "admin".to_string()
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut k_pad = [0u8; 64];
+    if key.len() > 64 {
+        let mut hasher = Sha256::new();
+        hasher.update(key);
+        let digest = hasher.finalize();
+        k_pad[..32].copy_from_slice(&digest);
+    } else {
+        k_pad[..key.len()].copy_from_slice(key);
+    }
+
+    let mut i_key_pad = [0x36u8; 64];
+    let mut o_key_pad = [0x5cu8; 64];
+    for i in 0..64 {
+        i_key_pad[i] ^= k_pad[i];
+        o_key_pad[i] ^= k_pad[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(i_key_pad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(o_key_pad);
+    outer.update(inner_hash);
+    let result = outer.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&result);
+    out
+}
+
+fn verify_github_signature(secret: &str, body: &[u8], header_val: &str) -> bool {
+    let Some(hex_sig) = header_val.strip_prefix("sha256=") else {
+        return false;
+    };
+    let Ok(provided) = hex::decode(hex_sig.trim()) else {
+        return false;
+    };
+    if provided.len() != 32 {
+        return false;
+    }
+    let expected = hmac_sha256(secret.as_bytes(), body);
+    bool::from(expected.ct_eq(&provided))
+}
+
+fn valid_sha256_digest(digest: &str) -> bool {
+    let Some(hex_part) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex_part.len() == 64 && hex_part.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// ---------------------------------------------------------------------------
+// DEP-01 & DEP-02: Git Targets & Signed Webhook Receivers
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateGitTargetRequest {
+    #[serde(default)]
+    project_id: Option<Uuid>,
+    name: String,
+    repo_url: String,
+    #[serde(default = "default_main_branch")]
+    branch: String,
+    #[serde(default = "default_provider")]
+    provider: String,
+    #[serde(default = "default_build_system")]
+    build_system: String,
+    #[serde(default = "default_language")]
+    language: String,
+    domain: String,
+    webhook_secret: String,
+    #[serde(default = "default_true")]
+    auto_deploy: bool,
+}
+
+fn default_main_branch() -> String {
+    "main".to_string()
+}
+
+fn default_provider() -> String {
+    "github".to_string()
+}
+
+fn default_build_system() -> String {
+    "nixpacks".to_string()
+}
+
+fn default_language() -> String {
+    "nodejs".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn list_targets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let targets = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_git_targets(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "targets": targets })))
+}
+
+async fn create_target(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateGitTargetRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+
+    let name = req.name.trim().to_string();
+    let repo_url = req.repo_url.trim().to_string();
+    let branch = req.branch.trim().to_string();
+    let provider = req.provider.trim().to_lowercase();
+    let build_system = req.build_system.trim().to_lowercase();
+    let language = req.language.trim().to_lowercase();
+    let domain = req.domain.trim().to_lowercase();
+    let webhook_secret = req.webhook_secret.trim().to_string();
+
+    if name.is_empty() || repo_url.is_empty() || branch.is_empty() || domain.is_empty() {
+        return Err(bad_request(
+            "name, repo_url, branch, and domain are required",
+        ));
+    }
+    if !(repo_url.starts_with("https://")
+        || repo_url.starts_with("http://")
+        || repo_url.starts_with("git@"))
+    {
+        return Err(bad_request(
+            "repo_url must start with https://, http://, or git@",
+        ));
+    }
+    if !matches!(
+        provider.as_str(),
+        "github" | "gitlab" | "gitea" | "git_push"
+    ) {
+        return Err(bad_request(
+            "provider must be one of github, gitlab, gitea, git_push",
+        ));
+    }
+    if !is_supported_build_system(&build_system) {
+        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+    }
+    if !is_supported_build_language(&language) {
+        return Err(bad_request(
+            "language must be one of nodejs, python, rust, go, static",
+        ));
+    }
+    if webhook_secret.len() < 8 {
+        return Err(bad_request(
+            "webhook_secret must be at least 8 characters",
+        ));
+    }
+
+    let spec = NewCicdGitTargetSpec {
+        project_id: req.project_id,
+        name,
+        repo_url,
+        branch,
+        provider,
+        build_system,
+        language,
+        domain,
+        webhook_secret,
+        auto_deploy: req.auto_deploy,
+    };
+    let now = Utc::now().to_rfc3339();
+    let target = state
+        .control_store
+        .lock()
+        .await
+        .create_cicd_git_target(context.tenant_id.to_uuid(), &spec, &now)
+        .map_err(map_store_err)?;
+    Ok((StatusCode::CREATED, Json(json!({ "target": target }))))
+}
+
+async fn delete_target(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let target_id = parse_uuid(&id)?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_cicd_git_target(context.tenant_id.to_uuid(), target_id)
+        .map_err(map_store_err)?;
+    if !deleted {
+        return Err(not_found("Git target not found"));
+    }
+    Ok(Json(json!({ "deleted": true })))
+}
+
+#[derive(Deserialize)]
+struct WebhookPayload {
+    #[serde(default)]
+    commit_sha: Option<String>,
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    r#ref: Option<String>,
+    #[serde(default)]
+    pr_number: Option<u32>,
+    #[serde(default)]
+    create_preview: bool,
+    #[serde(default)]
+    fail_phase: Option<String>,
+}
+
+async fn receive_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let target_id = parse_uuid(&id)?;
+    let sig_header = headers
+        .get("x-hub-signature-256")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| unauthorized("Missing X-Hub-Signature-256 header"))?;
+
+    let (target, secret) = {
+        let store = state.control_store.lock().await;
+        store
+            .get_cicd_git_target_with_secret(target_id)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Git target not found"))?
+    };
+
+    if !verify_github_signature(&secret, &body, sig_header) {
+        return Err(unauthorized("Invalid X-Hub-Signature-256 signature"));
+    }
+
+    let payload: WebhookPayload = serde_json::from_slice(&body)
+        .map_err(|_| bad_request("Invalid webhook JSON payload"))?;
+    let commit_sha = payload
+        .commit_sha
+        .or(payload.after)
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 7)
+        .ok_or_else(|| bad_request("commit_sha (or after) must be at least 7 characters"))?;
+    let branch = payload
+        .branch
+        .or_else(|| {
+            payload
+                .r#ref
+                .map(|r| r.trim_start_matches("refs/heads/").to_string())
+        })
+        .unwrap_or_else(|| target.branch.clone());
+
+    let outcome = simulate_build_execution(
+        &target.name,
+        &target.build_system,
+        &target.language,
+        &commit_sha,
+        payload.fail_phase.as_deref(),
+    );
+    let now = Utc::now();
+    let now_str = now.to_rfc3339();
+
+    let store = state.control_store.lock().await;
+    let build = store
+        .record_cicd_build(
+            target.tenant_id,
+            target.id,
+            &commit_sha,
+            &branch,
+            &target.build_system,
+            &target.language,
+            "webhook",
+            &outcome,
+            &now_str,
+        )
+        .map_err(map_store_err)?;
+
+    let preview = if build.status == "succeeded" && (payload.pr_number.is_some() || payload.create_preview) {
+        let expires_at = (now + Duration::hours(24)).to_rfc3339();
+        Some(
+            store
+                .create_cicd_preview(
+                    target.tenant_id,
+                    target.id,
+                    build.id,
+                    &commit_sha,
+                    &target.domain,
+                    payload.pr_number,
+                    24,
+                    &expires_at,
+                    &now_str,
+                )
+                .map_err(map_store_err)?,
+        )
+    } else {
+        None
+    };
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "accepted": true,
+            "build": build,
+            "preview": preview,
+        })),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// DEP-03 & DEP-11: Multi-Language Builds & Failure Diagnostics
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Default)]
+struct ListBuildsQuery {
+    #[serde(default)]
+    target_id: Option<String>,
+}
+
+async fn list_builds(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListBuildsQuery>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let target_id = query.target_id.as_deref().map(parse_uuid).transpose()?;
+    let builds = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_builds(context.tenant_id.to_uuid(), target_id)
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "builds": builds })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerBuildRequest {
+    commit_sha: String,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    build_system: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    fail_phase: Option<String>,
+}
+
+async fn trigger_build(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<TriggerBuildRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    let target_id = parse_uuid(&id)?;
+    let tenant_id = context.tenant_id.to_uuid();
+
+    let commit_sha = req.commit_sha.trim().to_string();
+    if commit_sha.len() < 7 {
+        return Err(bad_request("commit_sha must be at least 7 characters"));
+    }
+
+    let store = state.control_store.lock().await;
+    let target = store
+        .get_cicd_git_target(tenant_id, target_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Git target not found"))?;
+
+    let build_system = req
+        .build_system
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| target.build_system.clone());
+    let language = req
+        .language
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| target.language.clone());
+    let branch = req
+        .branch
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| target.branch.clone());
+
+    if !is_supported_build_system(&build_system) {
+        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+    }
+    if !is_supported_build_language(&language) {
+        return Err(bad_request(
+            "language must be one of nodejs, python, rust, go, static",
+        ));
+    }
+
+    let outcome = simulate_build_execution(
+        &target.name,
+        &build_system,
+        &language,
+        &commit_sha,
+        req.fail_phase.as_deref(),
+    );
+    let now = Utc::now().to_rfc3339();
+    let build = store
+        .record_cicd_build(
+            tenant_id,
+            target.id,
+            &commit_sha,
+            &branch,
+            &build_system,
+            &language,
+            "manual_push",
+            &outcome,
+            &now,
+        )
+        .map_err(map_store_err)?;
+
+    Ok((StatusCode::CREATED, Json(json!({ "build": build }))))
+}
+
+async fn get_build(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let build_id = parse_uuid(&id)?;
+    let build = state
+        .control_store
+        .lock()
+        .await
+        .get_cicd_build(context.tenant_id.to_uuid(), build_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Build not found"))?;
+    Ok(Json(json!({ "build": build })))
+}
+
+// ---------------------------------------------------------------------------
+// DEP-05: Ephemeral Preview Environments
+// ---------------------------------------------------------------------------
+
+async fn list_previews(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let previews = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_previews(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "previews": previews })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatePreviewRequest {
+    target_id: Uuid,
+    build_id: Uuid,
+    #[serde(default)]
+    pr_number: Option<u32>,
+    #[serde(default = "default_ttl_hours")]
+    ttl_hours: u32,
+}
+
+fn default_ttl_hours() -> u32 {
+    24
+}
+
+async fn create_preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreatePreviewRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    if req.ttl_hours == 0 || req.ttl_hours > 168 {
+        return Err(bad_request("ttl_hours must be between 1 and 168"));
+    }
+
+    let tenant_id = context.tenant_id.to_uuid();
+    let store = state.control_store.lock().await;
+    let target = store
+        .get_cicd_git_target(tenant_id, req.target_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Git target not found"))?;
+    let build = store
+        .get_cicd_build(tenant_id, req.build_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Build not found"))?;
+    if build.status != "succeeded" {
+        return Err(conflict("Cannot create preview from a failed build"));
+    }
+
+    let now = Utc::now();
+    let expires_at = (now + Duration::hours(i64::from(req.ttl_hours))).to_rfc3339();
+    let preview = store
+        .create_cicd_preview(
+            tenant_id,
+            target.id,
+            build.id,
+            &build.commit_sha,
+            &target.domain,
+            req.pr_number,
+            req.ttl_hours,
+            &expires_at,
+            &now.to_rfc3339(),
+        )
+        .map_err(map_store_err)?;
+    Ok((StatusCode::CREATED, Json(json!({ "preview": preview }))))
+}
+
+async fn cleanup_preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let preview_id = parse_uuid(&id)?;
+    let now = Utc::now().to_rfc3339();
+    let preview = state
+        .control_store
+        .lock()
+        .await
+        .update_cicd_preview_status(context.tenant_id.to_uuid(), preview_id, "cleaned_up", &now)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Preview environment not found"))?;
+    Ok(Json(json!({ "preview": preview })))
+}
+
+async fn cleanup_expired_previews(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let now = Utc::now().to_rfc3339();
+    let cleaned_up = state
+        .control_store
+        .lock()
+        .await
+        .cleanup_expired_cicd_previews(context.tenant_id.to_uuid(), &now)
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "cleaned_up": cleaned_up })))
+}
+
+// ---------------------------------------------------------------------------
+// DEP-08: Scheduled Deployment Windows
+// ---------------------------------------------------------------------------
+
+async fn list_windows(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let windows = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_deploy_windows(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "windows": windows })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateDeployWindowRequest {
+    #[serde(default)]
+    target_id: Option<Uuid>,
+    name: String,
+    environment: String,
+    window_start: String,
+    window_end: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+async fn create_window(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateDeployWindowRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+
+    let name = req.name.trim().to_string();
+    let env = req.environment.trim().to_lowercase();
+    if name.is_empty() {
+        return Err(bad_request("Window name is required"));
+    }
+    if !matches!(env.as_str(), "staging" | "production") {
+        return Err(bad_request("environment must be staging or production"));
+    }
+    let start_dt = DateTime::parse_from_rfc3339(req.window_start.trim())
+        .map_err(|_| bad_request("window_start must be a valid RFC3339 timestamp"))?;
+    let end_dt = DateTime::parse_from_rfc3339(req.window_end.trim())
+        .map_err(|_| bad_request("window_end must be a valid RFC3339 timestamp"))?;
+    if start_dt >= end_dt {
+        return Err(bad_request("window_start must be before window_end"));
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let window = state
+        .control_store
+        .lock()
+        .await
+        .create_cicd_deploy_window(
+            context.tenant_id.to_uuid(),
+            req.target_id,
+            &name,
+            &env,
+            &start_dt.to_rfc3339(),
+            &end_dt.to_rfc3339(),
+            req.enabled,
+            &now,
+        )
+        .map_err(map_store_err)?;
+    Ok((StatusCode::CREATED, Json(json!({ "window": window }))))
+}
+
+async fn delete_window(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let window_id = parse_uuid(&id)?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_cicd_deploy_window(context.tenant_id.to_uuid(), window_id)
+        .map_err(map_store_err)?;
+    if !deleted {
+        return Err(not_found("Deployment window not found"));
+    }
+    Ok(Json(json!({ "deleted": true })))
+}
+
+// ---------------------------------------------------------------------------
+// DEP-06 & DEP-09: Promotions & Two-Person Production Approval Gates
+// ---------------------------------------------------------------------------
+
+async fn list_promotions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let promotions = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_promotions(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "promotions": promotions })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestPromotionBody {
+    target_id: Uuid,
+    build_id: Uuid,
+    #[serde(default)]
+    preview_id: Option<Uuid>,
+    target_environment: String,
+    #[serde(default)]
+    window_id: Option<Uuid>,
+    #[serde(default)]
+    requested_by: Option<String>,
+}
+
+fn is_within_window(now: DateTime<Utc>, start_str: &str, end_str: &str) -> bool {
+    let Ok(start) = DateTime::parse_from_rfc3339(start_str) else {
+        return false;
+    };
+    let Ok(end) = DateTime::parse_from_rfc3339(end_str) else {
+        return false;
+    };
+    now >= start.with_timezone(&Utc) && now <= end.with_timezone(&Utc)
+}
+
+async fn request_promotion(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<RequestPromotionBody>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+
+    let env = req.target_environment.trim().to_lowercase();
+    if !matches!(env.as_str(), "staging" | "production") {
+        return Err(bad_request(
+            "target_environment must be staging or production",
+        ));
+    }
+    let tenant_id = context.tenant_id.to_uuid();
+    let requested_by = resolve_operator(&context, &headers, req.requested_by.as_deref());
+    let now_dt = Utc::now();
+    let now_str = now_dt.to_rfc3339();
+
+    let store = state.control_store.lock().await;
+    let _target = store
+        .get_cicd_git_target(tenant_id, req.target_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Git target not found"))?;
+    let build = store
+        .get_cicd_build(tenant_id, req.build_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Build not found"))?;
+    if build.status != "succeeded" {
+        return Err(conflict("Cannot promote a failed build"));
+    }
+
+    let mut scheduled_for = None;
+    let mut initial_status = if env == "production" {
+        "pending_approval"
+    } else {
+        "deployed"
+    };
+
+    if let Some(wid) = req.window_id {
+        let window = store
+            .get_cicd_deploy_window(tenant_id, wid)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Deployment window not found"))?;
+        if env == "staging" && window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+            initial_status = "scheduled";
+            scheduled_for = Some(window.window_start);
+        }
+    }
+
+    let promotion = store
+        .create_cicd_promotion(
+            tenant_id,
+            req.target_id,
+            req.build_id,
+            req.preview_id,
+            &env,
+            &requested_by,
+            initial_status,
+            req.window_id,
+            scheduled_for.as_deref(),
+            &now_str,
+        )
+        .map_err(map_store_err)?;
+
+    if let Some(pid) = req.preview_id {
+        let _ = store.update_cicd_preview_status(tenant_id, pid, "promoted", &now_str);
+    }
+
+    Ok((StatusCode::CREATED, Json(json!({ "promotion": promotion }))))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ApprovePromotionBody {
+    #[serde(default)]
+    approver: Option<String>,
+}
+
+async fn approve_promotion(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<ApprovePromotionBody>>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    let promotion_id = parse_uuid(&id)?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let body_approver = body.and_then(|b| b.0.approver);
+    let approver = resolve_operator(&context, &headers, body_approver.as_deref());
+
+    let store = state.control_store.lock().await;
+    let existing = store
+        .get_cicd_promotion(tenant_id, promotion_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Promotion not found"))?;
+
+    if existing.status != "pending_approval" {
+        return Err(conflict("Promotion is not pending approval"));
+    }
+
+    if approver == existing.requested_by {
+        return Err(conflict(
+            "Requester cannot self-approve production promotion; a distinct second operator is required",
+        ));
+    }
+
+    let now_dt = Utc::now();
+    let mut final_status = "deployed";
+    if let Some(wid) = existing.window_id {
+        if let Some(window) = store
+            .get_cicd_deploy_window(tenant_id, wid)
+            .map_err(map_store_err)?
+        {
+            if window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+                final_status = "scheduled";
+            }
+        }
+    }
+
+    let updated = store
+        .approve_cicd_promotion(
+            tenant_id,
+            promotion_id,
+            &approver,
+            final_status,
+            &now_dt.to_rfc3339(),
+        )
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Promotion not found"))?;
+
+    Ok(Json(json!({ "promotion": updated })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RejectPromotionBody {
+    #[serde(default)]
+    reviewer: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn reject_promotion(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<RejectPromotionBody>>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    let promotion_id = parse_uuid(&id)?;
+    let tenant_id = context.tenant_id.to_uuid();
+    let (reviewer_opt, reason) = match body {
+        Some(Json(b)) => (b.reviewer, b.reason),
+        None => (None, None),
+    };
+    let reviewer = resolve_operator(&context, &headers, reviewer_opt.as_deref());
+
+    let store = state.control_store.lock().await;
+    let existing = store
+        .get_cicd_promotion(tenant_id, promotion_id)
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Promotion not found"))?;
+    if existing.status != "pending_approval" {
+        return Err(conflict("Promotion is not pending approval"));
+    }
+
+    let updated = store
+        .reject_cicd_promotion(
+            tenant_id,
+            promotion_id,
+            &reviewer,
+            reason.as_deref(),
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(map_store_err)?
+        .ok_or_else(|| not_found("Promotion not found"))?;
+
+    Ok(Json(json!({ "promotion": updated })))
+}
+
+// ---------------------------------------------------------------------------
+// DEP-12: GitHub Actions OIDC Trust Bindings & Artifact Digests
+// ---------------------------------------------------------------------------
+
+async fn list_oidc_bindings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let bindings = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_oidc_bindings(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "bindings": bindings })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateOidcBindingRequest {
+    #[serde(default)]
+    target_id: Option<Uuid>,
+    repo: String,
+    branch: String,
+    oidc_subject: String,
+    #[serde(default = "default_gh_issuer")]
+    issuer: String,
+}
+
+fn default_gh_issuer() -> String {
+    "https://token.actions.githubusercontent.com".to_string()
+}
+
+async fn create_oidc_binding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateOidcBindingRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+
+    let repo = req.repo.trim().to_string();
+    let branch = req.branch.trim().to_string();
+    let oidc_subject = req.oidc_subject.trim().to_string();
+    let issuer = req.issuer.trim().to_string();
+    if repo.is_empty() || !repo.contains('/') || branch.is_empty() || oidc_subject.is_empty() {
+        return Err(bad_request(
+            "repo (owner/name), branch, and oidc_subject are required",
+        ));
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let binding = state
+        .control_store
+        .lock()
+        .await
+        .create_cicd_oidc_binding(
+            context.tenant_id.to_uuid(),
+            req.target_id,
+            &repo,
+            &branch,
+            &oidc_subject,
+            &issuer,
+            &now,
+        )
+        .map_err(map_store_err)?;
+    Ok((StatusCode::CREATED, Json(json!({ "binding": binding }))))
+}
+
+async fn delete_oidc_binding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDelete, None)?;
+    let binding_id = parse_uuid(&id)?;
+    let deleted = state
+        .control_store
+        .lock()
+        .await
+        .delete_cicd_oidc_binding(context.tenant_id.to_uuid(), binding_id)
+        .map_err(map_store_err)?;
+    if !deleted {
+        return Err(not_found("OIDC trust binding not found"));
+    }
+    Ok(Json(json!({ "deleted": true })))
+}
+
+async fn list_oidc_artifacts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteRead, None)?;
+    let artifacts = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_oidc_artifacts(context.tenant_id.to_uuid())
+        .map_err(map_store_err)?;
+    Ok(Json(json!({ "artifacts": artifacts })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisterOidcArtifactRequest {
+    repo: String,
+    branch: String,
+    oidc_subject: String,
+    artifact_name: String,
+    digest: String,
+    workflow_run_id: String,
+}
+
+async fn register_oidc_artifact(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<RegisterOidcArtifactRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+
+    let repo = req.repo.trim().to_string();
+    let branch = req.branch.trim().to_string();
+    let oidc_subject = req.oidc_subject.trim().to_string();
+    let artifact_name = req.artifact_name.trim().to_string();
+    let digest = req.digest.trim().to_lowercase();
+    let workflow_run_id = req.workflow_run_id.trim().to_string();
+
+    if artifact_name.is_empty() || workflow_run_id.is_empty() {
+        return Err(bad_request(
+            "artifact_name and workflow_run_id are required",
+        ));
+    }
+    if !valid_sha256_digest(&digest) {
+        return Err(bad_request(
+            "digest must be formatted as sha256:<64-hex-chars>",
+        ));
+    }
+
+    let tenant_id = context.tenant_id.to_uuid();
+    let store = state.control_store.lock().await;
+    let binding = store
+        .find_matching_oidc_binding(tenant_id, &repo, &branch, &oidc_subject)
+        .map_err(map_store_err)?
+        .ok_or_else(|| {
+            forbidden("No matching enabled OIDC trust binding for repo/branch/oidc_subject")
+        })?;
+
+    let now = Utc::now().to_rfc3339();
+    let artifact = store
+        .record_cicd_oidc_artifact(
+            tenant_id,
+            binding.id,
+            binding.target_id,
+            &repo,
+            &branch,
+            &oidc_subject,
+            &artifact_name,
+            &digest,
+            &workflow_run_id,
+            true,
+            &now,
+        )
+        .map_err(map_store_err)?;
+    Ok((StatusCode::CREATED, Json(json!({ "artifact": artifact }))))
+}
+
+// ---------------------------------------------------------------------------
+// Sprint 31 E2E Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app;
+    use crate::telemetry::tests::{session, test_state};
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use identity::Role;
+    use tower::ServiceExt;
+
+    async fn setup() -> (Router, AppState, Uuid, String) {
+        let state = test_state();
+        let tenant_id = Uuid::new_v4();
+        let token = session(&state, tenant_id, Role::tenant_admin()).await;
+        let router = app(state.clone());
+        (router, state, tenant_id, token)
+    }
+
+    async fn json_body(resp: axum::response::Response) -> Value {
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn sign_body(secret: &str, body: &[u8]) -> String {
+        let mac = hmac_sha256(secret.as_bytes(), body);
+        format!("sha256={}", hex::encode(mac))
+    }
+
+    #[tokio::test]
+    async fn e2e_git_webhook_signature_and_preview() {
+        let (router, _state, _tenant_id, token) = setup().await;
+
+        // 1. Register Git target with secret (secret redacted in response)
+        let create_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/targets")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "web-app",
+                            "repo_url": "https://github.com/acme/web-app.git",
+                            "branch": "main",
+                            "provider": "github",
+                            "build_system": "nixpacks",
+                            "language": "nodejs",
+                            "domain": "acme.local",
+                            "webhook_secret": "super-secret-webhook-key-99"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let created = json_body(create_resp).await;
+        let target_id = created["target"]["id"].as_str().unwrap().to_string();
+        assert!(created["target"].get("webhook_secret").is_none());
+        assert_eq!(created["target"]["webhook_secret_redacted"], "****y-99");
+
+        // 2. Reject invalid HMAC signature with 401
+        let wh_payload = json!({
+            "commit_sha": "abc1234def5678",
+            "branch": "feat/login",
+            "pr_number": 42
+        })
+        .to_string();
+        let bad_sig_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/webhooks/{target_id}"))
+                    .header("X-Hub-Signature-256", "sha256=0000000000000000")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(wh_payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_sig_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Valid HMAC signature triggers build + ephemeral preview environment
+        let valid_sig = sign_body("super-secret-webhook-key-99", wh_payload.as_bytes());
+        let ok_wh_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/webhooks/{target_id}"))
+                    .header("X-Hub-Signature-256", valid_sig)
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(wh_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_wh_resp.status(), StatusCode::ACCEPTED);
+        let wh_json = json_body(ok_wh_resp).await;
+        assert_eq!(wh_json["accepted"], true);
+        assert_eq!(wh_json["build"]["status"], "succeeded");
+        assert_eq!(
+            wh_json["preview"]["preview_url"],
+            "https://pr-abc1234.preview.acme.local"
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_multilang_build_and_failure_diagnostics() {
+        let (router, _state, _tenant_id, token) = setup().await;
+
+        let create_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/targets")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "rust-api",
+                            "repo_url": "https://github.com/acme/rust-api.git",
+                            "branch": "main",
+                            "provider": "github",
+                            "build_system": "buildpacks",
+                            "language": "rust",
+                            "domain": "api.acme.local",
+                            "webhook_secret": "rust-secret-1234"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let target_id = json_body(create_resp).await["target"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Trigger failing compile build
+        let fail_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/targets/{target_id}/builds"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "commit_sha": "deadbeef1234",
+                            "build_system": "nixpacks",
+                            "language": "rust",
+                            "fail_phase": "compile"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fail_resp.status(), StatusCode::CREATED);
+        let fail_json = json_body(fail_resp).await;
+        assert_eq!(fail_json["build"]["status"], "failed");
+        assert_eq!(fail_json["build"]["exit_code"], 101);
+        assert_eq!(fail_json["build"]["diagnostics"]["phase"], "compile");
+        assert_eq!(
+            fail_json["build"]["diagnostics"]["error_code"],
+            "ERR_COMPILE_FAILED"
+        );
+        assert!(!fail_json["build"]["diagnostics"]["remediation"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+
+        // Trigger successful Python buildpacks build
+        let ok_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/targets/{target_id}/builds"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "commit_sha": "feedface9999",
+                            "build_system": "buildpacks",
+                            "language": "python"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        let ok_json = json_body(ok_resp).await;
+        assert_eq!(ok_json["build"]["status"], "succeeded");
+        assert_eq!(ok_json["build"]["exit_code"], 0);
+        assert!(ok_json["build"]["image_digest"]
+            .as_str()
+            .unwrap()
+            .contains("@sha256:"));
+    }
+
+    #[tokio::test]
+    async fn e2e_two_person_approval_and_deploy_window() {
+        let (router, state, tenant_id, alice_token) = setup().await;
+        let bob_token = session(&state, tenant_id, Role::tenant_admin()).await;
+
+        // Create target + successful build
+        let t_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/targets")
+                    .header("Authorization", format!("Bearer {alice_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "billing-svc",
+                            "repo_url": "https://github.com/acme/billing.git",
+                            "branch": "main",
+                            "provider": "github",
+                            "build_system": "nixpacks",
+                            "language": "go",
+                            "domain": "billing.acme.local",
+                            "webhook_secret": "billing-secret-88"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let target_id = json_body(t_resp).await["target"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let b_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/targets/{target_id}/builds"))
+                    .header("Authorization", format!("Bearer {alice_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(json!({ "commit_sha": "cafe1234567" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let build_id = json_body(b_resp).await["build"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Create active deploy window covering now
+        let win_start = (Utc::now() - Duration::hours(1)).to_rfc3339();
+        let win_end = (Utc::now() + Duration::hours(2)).to_rfc3339();
+        let w_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/windows")
+                    .header("Authorization", format!("Bearer {alice_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "target_id": target_id,
+                            "name": "Prod Release Window",
+                            "environment": "production",
+                            "window_start": win_start,
+                            "window_end": win_end
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(w_resp.status(), StatusCode::CREATED);
+        let window_id = json_body(w_resp).await["window"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Request production promotion as alice
+        let p_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/promotions")
+                    .header("Authorization", format!("Bearer {alice_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "target_id": target_id,
+                            "build_id": build_id,
+                            "target_environment": "production",
+                            "window_id": window_id,
+                            "requested_by": "alice"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p_resp.status(), StatusCode::CREATED);
+        let promo_json = json_body(p_resp).await;
+        assert_eq!(promo_json["promotion"]["status"], "pending_approval");
+        let promo_id = promo_json["promotion"]["id"].as_str().unwrap().to_string();
+
+        // Self-approval by alice must be rejected with 409 Conflict
+        let self_app = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/promotions/{promo_id}/approve"))
+                    .header("Authorization", format!("Bearer {alice_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(json!({}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(self_app.status(), StatusCode::CONFLICT);
+
+        // Distinct second operator bob approves -> deployed
+        let bob_app = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/promotions/{promo_id}/approve"))
+                    .header("Authorization", format!("Bearer {bob_token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(json!({}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bob_app.status(), StatusCode::OK);
+        let bob_json = json_body(bob_app).await;
+        assert_eq!(bob_json["promotion"]["status"], "deployed");
+        assert!(bob_json["promotion"]["approved_by"].is_string());
+        assert_ne!(
+            bob_json["promotion"]["approved_by"],
+            bob_json["promotion"]["requested_by"]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_oidc_trust_binding_and_artifact_verification() {
+        let (router, _state, _tenant_id, token) = setup().await;
+
+        // Unbound artifact registration must fail with 403
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let unbound = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/oidc/artifacts")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "repo": "acme/web-app",
+                            "branch": "main",
+                            "oidc_subject": "repo:acme/web-app:ref:refs/heads/main",
+                            "artifact_name": "web-app-bundle.tar.gz",
+                            "digest": digest,
+                            "workflow_run_id": "run-1001"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unbound.status(), StatusCode::FORBIDDEN);
+
+        // Create OIDC trust binding
+        let bind_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/oidc/bindings")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "repo": "acme/web-app",
+                            "branch": "main",
+                            "oidc_subject": "repo:acme/web-app:ref:refs/heads/main"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bind_resp.status(), StatusCode::CREATED);
+
+        // Now artifact registration succeeds and is verified
+        let bound_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/cicd/oidc/artifacts")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "repo": "acme/web-app",
+                            "branch": "main",
+                            "oidc_subject": "repo:acme/web-app:ref:refs/heads/main",
+                            "artifact_name": "web-app-bundle.tar.gz",
+                            "digest": digest,
+                            "workflow_run_id": "run-1001"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bound_resp.status(), StatusCode::CREATED);
+        let art_json = json_body(bound_resp).await;
+        assert_eq!(art_json["artifact"]["verified"], true);
+    }
+}

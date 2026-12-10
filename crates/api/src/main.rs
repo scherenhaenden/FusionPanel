@@ -16,6 +16,7 @@ mod metrics;
 mod migrations;
 mod node_jobs;
 mod backup_ext;
+mod cicd_ext;
 mod ha_mig_ext;
 mod net_db_ext;
 mod php_ext;
@@ -311,6 +312,7 @@ fn app(state: AppState) -> Router {
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
+        .merge(cicd_ext::routes())
         .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)

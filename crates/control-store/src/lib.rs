@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod admin_ext;
 mod backups;
+mod cicd_ext;
 mod containers;
 mod cron;
 mod databases;
@@ -39,6 +40,13 @@ pub use backups::{
     BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
     BackupScheduleRecord, BackupScheduleRunRecord, BackupScheduleRunStatus, BackupState,
     NewBackupScheduleSpec, TriggerScheduleSlotResult,
+};
+pub use cicd_ext::{
+    is_supported_build_language, is_supported_build_system, simulate_build_execution,
+    BuildFailureDiagnostic, CicdArtifactRecord, CicdBuildRecord, CicdDeployWindowRecord,
+    CicdGitTargetRecord, CicdOidcBindingRecord, CicdPreviewRecord, CicdPromotionRecord,
+    NewCicdGitTargetSpec, SimulatedBuildOutcome, SUPPORTED_BUILD_LANGUAGES,
+    SUPPORTED_BUILD_SYSTEMS,
 };
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
