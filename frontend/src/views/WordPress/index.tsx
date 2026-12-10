@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
+import { WordPressFleetOpsPanel } from '../../components/Sprint35Panels';
 import type {
   WordPressInstanceRecord,
   WordPressVersionsResponse,
@@ -363,6 +364,8 @@ export const WordPressView: React.FC = () => {
           })}
         </div>
       )}
+
+      <WordPressFleetOpsPanel instances={instances} onReload={load} />
     </div>
   );
 };

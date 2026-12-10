@@ -28,6 +28,7 @@ mod telemetry;
 mod tls;
 mod websites;
 mod wordpress;
+mod wp_fleet_ext;
 
 pub use admin_ext::{
     is_allowed_restricted_ssh_command, is_allowed_systemd_unit, CarePlanRecord,
@@ -133,6 +134,11 @@ pub use websites::{
 pub use wordpress::{
     NewWordPressInstallSpec, UpdateWordPressSpec, WordPressInstanceRecord, WordPressOperation,
     WordPressReservation, WordPressState,
+};
+pub use wp_fleet_ext::{
+    UpsertWpExtensionSpec, WpAutoUpdateRunRecord, WpChecksumRepairRecord, WpCveFinding,
+    WpCveScanRecord, WpExtensionKind, WpExtensionRecord, WpFleetSiteSummary, WpFleetSummary,
+    WpInstanceConfigRecord, WpStagingCloneRecord, WpUrlRewriteRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

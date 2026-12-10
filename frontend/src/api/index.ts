@@ -155,6 +155,30 @@ import {
 } from '../types/containers_adv_ext';
 
 
+import { apiClient } from './client';
+import type {
+  AtomicProvisionResponse,
+  NodeCapacityProfile,
+  PlacementCandidate,
+  PlacementRecommendResponse,
+  PlacementWeights,
+  ProvisioningTransactionRecord,
+  WorkloadPlacementRecord,
+  WorkloadTransferRecord,
+  WorkloadTransferResponse,
+} from '../types/mobility_ext';
+import type {
+  WpAutoUpdateRunRecord,
+  WpChecksumRepairRecord,
+  WpCveScanRecord,
+  WpExtensionKind,
+  WpExtensionRecord,
+  WpFleetSummary,
+  WpInstanceConfigRecord,
+  WpStagingCloneRecord,
+  WpUrlRewriteRecord,
+} from '../types/wp_fleet_ext';
+
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
 export type ManagedRuntimeKind = 'nodejs' | 'python';
@@ -3082,6 +3106,163 @@ export const api = {
     );
     return response.data;
   },
+
+  // Sprint 35: WordPress Fleet Operations, Staging Push & Diagnostics
+  getWordPressFleet: async (): Promise<WpFleetSummary> => {
+    const response = await apiClient.get<{ fleet: WpFleetSummary }>('/v1/wordpress/fleet');
+    return response.data.fleet;
+  },
+
+  listWordPressExtensions: async (instanceId: string): Promise<WpExtensionRecord[]> => {
+    const response = await apiClient.get<{ extensions: WpExtensionRecord[] }>(
+      `/v1/wordpress/${instanceId}/extensions`,
+    );
+    return response.data.extensions;
+  },
+
+  upsertWordPressExtension: async (
+    instanceId: string,
+    payload: {
+      kind: WpExtensionKind;
+      slug: string;
+      name: string;
+      version: string;
+      latest_version: string;
+      active?: boolean;
+      auto_update?: boolean;
+    },
+  ): Promise<WpExtensionRecord> => {
+    const response = await apiClient.post<{ extension: WpExtensionRecord }>(
+      `/v1/wordpress/${instanceId}/extensions`,
+      payload,
+    );
+    return response.data.extension;
+  },
+
+  toggleWordPressExtension: async (
+    instanceId: string,
+    extId: string,
+    payload: { active?: boolean; auto_update?: boolean },
+  ): Promise<WpExtensionRecord> => {
+    const response = await apiClient.post<{ extension: WpExtensionRecord }>(
+      `/v1/wordpress/${instanceId}/extensions/${extId}/toggle`,
+      payload,
+    );
+    return response.data.extension;
+  },
+
+  runWordPressAutoUpdate: async (
+    instanceId: string,
+    injectFatalSlug?: string,
+  ): Promise<{ run: WpAutoUpdateRunRecord; extensions: WpExtensionRecord[] }> => {
+    const response = await apiClient.post<{
+      run: WpAutoUpdateRunRecord;
+      extensions: WpExtensionRecord[];
+    }>(`/v1/wordpress/${instanceId}/auto-update`, {
+      inject_fatal_slug: injectFatalSlug || undefined,
+    });
+    return response.data;
+  },
+
+  listWordPressStagingClones: async (instanceId: string): Promise<WpStagingCloneRecord[]> => {
+    const response = await apiClient.get<{ clones: WpStagingCloneRecord[] }>(
+      `/v1/wordpress/${instanceId}/staging`,
+    );
+    return response.data.clones;
+  },
+
+  createWordPressStagingClone: async (
+    instanceId: string,
+    stagingDomain?: string,
+  ): Promise<WpStagingCloneRecord> => {
+    const response = await apiClient.post<{ clone: WpStagingCloneRecord }>(
+      `/v1/wordpress/${instanceId}/staging`,
+      { staging_domain: stagingDomain || undefined },
+    );
+    return response.data.clone;
+  },
+
+  pushWordPressStagingToProd: async (
+    instanceId: string,
+    cloneId: string,
+    payload: { push_files: boolean; push_db: boolean; push_plugins: boolean },
+  ): Promise<WpStagingCloneRecord> => {
+    const response = await apiClient.post<{ clone: WpStagingCloneRecord }>(
+      `/v1/wordpress/${instanceId}/staging/${cloneId}/push`,
+      payload,
+    );
+    return response.data.clone;
+  },
+
+  urlRewriteWordPressRestore: async (
+    instanceId: string,
+    payload: { old_url: string; new_url: string },
+  ): Promise<{ rewrite: WpUrlRewriteRecord; instance: unknown }> => {
+    const response = await apiClient.post<{ rewrite: WpUrlRewriteRecord; instance: unknown }>(
+      `/v1/wordpress/${instanceId}/url-rewrite`,
+      payload,
+    );
+    return response.data;
+  },
+
+  listWordPressCveScans: async (instanceId: string): Promise<WpCveScanRecord[]> => {
+    const response = await apiClient.get<{ scans: WpCveScanRecord[] }>(
+      `/v1/wordpress/${instanceId}/cve-scan`,
+    );
+    return response.data.scans;
+  },
+
+  runWordPressCveScan: async (instanceId: string): Promise<WpCveScanRecord> => {
+    const response = await apiClient.post<{ scan: WpCveScanRecord }>(
+      `/v1/wordpress/${instanceId}/cve-scan`,
+    );
+    return response.data.scan;
+  },
+
+  verifyAndRepairWordPressChecksums: async (
+    instanceId: string,
+    payload?: { mismatched_files?: string[]; repair?: boolean },
+  ): Promise<WpChecksumRepairRecord> => {
+    const response = await apiClient.post<{ repair: WpChecksumRepairRecord }>(
+      `/v1/wordpress/${instanceId}/checksum-repair`,
+      payload ?? {},
+    );
+    return response.data.repair;
+  },
+
+  getWordPressConfig: async (instanceId: string): Promise<WpInstanceConfigRecord> => {
+    const response = await apiClient.get<{ config: WpInstanceConfigRecord }>(
+      `/v1/wordpress/${instanceId}/config`,
+    );
+    return response.data.config;
+  },
+
+  toggleWordPressRedisCache: async (
+    instanceId: string,
+    enabled: boolean,
+  ): Promise<WpInstanceConfigRecord> => {
+    const response = await apiClient.put<{ config: WpInstanceConfigRecord }>(
+      `/v1/wordpress/${instanceId}/redis-cache`,
+      { enabled },
+    );
+    return response.data.config;
+  },
+
+  applyWordPressHardening: async (
+    instanceId: string,
+    payload: {
+      disable_xmlrpc: boolean;
+      disallow_file_edit: boolean;
+      force_ssl_admin: boolean;
+      table_prefix_randomized: boolean;
+    },
+  ): Promise<WpInstanceConfigRecord> => {
+    const response = await apiClient.put<{ config: WpInstanceConfigRecord }>(
+      `/v1/wordpress/${instanceId}/hardening`,
+      payload,
+    );
+    return response.data.config;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3090,5 +3271,6 @@ export * from '../types/cicd_ext';
 export * from '../types/limits_ext';
 export * from '../types/mobility_ext';
 export * from '../types/containers_adv_ext';
+export * from '../types/wp_fleet_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';
