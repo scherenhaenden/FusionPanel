@@ -19,6 +19,7 @@ mod ha_mig_ext;
 mod limits_ext;
 mod mail;
 mod migrations;
+mod mobility_ext;
 mod net_db_ext;
 mod php_ext;
 mod security;
@@ -59,6 +60,12 @@ pub use mail::{
     MailOperationReservation, MailResourceState, MailboxRecord,
 };
 pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
+pub use mobility_ext::{
+    AtomicProvisionOutcome, AtomicProvisionSpec, CompensationTraceEntry, NodeCapacityProfile,
+    PlacementCandidate, PlacementScoreBreakdown, PlacementWeights, ProvisioningTransactionRecord,
+    TransferStageStep, TxStepRecord, WorkloadPlacementRecord, WorkloadTransferOutcome,
+    WorkloadTransferRecord, WorkloadTransferSpec,
+};
 pub use net_db_ext::{
     is_safe_readonly_sql, DbColumnInfo, DbTableSchema, DnsTemplateRecordSpec, DnsZoneTemplate,
     DnssecKeyRecord, MailDeliveryLog, MailSecurityPolicy,

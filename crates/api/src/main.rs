@@ -14,6 +14,7 @@ mod files;
 mod mail;
 mod metrics;
 mod migrations;
+mod mobility_ext;
 mod node_jobs;
 mod backup_ext;
 mod cicd_ext;
@@ -310,6 +311,7 @@ fn app(state: AppState) -> Router {
         .merge(alerts::routes())
         .merge(backup_ext::routes())
         .merge(ha_mig_ext::routes())
+        .merge(mobility_ext::routes())
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
