@@ -61,6 +61,18 @@ import {
   ReadonlyQueryResponse,
   UpdateMailPolicyRequest,
 } from '../types/net_db_ext';
+import {
+  ContainerAutoscaleEvent,
+  ContainerAutoscalePolicy,
+  HaClusterStateResponse,
+  HaFailoverEventRecord,
+  HaPeerRecord,
+  MigrationMailDnsMapping,
+  MigrationManifestRecord,
+  MigrationPreflightResponse,
+  MigrationTransportMode,
+  SourcePanelKind,
+} from '../types/ha_mig_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -2076,6 +2088,171 @@ export const api = {
     );
     return response.data.logs ?? [];
   },
+
+  listMigrationManifests: async (): Promise<MigrationManifestRecord[]> => {
+    const response = await apiClient.get<{ manifests: MigrationManifestRecord[] }>(
+      '/v1/migrations/manifests',
+    );
+    return response.data.manifests ?? [];
+  },
+
+  importMigrationManifest: async (payload: {
+    source_panel: SourcePanelKind;
+    manifest: string;
+    transport_mode?: MigrationTransportMode;
+    fail_on_conflict?: boolean;
+  }): Promise<{ plan: unknown; manifest: MigrationManifestRecord }> => {
+    const response = await apiClient.post<{ plan: unknown; manifest: MigrationManifestRecord }>(
+      '/v1/migrations/import',
+      payload,
+    );
+    return response.data;
+  },
+
+  configureMigrationTransport: async (
+    planId: string,
+    payload: {
+      mode: MigrationTransportMode;
+      source_host?: string;
+      source_port?: number;
+      ssh_username?: string;
+      ssh_private_key?: string;
+      ssh_password?: string;
+      exporter_url?: string;
+      exporter_token?: string;
+      local_source_path?: string;
+    },
+  ): Promise<MigrationManifestRecord> => {
+    const response = await apiClient.post<{ manifest: MigrationManifestRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/transport`,
+      payload,
+    );
+    return response.data.manifest;
+  },
+
+  runMigrationPreflight: async (planId: string): Promise<MigrationPreflightResponse> => {
+    const response = await apiClient.post<MigrationPreflightResponse>(
+      `/v1/migrations/${encodeURIComponent(planId)}/preflight`,
+    );
+    return response.data;
+  },
+
+  updateMigrationMappings: async (
+    planId: string,
+    payload: MigrationMailDnsMapping,
+  ): Promise<MigrationManifestRecord> => {
+    const response = await apiClient.put<{ manifest: MigrationManifestRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/mappings`,
+      payload,
+    );
+    return response.data.manifest;
+  },
+
+  runMigrationCutoverControl: async (
+    planId: string,
+    payload: {
+      action: 'lower_ttl' | 'presync' | 'schedule_window' | 'atomic_cutover';
+      target_ttl_secs?: number;
+      maintenance_window_start?: string;
+      maintenance_window_end?: string;
+    },
+  ): Promise<MigrationManifestRecord> => {
+    const response = await apiClient.post<{ manifest: MigrationManifestRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/cutover-control`,
+      payload,
+    );
+    return response.data.manifest;
+  },
+
+  createMigrationRestorePoint: async (planId: string): Promise<MigrationManifestRecord> => {
+    const response = await apiClient.post<{ manifest: MigrationManifestRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/restore-point`,
+    );
+    return response.data.manifest;
+  },
+
+  rollbackWholeMigration: async (planId: string): Promise<MigrationManifestRecord> => {
+    const response = await apiClient.post<{ manifest: MigrationManifestRecord }>(
+      `/v1/migrations/${encodeURIComponent(planId)}/whole-rollback`,
+    );
+    return response.data.manifest;
+  },
+
+  getHaClusterState: async (): Promise<HaClusterStateResponse> => {
+    const response = await apiClient.get<HaClusterStateResponse>('/v1/ha/peers');
+    return response.data;
+  },
+
+  upsertHaPeer: async (payload: {
+    name: string;
+    endpoint: string;
+    role?: 'leader' | 'follower';
+    priority?: number;
+  }): Promise<HaPeerRecord> => {
+    const response = await apiClient.post<{ peer: HaPeerRecord }>('/v1/ha/peers', payload);
+    return response.data.peer;
+  },
+
+  heartbeatHaPeer: async (peerId: string, healthy: boolean = true): Promise<HaPeerRecord> => {
+    const response = await apiClient.post<{ peer: HaPeerRecord }>(
+      `/v1/ha/peers/${encodeURIComponent(peerId)}/heartbeat`,
+      { healthy },
+    );
+    return response.data.peer;
+  },
+
+  triggerHaFailover: async (payload: {
+    target_peer_id: string;
+    rehearsal?: boolean;
+    fence_previous_leader?: boolean;
+    reason?: string;
+  }): Promise<{ event: HaFailoverEventRecord; peers: HaPeerRecord[] }> => {
+    const response = await apiClient.post<{ event: HaFailoverEventRecord; peers: HaPeerRecord[] }>(
+      '/v1/ha/failover',
+      payload,
+    );
+    return response.data;
+  },
+
+  getContainerAutoscale: async (
+    containerId: string,
+  ): Promise<{ policy: ContainerAutoscalePolicy | null; events: ContainerAutoscaleEvent[] }> => {
+    const response = await apiClient.get<{
+      policy: ContainerAutoscalePolicy | null;
+      events: ContainerAutoscaleEvent[];
+    }>(`/v1/containers/${encodeURIComponent(containerId)}/autoscale`);
+    return response.data;
+  },
+
+  upsertContainerAutoscale: async (
+    containerId: string,
+    payload: {
+      min_replicas: number;
+      max_replicas: number;
+      target_cpu_pct: number;
+      target_mem_pct: number;
+      cooldown_secs?: number;
+      enabled?: boolean;
+    },
+  ): Promise<ContainerAutoscalePolicy> => {
+    const response = await apiClient.put<{ policy: ContainerAutoscalePolicy }>(
+      `/v1/containers/${encodeURIComponent(containerId)}/autoscale`,
+      payload,
+    );
+    return response.data.policy;
+  },
+
+  evaluateContainerAutoscale: async (
+    containerId: string,
+    payload: { cpu_pct: number; mem_pct: number },
+  ): Promise<{ policy: ContainerAutoscalePolicy; event: ContainerAutoscaleEvent }> => {
+    const response = await apiClient.post<{
+      policy: ContainerAutoscalePolicy;
+      event: ContainerAutoscaleEvent;
+    }>(`/v1/containers/${encodeURIComponent(containerId)}/autoscale/evaluate`, payload);
+    return response.data;
+  },
 };
 
 export * from './client';
+export * from '../types/ha_mig_ext';
