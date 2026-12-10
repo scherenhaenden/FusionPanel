@@ -179,6 +179,19 @@ import type {
   WpUrlRewriteRecord,
 } from '../types/wp_fleet_ext';
 
+import {
+  AgplComplianceBundleRecord,
+  AgplDependencyNotice,
+  AuditChainVerifyResult,
+  AuditExportBatchResult,
+  AuditExportConfigView,
+  AuditHashChainEntry,
+  ProvenancePreflightOutcome,
+  ReleaseProvenanceRecord,
+  SiteCspPolicyResponse,
+  SiteCspReportRecord,
+} from '../types/compliance_ext';
+
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
 export type ManagedRuntimeKind = 'nodejs' | 'python';
@@ -3263,6 +3276,185 @@ export const api = {
     );
     return response.data.config;
   },
+
+  // Sprint 36: Tamper-Evident Audit, Supply-Chain Provenance, CSP & AGPL Compliance
+  listAuditHashChain: async (limit = 50): Promise<AuditHashChainEntry[]> => {
+    const response = await apiClient.get<{ entries: AuditHashChainEntry[] }>(
+      `/v1/security/audit-chain?limit=${limit}`,
+    );
+    return response.data.entries;
+  },
+
+  appendAuditHashChain: async (payload: {
+    actor: string;
+    action: string;
+    resource: string;
+    detail?: string;
+  }): Promise<AuditHashChainEntry> => {
+    const response = await apiClient.post<{ entry: AuditHashChainEntry }>(
+      '/v1/security/audit-chain',
+      payload,
+    );
+    return response.data.entry;
+  },
+
+  verifyAuditHashChain: async (): Promise<AuditChainVerifyResult> => {
+    const response = await apiClient.post<AuditChainVerifyResult>(
+      '/v1/security/audit-chain/verify',
+    );
+    return response.data;
+  },
+
+  getAuditExportConfig: async (): Promise<AuditExportConfigView | null> => {
+    const response = await apiClient.get<{ config: AuditExportConfigView | null }>(
+      '/v1/security/audit-chain/export-config',
+    );
+    return response.data.config;
+  },
+
+  upsertAuditExportConfig: async (payload: {
+    worm_bucket: string;
+    worm_retention_days: number;
+    syslog_endpoint: string;
+    syslog_format: string;
+    syslog_auth_token?: string;
+    enabled: boolean;
+  }): Promise<AuditExportConfigView> => {
+    const response = await apiClient.put<{ config: AuditExportConfigView }>(
+      '/v1/security/audit-chain/export-config',
+      payload,
+    );
+    return response.data.config;
+  },
+
+  exportAuditHashChain: async (): Promise<AuditExportBatchResult> => {
+    const response = await apiClient.post<AuditExportBatchResult>(
+      '/v1/security/audit-chain/export',
+    );
+    return response.data;
+  },
+
+  getSiteCspPolicy: async (siteId: string): Promise<SiteCspPolicyResponse> => {
+    const response = await apiClient.get<SiteCspPolicyResponse>(
+      `/v1/websites/${siteId}/csp`,
+    );
+    return response.data;
+  },
+
+  upsertSiteCspPolicy: async (
+    siteId: string,
+    payload: {
+      default_src: string;
+      script_src: string;
+      style_src: string;
+      img_src: string;
+      connect_src: string;
+      report_only: boolean;
+      report_uri: string;
+    },
+  ): Promise<SiteCspPolicyResponse> => {
+    const response = await apiClient.put<SiteCspPolicyResponse>(
+      `/v1/websites/${siteId}/csp`,
+      payload,
+    );
+    return response.data;
+  },
+
+  deleteSiteCspPolicy: async (siteId: string): Promise<{ deleted: boolean }> => {
+    const response = await apiClient.delete<{ deleted: boolean }>(
+      `/v1/websites/${siteId}/csp`,
+    );
+    return response.data;
+  },
+
+  listSiteCspReports: async (siteId: string, limit = 50): Promise<SiteCspReportRecord[]> => {
+    const response = await apiClient.get<{ reports: SiteCspReportRecord[] }>(
+      `/v1/websites/${siteId}/csp/report?limit=${limit}`,
+    );
+    return response.data.reports;
+  },
+
+  ingestSiteCspReport: async (
+    siteId: string,
+    payload: {
+      document_uri: string;
+      violated_directive: string;
+      effective_directive?: string;
+      blocked_uri: string;
+      source_file?: string;
+      line_number?: number;
+    },
+  ): Promise<SiteCspReportRecord> => {
+    const response = await apiClient.post<{ report: SiteCspReportRecord }>(
+      `/v1/websites/${siteId}/csp/report`,
+      payload,
+    );
+    return response.data.report;
+  },
+
+  listReleaseProvenances: async (): Promise<ReleaseProvenanceRecord[]> => {
+    const response = await apiClient.get<{ provenances: ReleaseProvenanceRecord[] }>(
+      '/v1/security/provenance',
+    );
+    return response.data.provenances;
+  },
+
+  registerReleaseProvenance: async (payload: {
+    version: string;
+    artifact_sha256: string;
+    slsa_level: number;
+    cosign_signature: string;
+    builder_id: string;
+  }): Promise<ReleaseProvenanceRecord> => {
+    const response = await apiClient.post<{ provenance: ReleaseProvenanceRecord }>(
+      '/v1/security/provenance',
+      payload,
+    );
+    return response.data.provenance;
+  },
+
+  preflightReleaseProvenance: async (payload: {
+    version: string;
+    artifact_sha256: string;
+    min_slsa_level?: number;
+  }): Promise<ProvenancePreflightOutcome> => {
+    const response = await apiClient.post<ProvenancePreflightOutcome>(
+      '/v1/security/provenance/preflight',
+      payload,
+      {
+        validateStatus: (status) =>
+          (status >= 200 && status < 300) || status === 403 || status === 422,
+      },
+    );
+    return response.data;
+  },
+
+  listAgplBundles: async (): Promise<AgplComplianceBundleRecord[]> => {
+    const response = await apiClient.get<{ bundles: AgplComplianceBundleRecord[] }>(
+      '/v1/compliance/agpl-bundle',
+    );
+    return response.data.bundles;
+  },
+
+  generateAgplBundle: async (payload?: {
+    release_version?: string;
+    source_tarball_url?: string;
+    source_tarball_sha256?: string;
+    dependencies?: AgplDependencyNotice[];
+  }): Promise<AgplComplianceBundleRecord> => {
+    const response = await apiClient.post<{ bundle: AgplComplianceBundleRecord }>(
+      '/v1/compliance/agpl-bundle/generate',
+      payload || {},
+    );
+    return response.data.bundle;
+  },
+
+  getAgplBundle: async (bundleId: string): Promise<AgplComplianceBundleRecord> => {
+    const response = await apiClient.get<{ bundle: AgplComplianceBundleRecord }>(
+      `/v1/compliance/agpl-bundle/${bundleId}`,
+    );
+    return response.data.bundle;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3272,5 +3464,6 @@ export * from '../types/limits_ext';
 export * from '../types/mobility_ext';
 export * from '../types/containers_adv_ext';
 export * from '../types/wp_fleet_ext';
+export * from '../types/compliance_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';

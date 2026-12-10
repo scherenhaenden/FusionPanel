@@ -5,6 +5,7 @@ import {
   SecurityPolicyRevisionRecord,
 } from '../../api';
 import { TenantIsolationPanel } from '../../components/Sprint32Panels';
+import { SecurityCompliancePanel } from '../../components/Sprint36Panels';
 
 interface SecurityRule {
   id?: number | string;
@@ -408,6 +409,7 @@ export default function SecurityRulesUI() {
         )}
       </div>
       <TenantIsolationPanel />
+      <SecurityCompliancePanel />
     </div>
   );
 }

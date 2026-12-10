@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod admin_ext;
 mod backups;
 mod cicd_ext;
+mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
 mod cron;
@@ -51,6 +52,14 @@ pub use cicd_ext::{
     CicdGitTargetRecord, CicdOidcBindingRecord, CicdPreviewRecord, CicdPromotionRecord,
     NewCicdGitTargetSpec, SimulatedBuildOutcome, SUPPORTED_BUILD_LANGUAGES,
     SUPPORTED_BUILD_SYSTEMS,
+};
+pub use compliance_ext::{
+    is_valid_sha256_hex, render_csp_header, sha256_hex, validate_csp_directive,
+    AgplComplianceBundleRecord, AgplDependencyNotice, AuditChainVerifyResult,
+    AuditExportBatchResult, AuditExportConfigSpec, AuditExportConfigView, AuditHashChainEntry,
+    GenerateAgplBundleSpec, ProvenancePreflightOutcome, RegisterReleaseProvenanceSpec,
+    ReleaseProvenanceRecord, SiteCspPolicyRecord, SiteCspPolicySpec, SiteCspRenderedConfig,
+    SiteCspReportRecord, SiteCspReportSpec, GENESIS_HASH, SUPPORTED_SYSLOG_FORMATS,
 };
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,

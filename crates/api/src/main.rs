@@ -19,6 +19,7 @@ mod mobility_ext;
 mod node_jobs;
 mod backup_ext;
 mod cicd_ext;
+mod compliance_ext;
 mod ha_mig_ext;
 mod limits_ext;
 mod net_db_ext;
@@ -321,6 +322,7 @@ fn app(state: AppState) -> Router {
         .merge(php_ext::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
+        .merge(compliance_ext::routes())
         .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)
