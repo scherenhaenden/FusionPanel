@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, MigrationPlanRecord } from '../../api';
 import { MultiPanelMigrationPanel } from '../../components/Sprint29Panels';
+import { CloudPanelMigrationPanel } from '../../components/Sprint37Panels';
 
 export const MigrationsView: React.FC = () => {
   const [plans, setPlans] = useState<MigrationPlanRecord[]>([]);
@@ -132,6 +133,7 @@ export const MigrationsView: React.FC = () => {
       )}
 
       <MultiPanelMigrationPanel onPlanCreated={() => void load()} />
+      <CloudPanelMigrationPanel onPlanCreated={() => void load()} />
     </div>
   );
 };

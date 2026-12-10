@@ -19,6 +19,7 @@ mod mobility_ext;
 mod node_jobs;
 mod backup_ext;
 mod cicd_ext;
+mod cloudpanel_ext;
 mod compliance_ext;
 mod ha_mig_ext;
 mod limits_ext;
@@ -316,6 +317,7 @@ fn app(state: AppState) -> Router {
         .merge(alerts::routes())
         .merge(backup_ext::routes())
         .merge(ha_mig_ext::routes())
+        .merge(cloudpanel_ext::routes())
         .merge(mobility_ext::routes())
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
