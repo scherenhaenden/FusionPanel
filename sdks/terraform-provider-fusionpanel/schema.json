@@ -1,0 +1,61 @@
+{
+  "format_version": "1.0",
+  "provider": {
+    "name": "fusionpanel",
+    "source": "fusionpanel/controlplane",
+    "version": "1.0.0"
+  },
+  "resource_schemas": {
+    "fusionpanel_node": {
+      "description": "Manages a FusionPanel worker node registration and scheduling scope.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "name": { "type": "string", "required": true },
+        "scope": { "type": "string", "optional": true, "default": "general" },
+        "eligible": { "type": "bool", "optional": true, "default": true }
+      }
+    },
+    "fusionpanel_website": {
+      "description": "Manages a FusionPanel website virtual host and runtime configuration.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "domain": { "type": "string", "required": true },
+        "kind": { "type": "string", "required": true },
+        "php_version": { "type": "string", "optional": true }
+      }
+    },
+    "fusionpanel_dns_zone": {
+      "description": "Manages an authoritative DNS zone in FusionPanel.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "domain": { "type": "string", "required": true },
+        "default_ttl": { "type": "number", "optional": true, "default": 3600 }
+      }
+    },
+    "fusionpanel_database": {
+      "description": "Manages a PostgreSQL or MariaDB database instance.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "name": { "type": "string", "required": true },
+        "engine": { "type": "string", "required": true }
+      }
+    },
+    "fusionpanel_container": {
+      "description": "Manages an isolated OCI container workload.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "name": { "type": "string", "required": true },
+        "image": { "type": "string", "required": true },
+        "memory_mb": { "type": "number", "optional": true, "default": 512 }
+      }
+    },
+    "fusionpanel_rbac_role": {
+      "description": "Manages a tenant RBAC role and permission binding.",
+      "attributes": {
+        "id": { "type": "string", "computed": true },
+        "name": { "type": "string", "required": true },
+        "permissions": { "type": "list(string)", "required": true }
+      }
+    }
+  }
+}

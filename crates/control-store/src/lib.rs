@@ -13,6 +13,7 @@ mod cloudpanel_ext;
 mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
+mod contracts_ext;
 mod cron;
 mod databases;
 mod deployments;
@@ -79,6 +80,13 @@ pub use containers_adv_ext::{
     ComposeStackRecord, ContainerSleepPolicyRecord, ContainerSleepPolicySpec, ContainerWakeOutcome,
     CreateComposeStackSpec, GpuPassthroughRecord, HostGpuRecord, ParsedComposeStack,
     RegisterHostGpuSpec, SleepCheckOutcome,
+};
+pub use contracts_ext::{
+    build_openapi_spec, canonical_registered_routes, evaluate_route_drift, list_sdk_artifacts,
+    parse_terraform_input, terraform_provider_schema, DriftCheckReport, SdkArtifactMetadata,
+    TerraformApplyResult, TerraformDestroyResult, TerraformPlanResult, TerraformPlannedChange,
+    TerraformResourceInput, TerraformResourceRecord, CONTRACT_SPEC_VERSION, OPENAPI_VERSION,
+    SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
 pub use mail::{
@@ -953,6 +961,50 @@ impl ControlStore {
             )?;
             tx.pragma_update(None, "user_version", 18)?;
         }
+        if user_version < 19 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS terraform_resources (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    resource_type TEXT NOT NULL,
+                    resource_name TEXT NOT NULL,
+                    attributes_json TEXT NOT NULL,
+                    state_serial INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, address)
+                );
+                CREATE INDEX IF NOT EXISTS idx_terraform_resources_tenant ON terraform_resources (tenant_id);
+                CREATE TABLE IF NOT EXISTS terraform_runs (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK (action IN ('plan', 'apply', 'destroy')),
+                    summary TEXT NOT NULL,
+                    to_add INTEGER NOT NULL DEFAULT 0,
+                    to_change INTEGER NOT NULL DEFAULT 0,
+                    to_destroy INTEGER NOT NULL DEFAULT 0,
+                    state_serial INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_terraform_runs_tenant ON terraform_runs (tenant_id);
+                CREATE TABLE IF NOT EXISTS contract_drift_checks (
+                    id TEXT PRIMARY KEY,
+                    contract_version TEXT NOT NULL,
+                    zero_drift INTEGER NOT NULL,
+                    checked_routes INTEGER NOT NULL,
+                    documented_routes INTEGER NOT NULL,
+                    missing_in_spec_json TEXT NOT NULL,
+                    extra_in_spec_json TEXT NOT NULL,
+                    spec_sha256 TEXT NOT NULL,
+                    checked_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 19)?;
+        }
 
         tx.commit()?;
         Ok(())
@@ -1668,7 +1720,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 18);
+            assert_eq!(user_version, 19);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1728,7 +1780,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 18);
+        assert_eq!(user_version, 19);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

@@ -199,6 +199,15 @@ import {
   PropagateOtelJobResponse,
 } from '../types/otel_ext';
 
+import {
+  DriftCheckReport,
+  SdksMetadataResponse,
+  TerraformApplyResult,
+  TerraformDestroyResult,
+  TerraformPlanResult,
+  TerraformStateResponse,
+} from '../types/contracts_ext';
+
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
 export type ManagedRuntimeKind = 'nodejs' | 'python';
@@ -3628,6 +3637,61 @@ export const api = {
     );
     return response.data;
   },
+
+  // Sprint 39: OpenAPI 3.1 contract, drift check, typed SDKs & Terraform provider
+  getOpenApiSpec: async (): Promise<Record<string, unknown>> => {
+    const response = await apiClient.get<Record<string, unknown>>('/v1/openapi.json');
+    return response.data;
+  },
+
+  runContractDriftCheck: async (): Promise<DriftCheckReport> => {
+    const response = await apiClient.post<DriftCheckReport>('/v1/contracts/drift-check', {});
+    return response.data;
+  },
+
+  getContractsSdks: async (): Promise<SdksMetadataResponse> => {
+    const response = await apiClient.get<SdksMetadataResponse>('/v1/contracts/sdks');
+    return response.data;
+  },
+
+  getTerraformState: async (): Promise<TerraformStateResponse> => {
+    const response = await apiClient.get<TerraformStateResponse>('/v1/contracts/terraform/state');
+    return response.data;
+  },
+
+  planTerraform: async (payload: {
+    format: 'hcl' | 'json';
+    content: string;
+    destroy?: boolean;
+  }): Promise<TerraformPlanResult> => {
+    const response = await apiClient.post<TerraformPlanResult>(
+      '/v1/contracts/terraform/plan',
+      payload,
+    );
+    return response.data;
+  },
+
+  applyTerraform: async (payload: {
+    format: 'hcl' | 'json';
+    content: string;
+  }): Promise<TerraformApplyResult> => {
+    const response = await apiClient.post<TerraformApplyResult>(
+      '/v1/contracts/terraform/apply',
+      payload,
+    );
+    return response.data;
+  },
+
+  destroyTerraform: async (payload?: {
+    addresses?: string[];
+    destroy_all?: boolean;
+  }): Promise<TerraformDestroyResult> => {
+    const response = await apiClient.post<TerraformDestroyResult>(
+      '/v1/contracts/terraform/destroy',
+      payload || { destroy_all: true },
+    );
+    return response.data;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3642,3 +3706,4 @@ export * from './client';
 export * from '../types/ha_mig_ext';
 export * from '../types/cloudpanel_ext';
 export * from '../types/otel_ext';
+export * from '../types/contracts_ext';
