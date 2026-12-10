@@ -1,0 +1,4529 @@
+<!doctype html>
+<html lang="en" data-visualize-standalone>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com https://persistent.oaistatic.com/plugins/visualize/; style-src 'unsafe-inline' blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com https://persistent.oaistatic.com/plugins/visualize/charts/; img-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>FusionPanel Readiness – Sprint 40</title>
+<style>:root{color-scheme:only dark;background:Canvas}html,body{margin:0}body{box-sizing:border-box;padding:1rem;background:inherit}iframe{display:block;width:100%;height:calc(100vh - 2rem);margin:0 auto;border:0}</style>
+
+</head>
+<body>
+<iframe id="codex-visualization" sandbox="allow-scripts" referrerpolicy="no-referrer" title="FusionPanel Readiness – Sprint 40" data-srcdoc="&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot; data-visualize-standalone&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot;&gt;
+&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src &#x27;none&#x27;; script-src &#x27;unsafe-inline&#x27; &#x27;unsafe-eval&#x27; &#x27;wasm-unsafe-eval&#x27; blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com https://persistent.oaistatic.com/plugins/visualize/; style-src &#x27;unsafe-inline&#x27; blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com https://persistent.oaistatic.com/plugins/visualize/charts/; img-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src &#x27;none&#x27;; object-src &#x27;none&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;&quot;&gt;
+&lt;title&gt;FusionPanel Readiness – Sprint 40&lt;/title&gt;
+&lt;style&gt;:root {
+  color-scheme: light dark;
+  background-color: var(
+    --background,
+    var(--color-background-primary, light-dark(rgb(255 255 255), rgb(24 24 24)))
+  ) !important;
+
+  /* Agent-facing contract; keep in sync with SKILL.md. */
+  --background: var(
+    --color-background-primary,
+    light-dark(rgb(255 255 255), rgb(24 24 24))
+  );
+  --foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --card: color-mix(in oklab, var(--foreground) 5%, var(--background));
+  --card-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --popover: var(
+    --color-background-secondary,
+    light-dark(rgb(255 255 255), rgb(45 45 45))
+  );
+  --popover-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --primary: var(
+    --color-text-info,
+    light-dark(rgb(51 156 255), rgb(131 195 255))
+  );
+  --primary-foreground: var(
+    --color-text-inverse,
+    light-dark(rgb(255 255 255), rgb(13 13 13))
+  );
+  --secondary: var(
+    --color-background-secondary,
+    light-dark(rgb(255 255 255 / 96%), rgb(54 54 54 / 96%))
+  );
+  --secondary-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --muted: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --muted-foreground: var(
+    --color-text-secondary,
+    light-dark(rgb(26 28 31 / 49.4%), rgb(255 255 255 / 49.8%))
+  );
+  --accent: var(
+    --color-background-info,
+    light-dark(rgb(229 242 255), rgb(13 39 63))
+  );
+  --accent-foreground: var(
+    --color-text-info,
+    light-dark(rgb(51 156 255), rgb(131 195 255))
+  );
+  --destructive: var(
+    --color-text-warning,
+    light-dark(rgb(226 85 7), rgb(255 133 73))
+  );
+  --border: var(
+    --color-border-secondary,
+    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
+  );
+  --input: var(
+    --color-border-primary,
+    light-dark(
+      rgb(26 28 31 / 11.8%),
+      color-mix(in oklab, rgb(0 0 0) 10%, transparent)
+    )
+  );
+  --ring: var(
+    --color-ring-primary,
+    light-dark(rgb(51 156 255), rgb(131 195 255 / 76%))
+  );
+  --font-size-base: var(--font-text-md-size, 16px);
+  --blue: light-dark(rgb(51 156 255), rgb(51 156 255));
+  --orange: light-dark(rgb(226 85 7), rgb(251 106 34));
+  --green: light-dark(rgb(0 162 64), rgb(64 201 119));
+  --red: light-dark(rgb(224 46 42), rgb(255 103 100));
+  --purple: light-dark(rgb(146 79 247), rgb(173 123 249));
+  --yellow: light-dark(rgb(255 195 0), rgb(255 210 64));
+  --viz-series-1: light-dark(rgb(51 156 255), rgb(131 195 255));
+  --viz-series-2: light-dark(rgb(243 136 59), rgb(245 154 86));
+  --viz-series-3: light-dark(rgb(93 201 119), rgb(116 213 139));
+  --viz-series-4: light-dark(rgb(235 119 177), rgb(240 143 192));
+  --viz-series-5: light-dark(rgb(155 121 236), rgb(170 145 239));
+  --viz-series-6: light-dark(rgb(58 185 177), rgb(90 203 194));
+
+  /* Internal implementation variables; not part of the agent contract. */
+  --font-sans:
+    -apple-system-body, ui-sans-serif, -apple-system, system-ui, &quot;Segoe UI&quot;,
+    Helvetica, &quot;Apple Color Emoji&quot;, Arial, sans-serif, &quot;Segoe UI Emoji&quot;,
+    &quot;Segoe UI Symbol&quot;;
+  --font-mono:
+    ui-monospace, SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;,
+    monospace;
+  --font-size-normal: max(11px, var(--font-size-base));
+  --font-size-tooltip: calc(var(--font-size-base) - 1px);
+  --font-size-small: max(11px, calc(var(--font-size-base) - 2px));
+  --font-size-h1: calc(var(--font-size-normal) * 1.7142857143);
+  --font-size-h2: calc(var(--font-size-normal) * 1.4285714286);
+  --font-size-h3: calc(var(--font-size-normal) * 1.2857142857);
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --icon-size: 16px;
+  --line-height-normal: calc(var(--font-size-normal) * 1.5);
+  --line-height-tooltip: calc(var(--font-size-tooltip) * 1.4285714286);
+  --line-height-small: calc(var(--font-size-small) + 4px);
+  --corner-shape: round;
+  --radius: var(--border-radius-lg, 8px);
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-full: 9999px;
+  --shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 8%);
+  --checkmark-image: url(&quot;data:image/svg+xml,%3Csvg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 17 17&#x27;%3E%3Cpath d=&#x27;M12.8961 3.64101C13.1297 3.41418 13.4984 3.37523 13.7779 3.56581C14.0571 3.75635 14.1554 4.11331 14.0299 4.41347L13.9615 4.53847L7.71151 13.7045C7.59411 13.8767 7.4063 13.9877 7.19881 14.0072C6.99136 14.0267 6.78564 13.9533 6.63826 13.806L2.88826 10.056L2.79842 9.9457C2.6192 9.67407 2.64927 9.30496 2.88826 9.06581C3.12738 8.82669 3.49647 8.79676 3.76815 8.97597L3.8785 9.06581L7.03084 12.2182L12.8053 3.74941L12.8961 3.64101Z&#x27;/%3E%3C/svg%3E&quot;);
+
+  /* Legacy aliases; not part of the current agent contract. */
+  --viz-bg: transparent;
+  --viz-panel: var(--card);
+  --viz-border: var(--border);
+  --viz-text: var(--foreground);
+  --viz-muted: var(--muted-foreground);
+  --viz-accent: var(--primary);
+  --viz-accent-text: var(--primary-foreground);
+  --viz-accent-bg: var(--accent);
+  --viz-font-size: var(--font-size-base);
+  --viz-warning: var(--destructive);
+}
+
+:root[data-theme=&quot;light&quot;] {
+  color-scheme: light;
+}
+
+:root[data-theme=&quot;dark&quot;] {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Keep the floating Page header&#x27;s clearance inside the scrolling document. */
+html[data-visualize-page-header] {
+  padding-block-start: var(--page-header-clearance);
+  scroll-padding-block-start: var(--page-header-clearance);
+}
+
+html[data-visualize-page-inline-inset] &gt; body {
+  padding-inline: var(--page-content-inline-inset);
+}
+
+html &gt; body {
+  /* Preserve MCP aliases for older inline renderers without creating :root cycles. */
+  --color-background-primary: var(
+    --background,
+    light-dark(rgb(255 255 255), rgb(24 24 24))
+  );
+  --color-text-primary: var(
+    --foreground,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --color-border-secondary: var(
+    --border,
+    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
+  );
+
+  margin: 0;
+  padding: var(--visualize-paint-gutter, 0px);
+  color: var(--foreground);
+  background: transparent !important;
+  font-family: var(--font-sans) !important;
+  -webkit-font-smoothing: antialiased;
+  font-size: var(--font-size-base);
+  line-height: calc(var(--font-size-base) * 1.625);
+  font-weight: var(--font-weight-normal);
+}
+
+.cursor-interaction {
+  cursor: var(--cursor-interaction, pointer);
+}
+
+a {
+  color: color-mix(in srgb, var(--viz-accent) 80%, var(--viz-text) 20%);
+  cursor: var(--cursor-interaction, pointer);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  font-weight: inherit;
+}
+
+a:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-thickness: 0.5px;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p {
+  margin-block: 0;
+}
+p,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+li,
+.table {
+  font-family: var(--font-sans);
+}
+
+h1 {
+  font-size: calc(var(--font-size-base) * 1.5);
+  line-height: 1.3333333333;
+}
+
+h2 {
+  font-size: calc(var(--font-size-base) * 1.25);
+  line-height: 1.4;
+}
+h3 {
+  font-size: calc(var(--font-size-base) * 1.125);
+  line-height: 1.5555555556;
+}
+h4 {
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+}
+h5,
+h6 {
+  font-size: var(--font-size-base);
+  line-height: calc(var(--font-size-base) * 1.625);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+b,
+strong,
+th {
+  font-weight: 600;
+}
+
+code:not(pre code) {
+  display: inline;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape);
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  word-break: break-word;
+}
+pre,
+pre code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.table {
+  width: 100%;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: calc(var(--font-size-base) * 0.875);
+  line-height: calc(var(--font-size-base) * 1.625);
+  font-family: var(--font-sans);
+}
+
+.table :is(th, td) {
+  padding-block: 10px;
+  padding-inline: 0 24px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  border-bottom-color: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.table :is(th, td):not(:last-child) {
+  padding-inline-end: calc(var(--font-size-base) * 1.5);
+}
+
+.table-responsive &gt; .table :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+.table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.table :is(caption, thead th) {
+  font-weight: 600;
+}
+
+.table thead :is(th, td) {
+  border-bottom-color: var(--border-strong, var(--input));
+  padding-block: calc(var(--font-size-base) / 2);
+  line-height: var(--font-size-base);
+}
+
+.table tbody tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+.table tbody :is(th, td) {
+  padding-block: calc(var(--font-size-base) * 0.625);
+}
+
+.table.table-sm :is(th, td) {
+  padding-block: 8px;
+}
+
+.table.table-sm :is(th, td):not(:last-child) {
+  padding-inline-end: 16px;
+}
+
+.table :is(.text-end, [align=&quot;right&quot;]) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(.text-center, [align=&quot;center&quot;]) {
+  text-align: center;
+}
+
+.table .text-nowrap {
+  white-space: nowrap;
+}
+
+#widget {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  background: transparent !important;
+}
+
+.card {
+  min-width: 0;
+  padding: 12px;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  border-radius: var(--radius-2xl);
+  corner-shape: var(--corner-shape);
+  color: var(--card-foreground);
+  background: var(--card);
+}
+
+.widget {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape);
+  box-shadow: 0 0 0 0.5px var(--border-strong, var(--border));
+  color: var(--foreground);
+  background: var(--background);
+}
+
+#widget &gt; :not(.card, .widget, .progress) {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+[data-codex-dashboard-annotation-hover],
+[data-codex-dashboard-annotation-hover] * {
+  cursor: var(--codex-dashboard-review-cursor, crosshair) !important;
+}
+
+@supports not (top: anchor(top)) {
+  [data-codex-dashboard-annotation-hover] {
+    outline: 2px dashed var(--blue) !important;
+    outline-offset: -2px;
+  }
+}
+
+[data-codex-dashboard-review-overlay]:popover-open,
+[data-codex-dashboard-note-marker] {
+  all: initial;
+}
+
+[data-dashboard-inspection=&quot;available&quot;]:not(:focus-visible) {
+  outline: none;
+}
+
+[data-dashboard-inspection=&quot;current&quot;],
+[data-codex-dashboard-review-overlay]:popover-open {
+  outline: 2px solid var(--blue);
+  outline-offset: min(
+    3px,
+    calc(var(--dashboard-gap, 16px) / 4),
+    calc(var(--visualize-paint-gutter, 5px) - 2px)
+  );
+}
+
+[data-codex-dashboard-review-overlay]:popover-open {
+  position: fixed;
+  position-anchor: auto;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  position-visibility: anchors-visible;
+  pointer-events: none;
+  /* Annotation targets range from individual table cells to whole blocks. */
+  border-radius: min(var(--radius-2xl), 20%);
+  outline-style: dashed;
+}
+
+[data-codex-dashboard-note-marker] {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 50% 50% 50% 3px;
+  background: var(--color-background-info-solid, var(--blue));
+  box-shadow:
+    0 0 0 1px white,
+    0 4px 8px -2px rgb(0 0 0 / 16%);
+}
+
+[data-codex-dashboard-note-marker]:enabled {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+[data-codex-dashboard-note-marker]:enabled:is(:hover, :focus-visible) {
+  scale: 1.08;
+  transform-origin: bottom left;
+}
+
+[data-dashboard-direct-editing]
+  &gt; :is(experimental-dash-block, dash-block)::part(header) {
+  touch-action: auto;
+  user-select: auto;
+}
+
+.tooltip {
+  position: fixed;
+  z-index: 50;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(
+    20rem,
+    var(--tooltip-available-width, calc(100vw - 10px)),
+    calc(100vw - 10px)
+  );
+  max-height: min(
+    var(--tooltip-available-height, calc(100vh - 10px)),
+    calc(100vh - 10px)
+  );
+  border: 1px solid var(--border);
+  corner-shape: var(--corner-shape);
+  overflow-wrap: break-word;
+  white-space: normal;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-sans);
+  padding: 5px 12px;
+  border-color: color-mix(
+    in oklab,
+    light-dark(var(--primary-foreground), var(--foreground)) 5%,
+    transparent
+  );
+  border-radius: var(--radius-2xl);
+  color: light-dark(var(--primary-foreground), var(--foreground));
+  background: light-dark(var(--foreground), var(--popover));
+  box-shadow: 0 8px 18px rgb(15 23 42 / 20%);
+  letter-spacing: -0.15px;
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(180px, 24%), 1fr));
+  gap: 10px;
+}
+
+.viz-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.viz-stat-value {
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.25;
+}
+
+.viz-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+hr {
+  width: 100%;
+  height: 1px;
+  margin-block: 6px;
+  border: 0;
+  background: var(--border);
+}
+
+.nav {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.progress {
+  display: flex;
+  height: 8px;
+  margin-block: calc((var(--line-height-normal, 1.5em) - 8px) / 2);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+}
+
+.progress-bar:only-child {
+  border-radius: var(--radius-full);
+}
+
+.progress-bar {
+  height: 100%;
+  flex-shrink: 0;
+  border: 0;
+  background: var(--viz-series-1);
+}
+
+.viz-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: color-mix(in srgb, var(--foreground) 40%, var(--muted-foreground));
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-family: var(--font-sans);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 1;
+}
+
+small,
+.text-small {
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+
+.text-muted {
+  color: var(--muted-foreground);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.viz-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.viz-controls &gt; .form-label {
+  display: grid;
+  min-width: min(100%, 260px);
+  flex: 1 1 280px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 0;
+}
+
+.viz-controls &gt; .form-label &gt; :is(.form-control, .form-range, .form-select) {
+  grid-column: 1 / -1;
+}
+
+.btn,
+.nav-link,
+.form-check-input,
+.form-control,
+.form-range,
+.form-select {
+  font: inherit;
+}
+
+/* Match inline alignment without overriding a containing flex or grid layout. */
+.btn,
+.nav-link,
+.form-control,
+.form-select,
+.form-range,
+.form-check {
+  vertical-align: middle;
+}
+
+.btn,
+.nav-link {
+  --btn-size: calc(12px + 2 * var(--control-spacing, 12px));
+  appearance: button;
+  display: inline-flex;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  -webkit-app-region: no-drag;
+  border: 1px solid var(--input);
+  corner-shape: var(--corner-shape);
+  cursor: var(--cursor-interaction, pointer);
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-font-smoothing: inherit;
+  font-family: var(--font-sans);
+  height: fit-content;
+  min-height: var(--btn-size);
+  padding-inline: var(--control-spacing, 12px);
+  border-color: transparent;
+  border-radius: var(--radius-full);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+}
+
+.btn {
+  border-color: var(--border);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+}
+
+/* Codex Button size=&quot;compact&quot;; appearance stays with the button variant. */
+.btn-sm {
+  --btn-size: 24px;
+  padding-inline: 8px;
+  font-size: calc(var(--font-size-base) * 12 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 12 / 16), 1px);
+  line-height: 16px;
+}
+
+.btn:is(.btn-block, .viz-tile) {
+  inline-size: 100%;
+}
+
+.btn.viz-tile {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+a.btn {
+  cursor: var(--cursor-interaction, pointer);
+  text-decoration: none;
+}
+
+.btn:not(:disabled):hover {
+  background: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.nav-link:not(:disabled):not([aria-disabled=&quot;true&quot;]):hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.btn-primary {
+  border-color: var(--border);
+  color: var(--primary-foreground);
+  background: var(--foreground);
+  background-clip: border-box;
+}
+
+.btn-primary .text-muted {
+  color: color-mix(in srgb, var(--primary-foreground) 50%, transparent);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--foreground) 80%, transparent);
+  background-clip: border-box;
+}
+
+.btn-ghost {
+  border-color: transparent;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+
+.btn-ghost:not(:disabled):hover {
+  color: var(--muted-foreground);
+  background: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.nav-pills .nav-link {
+  min-width: 0;
+  border-color: transparent;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+
+.nav-justified .nav-link {
+  flex: 1 1 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.nav-pills .nav-link.active {
+  color: var(--foreground);
+  background: var(--muted);
+}
+
+/* Shared preview chrome; product styles stay inside each variant. */
+.viz-dotted-background {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 14%, transparent) 0.8px,
+    transparent 0.8px
+  );
+  background-position: center;
+  background-size: 16px 16px;
+}
+
+.viz-carousel {
+  position: relative;
+  min-width: 0;
+}
+
+.viz-carousel:has(&gt; .viz-carousel-controls) {
+  min-height: calc(60px + var(--viz-carousel-picker-height, 0px));
+  padding-bottom: 60px;
+}
+
+.viz-carousel &gt; [data-variant][hidden] {
+  display: none !important;
+}
+
+.viz-carousel &gt; [data-variant] {
+  isolation: isolate;
+}
+
+.viz-carousel-controls {
+  --viz-carousel-hover: light-dark(
+    color-mix(in srgb, var(--foreground) 5.4%, transparent),
+    color-mix(in srgb, var(--foreground) 7.8%, transparent)
+  );
+  position: absolute;
+  z-index: 2;
+  bottom: 8px;
+  left: 50%;
+  display: flex;
+  width: max-content;
+  /* Leave room for the host&#x27;s design-controls launcher at the trailing edge. */
+  max-width: calc(100% - 96px);
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--foreground);
+  background: var(--background);
+  font-family: var(--font-sans);
+  /* Match the settings dropdown chrome independently of the content font size. */
+  font-size: 13px;
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+  transform: translateX(-50%);
+  user-select: none;
+}
+
+/* Keep authored mockup button styles out of the shared carousel chrome. */
+.viz-carousel-controls button,
+.viz-carousel-picker &gt; summary {
+  display: flex !important;
+  height: auto !important;
+  min-height: 30px;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px;
+  padding: 0 6px !important;
+  -webkit-app-region: no-drag;
+  border: 0 !important;
+  border-radius: 14px !important;
+  color: inherit !important;
+  background: transparent !important;
+  font: inherit !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.viz-carousel-controls &gt; button,
+.viz-carousel-picker &gt; summary {
+  position: relative;
+  isolation: isolate;
+}
+
+.viz-carousel-controls &gt; button {
+  --icon-size: 16px;
+  width: 30px !important;
+  padding: 0 !important;
+}
+
+.viz-carousel-picker &gt; summary {
+  padding-inline: 12px !important;
+}
+
+.viz-carousel-controls .viz-carousel-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  color: inherit;
+  transform: rotate(180deg);
+}
+
+.viz-carousel-controls &gt; button &gt; svg,
+.viz-carousel-controls .viz-carousel-caret,
+.viz-carousel-count {
+  opacity: 0.5;
+}
+
+.viz-carousel-controls &gt; button::before,
+.viz-carousel-picker &gt; summary::before {
+  position: absolute;
+  z-index: -1;
+  inset: 3px;
+  border-radius: 12px;
+  content: &quot;&quot;;
+  pointer-events: none;
+}
+
+.viz-carousel-controls &gt; button:hover::before,
+.viz-carousel-picker &gt; summary:hover::before {
+  background: var(--viz-carousel-hover);
+}
+
+.viz-carousel-controls &gt; button,
+.viz-carousel-controls [data-lucide],
+.viz-carousel-controls .lucide {
+  flex-shrink: 0;
+}
+
+.viz-carousel-picker {
+  min-width: 0;
+}
+
+.viz-carousel-picker &gt; summary {
+  min-width: 0;
+  list-style: none;
+}
+
+.viz-carousel-picker &gt; summary::-webkit-details-marker {
+  display: none;
+}
+
+.viz-carousel-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.viz-carousel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz-carousel-options {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  max-height: 240px;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: 0 4px 12px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 25%));
+}
+
+.viz-carousel-options &gt; button {
+  border-radius: max(0px, calc(var(--radius-lg) - 5px)) !important;
+  width: 100% !important;
+  min-height: 28px;
+  justify-content: flex-start !important;
+  padding: 4px 8px !important;
+  font-size: var(--font-size-small) !important;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.viz-carousel-options &gt; [aria-current=&quot;true&quot;],
+.viz-carousel-options &gt; button:hover {
+  background: var(--viz-carousel-hover) !important;
+}
+
+.btn:disabled,
+.nav-link:disabled,
+.nav-link[aria-disabled=&quot;true&quot;] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+[data-lucide] {
+  stroke-width: 1.6;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--foreground);
+}
+
+.form-control {
+  display: block;
+  width: 100%;
+  padding: 0 8px;
+  outline: none;
+  border: 1px solid var(--input);
+  corner-shape: var(--corner-shape);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  padding-inline: calc(4px + var(--control-spacing, 12px) / 2);
+  border-color: var(--input);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--popover) 96%, transparent);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 1.4285714286;
+}
+.form-control:is(
+  [type=&quot;file&quot;],
+  [type=&quot;date&quot;],
+  [type=&quot;datetime-local&quot;],
+  [type=&quot;month&quot;],
+  [type=&quot;week&quot;],
+  [type=&quot;color&quot;]
+) {
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  line-height: 18px;
+}
+.form-control:is(
+  [type=&quot;date&quot;],
+  [type=&quot;datetime-local&quot;],
+  [type=&quot;month&quot;],
+  [type=&quot;week&quot;]
+) {
+  padding-inline: var(--control-spacing, 12px);
+}
+
+.form-control::placeholder {
+  color: var(--muted-foreground);
+}
+
+.form-control[type=&quot;file&quot;] {
+  overflow: hidden;
+  cursor: var(--cursor-interaction, pointer);
+  padding: 0;
+}
+
+.form-control[type=&quot;file&quot;]::file-selector-button {
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--input);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+  cursor: inherit;
+  font: inherit;
+  min-height: calc(10px + 2 * var(--control-spacing, 12px));
+  padding-inline: var(--control-spacing, 12px);
+  margin-inline-end: var(--control-spacing, 12px);
+}
+
+.form-control[type=&quot;file&quot;]:not(:disabled):hover::file-selector-button {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--secondary));
+}
+
+.form-control-color[type=&quot;color&quot;] {
+  width: 40px;
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  padding: 3px;
+  cursor: var(--cursor-interaction, pointer);
+}
+
+.form-control-color[type=&quot;color&quot;]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.form-control-color[type=&quot;color&quot;]::-webkit-color-swatch {
+  border: 0;
+  border-radius: calc(var(--radius-lg) - 4px);
+  corner-shape: var(--corner-shape);
+}
+
+textarea.form-control {
+  height: auto;
+  resize: vertical;
+  min-height: 96px;
+  padding: 8px 10px;
+}
+
+.form-control:focus-visible {
+  border-color: var(--ring);
+  box-shadow: none;
+}
+.form-control:disabled {
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  opacity: 1;
+}
+.form-control[aria-invalid=&quot;true&quot;] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 20%, transparent);
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  cursor: not-allowed;
+}
+
+.form-select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: fit-content;
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  margin: 0;
+  /* The secondary icon role is 14px at compact density and 16px at web density. */
+  --icon-size: calc(10px + var(--control-spacing, 12px) / 2);
+  /* Settings dropdowns retain a 12px inset and a 4px text-to-chevron gap. */
+  padding: 0 calc(16px + var(--icon-size)) 0 12px;
+  outline: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: var(--corner-shape);
+  color: var(--foreground);
+  background-color: var(--secondary);
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      var(--muted-foreground) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      135deg,
+      transparent calc(50% - 0.6px),
+      var(--muted-foreground) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  background-position:
+    calc(100% - 12px - var(--icon-size) / 2) 50%,
+    calc(100% - 12px - var(--icon-size) * 0.18) 50%;
+  background-repeat: no-repeat;
+  background-size: calc(var(--icon-size) * 0.32) calc(var(--icon-size) * 0.32);
+  cursor: var(--cursor-interaction, default);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+}
+
+.form-select :is(option, optgroup) {
+  color: var(--popover-foreground);
+  background-color: var(--popover);
+}
+
+.form-select :is(option, optgroup):disabled {
+  color: var(--muted-foreground);
+}
+
+.form-select:not(:disabled):hover {
+  background-color: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.form-select:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.form-select:disabled {
+  opacity: 0.4;
+}
+
+.form-check {
+  display: flex;
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  align-items: center;
+  gap: 6px;
+}
+
+.form-check-input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--input);
+  color: var(--primary-foreground);
+  background-color: transparent;
+  cursor: var(--cursor-interaction, default);
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+.form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;] {
+  corner-shape: round;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  width: calc(10px + var(--control-spacing, 12px) / 2);
+  height: calc(10px + var(--control-spacing, 12px) / 2);
+  border-color: var(--border-strong, var(--input));
+  border-radius: calc(var(--radius-sm) / 2);
+  background-color: transparent;
+  color: var(--foreground);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input:not(:disabled):not(:checked):hover {
+  background-color: var(--card);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:is(:checked, :indeterminate) {
+  border-color: var(--border-strong, var(--input));
+  background-color: color-mix(in srgb, var(--popover) 96%, transparent);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:checked::before {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary-foreground);
+  content: &quot;&quot;;
+  mask: var(--checkmark-image) center / 12px 12px no-repeat;
+  background-color: var(--foreground);
+}
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:indeterminate::before {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 65%;
+  height: 6.65%;
+  margin: auto;
+  border-radius: var(--radius-full);
+  background: var(--foreground);
+  mask: none;
+  content: &quot;&quot;;
+}
+
+.form-check-input[type=&quot;radio&quot;] {
+  border-radius: var(--radius-full);
+  width: 16px;
+  height: 16px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+.form-check-input[type=&quot;radio&quot;]:checked {
+  border: 0;
+  background: radial-gradient(
+    circle,
+    var(--primary-foreground) 0 3px,
+    var(--foreground) 3px
+  );
+  box-shadow: none;
+}
+
+.form-check:not(.form-switch) .form-check-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;]:focus-visible {
+  border-color: var(--ring);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+}
+.form-check:not(.form-switch) .form-check-input[type=&quot;radio&quot;]:disabled,
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;radio&quot;]:disabled
+  + .form-check-label {
+  opacity: 0.5;
+}
+
+.form-switch .form-check-input:disabled,
+.form-switch .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.form-check-label {
+  color: var(--foreground);
+  cursor: var(--cursor-interaction, default);
+}
+
+.form-switch .form-check-input {
+  position: relative;
+  width: 32px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  box-shadow: none;
+  transition: background-color 200ms cubic-bezier(0, 0, 0.2, 1);
+}
+
+.form-switch .form-check-input::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid light-dark(var(--primary-foreground), var(--foreground));
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  content: &quot;&quot;;
+  transform: translate(2px, -50%);
+  transition: transform 200ms cubic-bezier(0, 0, 0.2, 1);
+  border-color: #fff;
+  background: #fff;
+}
+
+.form-switch .form-check-input:checked {
+  background: var(--blue);
+}
+
+.form-switch .form-check-input:checked::before {
+  transform: translate(14px, -50%);
+}
+
+.form-switch .form-check-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: none;
+}
+
+.form-range {
+  appearance: none;
+  display: block;
+  width: 100%;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--primary);
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  outline: none;
+  border-radius: var(--radius-full);
+  color: var(--foreground);
+  background: transparent;
+}
+
+.form-range::-webkit-slider-runnable-track {
+  background: var(--form-range-track, var(--border));
+  height: 2px;
+  border-radius: var(--radius-full);
+}
+
+.form-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  margin-top: -9px;
+  border-color: transparent;
+  background: currentColor;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Outline the native track and thumb, preserving the larger input hit area. */
+.form-range:focus-visible::-webkit-slider-runnable-track {
+  outline: 2px auto Highlight;
+  outline-color: -webkit-focus-ring-color;
+}
+
+.form-range::-moz-range-track {
+  background: var(--form-range-track, var(--border));
+  height: 2px;
+  border-radius: var(--radius-full);
+}
+
+.form-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  border-color: transparent;
+  background: currentColor;
+  box-shadow: var(--shadow-sm);
+}
+
+.form-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+.form-range:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.btn:not(.btn-primary, .viz-tile):is(
+  [aria-pressed=&quot;true&quot;],
+  [aria-selected=&quot;true&quot;],
+  .is-selected
+) {
+  border-color: transparent;
+  color: var(--primary-foreground);
+  background: var(--blue);
+}
+
+.btn.viz-tile:is([aria-pressed=&quot;true&quot;], [aria-selected=&quot;true&quot;], .is-selected) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.btn:focus-visible,
+.nav-link:focus-visible {
+  outline-offset: 2px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.viz-carousel-controls :is(button, summary):focus-visible {
+  outline: 2px solid var(--ring) !important;
+  outline-offset: 2px !important;
+}
+
+/* Web recipes are the default, including on renderers without inline style queries. */
+@supports (border-radius: if(style(--corner-shape: round): 1px; else: 2px)) {
+  /* Match the host&#x27;s proportional text-sm scale at every text preference. */
+  .tooltip,
+  .viz-badge,
+  .btn,
+  .nav-link,
+  .form-control,
+  .form-select {
+    font-size: if(
+      style(--corner-shape: round): round(
+          nearest,
+          calc(var(--font-size-base) * 14 / 16),
+          1px
+        );
+        else: round(nearest, calc(var(--font-size-base) * 13 / 14), 1px)
+    );
+  }
+
+  .btn-sm {
+    font-size: if(
+      style(--corner-shape: round): round(
+          nearest,
+          calc(var(--font-size-base) * 12 / 16),
+          1px
+        );
+        else: round(nearest, calc(var(--font-size-base) * 12 / 14), 1px)
+    );
+  }
+
+  .btn,
+  .nav-link,
+  .form-select {
+    border-radius: if(
+      style(--corner-shape: round): var(--radius-full); else: var(--radius-lg)
+    );
+  }
+
+  .form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;] {
+    border-radius: if(
+      style(--corner-shape: round): calc(var(--radius-sm) / 2);
+        else: calc(var(--radius-lg) * 0.4)
+    );
+  }
+
+  .tooltip {
+    font-weight: if(
+      style(--corner-shape: round): 600; else: var(--font-weight-normal)
+    );
+  }
+}
+
+@media (pointer: coarse) {
+  .viz-carousel:has(&gt; .viz-carousel-controls) {
+    min-height: calc(76px + var(--viz-carousel-picker-height, 0px));
+    padding-bottom: 76px;
+  }
+
+  .btn,
+  .nav-link,
+  .viz-carousel-controls button,
+  .viz-carousel-picker &gt; summary,
+  .form-control,
+  .form-select {
+    --btn-size: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Keep small-screen WebKit from zooming when a text field receives focus. */
+  .form-control,
+  .form-select {
+    font-size: max(16px, calc(var(--font-size-base) * 14 / 16));
+    font-size: max(
+      16px,
+      round(nearest, calc(var(--font-size-base) * 14 / 16), 1px)
+    );
+  }
+  .form-control:is(
+    [type=&quot;file&quot;],
+    [type=&quot;date&quot;],
+    [type=&quot;datetime-local&quot;],
+    [type=&quot;month&quot;],
+    [type=&quot;week&quot;],
+    [type=&quot;time&quot;],
+    [type=&quot;color&quot;]
+  ) {
+    height: 44px;
+    min-height: 44px;
+    font-size: max(16px, calc(var(--font-size-base) * 14 / 16));
+    font-size: max(
+      16px,
+      round(nearest, calc(var(--font-size-base) * 14 / 16), 1px)
+    );
+  }
+
+  .form-control[type=&quot;file&quot;]::file-selector-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .form-control-color[type=&quot;color&quot;] {
+    width: 44px;
+    height: 44px;
+  }
+
+  .form-control:is(
+    [type=&quot;date&quot;],
+    [type=&quot;datetime-local&quot;],
+    [type=&quot;month&quot;],
+    [type=&quot;time&quot;],
+    [type=&quot;week&quot;]
+  ) {
+    min-width: 0;
+    max-width: 100%;
+    padding-block: 8px;
+  }
+
+  .form-check {
+    min-height: 44px;
+    padding-inline: 15px;
+  }
+
+  .form-check-input {
+    position: relative;
+  }
+
+  .form-check-input::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    content: &quot;&quot;;
+    transform: translate(-50%, -50%);
+  }
+
+  .form-check-label {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .form-range {
+    height: 44px;
+    touch-action: pan-y;
+  }
+}
+
+svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+#widget &gt; svg {
+  width: 100%;
+}
+
+/* Model-authored chart rules can otherwise stretch icons after these styles load. */
+svg.lucide {
+  display: block;
+  width: var(--icon-size) !important;
+  height: var(--icon-size) !important;
+  flex: none;
+  margin: 0 !important;
+  stroke-width: 1.6;
+}
+
+.text-warning,
+.text-destructive {
+  color: var(--destructive);
+}
+
+html:where([data-visualize-live]) &gt; body {
+  line-height: var(--font-line-height-base);
+}
+
+:where(html[data-visualize-live]) table,
+:where(html[data-visualize-live]) .table {
+  font: inherit;
+}
+
+:where(html[data-visualize-live]) small,
+:where(html[data-visualize-live]) .text-small {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+:where(html[data-visualize-live]) .table thead :is(th, td) {
+  line-height: inherit;
+}
+
+html&gt;body{padding:0}&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;script type=&quot;application/json&quot; id=&quot;codex-visualization-widget-state&quot;&gt;__CODEX_VISUALIZATION_WIDGET_STATE__&lt;/script&gt;
+&lt;script&gt;(() =&gt; {
+  const root = document.documentElement;
+  const mediaQuery = globalThis.matchMedia(&quot;(prefers-color-scheme: dark)&quot;);
+  const apply = Reflect.apply;
+  const isArray = Array.isArray;
+  const hasOwn = Object.hasOwn;
+  const parentWindow = globalThis.parent;
+  const stringify = JSON.stringify;
+  const parse = JSON.parse;
+  const encode = TextEncoder.prototype.encode.bind(new TextEncoder());
+  const initialStateElement = document.getElementById(
+    &quot;codex-visualization-widget-state&quot;,
+  );
+  const initialGlobals = parse(initialStateElement?.textContent ?? &quot;{}&quot;);
+  initialStateElement?.remove();
+  /** @type {Record&lt;string, unknown&gt; | null} */
+  let state = initialGlobals.widgetState ?? null;
+  const statePersistence = initialGlobals.statePersistence ?? &quot;none&quot;;
+  let nextStateRequestId = 0;
+  /** @type {Map&lt;number, { resolve: () =&gt; void; reject: (error: Error) =&gt; void; timeout: ReturnType&lt;typeof globalThis.setTimeout&gt;; serializedState: string }&gt;} */
+  const pendingStateWrites = new Map();
+  const persistenceError = () =&gt;
+    Object.assign(
+      new Error(&quot;The host could not persist the widget state update&quot;),
+      {
+        code: -32000,
+        data: { code: &quot;widget_state_persistence_failed&quot;, retryable: false },
+      },
+    );
+  /**
+   * @param {object} prototype
+   * @param {string} property
+   */
+  const getPrototypeGetter = (prototype, property) =&gt; {
+    // oxlint-disable-next-line typescript/unbound-method -- invoked through captured Reflect.apply
+    const getter = Object.getOwnPropertyDescriptor(prototype, property)?.get;
+    if (getter == null) {
+      throw new Error(`Missing ${property} getter`);
+    }
+    return getter;
+  };
+  const getMessageData = getPrototypeGetter(MessageEvent.prototype, &quot;data&quot;);
+  const getMessagePorts = getPrototypeGetter(MessageEvent.prototype, &quot;ports&quot;);
+  const getMessageSource = getPrototypeGetter(MessageEvent.prototype, &quot;source&quot;);
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const addHostMessageListener = MessagePort.prototype.addEventListener;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const postHostMessage = MessagePort.prototype.postMessage;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const startHostPort = MessagePort.prototype.start;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const stopMessagePropagation = Event.prototype.stopImmediatePropagation;
+  /** @type {MessagePort | null} */
+  let hostPort = null;
+  const postToHost = (type, payload) =&gt; {
+    if (hostPort != null) {
+      apply(postHostMessage, hostPort, [{ type, ...payload }]);
+    }
+  };
+  const openExternal = ({ href }) =&gt; {
+    if (globalThis.navigator.userActivation?.isActive === true) {
+      postToHost(&quot;open-external&quot;, { href });
+    }
+  };
+  const sendFollowUpMessage = ({ context, prompt, title }) =&gt; {
+    if (globalThis.navigator.userActivation?.isActive === true) {
+      postToHost(&quot;follow-up&quot;, { context, prompt, title });
+    }
+    return Promise.resolve();
+  };
+  /**
+   * @param {Record&lt;string, unknown&gt; | ((previous: Record&lt;string, unknown&gt; | null) =&gt; Record&lt;string, unknown&gt;)} next
+   * @returns {Promise&lt;void&gt;}
+   */
+  const setWidgetState = async (next) =&gt; {
+    const nextState = typeof next === &quot;function&quot; ? next(state) : next;
+    if (
+      nextState == null ||
+      typeof nextState !== &quot;object&quot; ||
+      isArray(nextState)
+    ) {
+      throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+    }
+    const inputState = stringify(
+      nextState,
+      (_key, /** @type {unknown} */ value) =&gt; {
+        if (
+          typeof value === &quot;undefined&quot; ||
+          typeof value === &quot;function&quot; ||
+          typeof value === &quot;symbol&quot; ||
+          (typeof value === &quot;number&quot; &amp;&amp; !Number.isFinite(value))
+        ) {
+          throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+        }
+        return value;
+      },
+    );
+    const parsedState = parse(inputState);
+    if (
+      parsedState == null ||
+      typeof parsedState !== &quot;object&quot; ||
+      isArray(parsedState)
+    ) {
+      throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+    }
+    const storedState = {
+      modelContent: null,
+      privateContent: null,
+      ...parsedState,
+    };
+    const serializedState = stringify(storedState);
+    if (encode(serializedState).length &gt; 16 * 1024) {
+      throw new TypeError(
+        &quot;Widget state must be a JSON object of at most 16 KiB&quot;,
+      );
+    }
+    if (
+      hasOwn(storedState, &quot;imageIds&quot;) &amp;&amp;
+      (!isArray(storedState.imageIds) ||
+        storedState.imageIds.some(
+          (/** @type {unknown} */ id) =&gt; typeof id !== &quot;string&quot;,
+        ))
+    ) {
+      throw new TypeError(&quot;Widget state imageIds must be an array of strings&quot;);
+    }
+    if (storedState.imageIds?.length &gt; 0) {
+      throw Object.assign(
+        new TypeError(&quot;Visualization state does not support image attachments&quot;),
+        { code: -32602, data: { code: &quot;images_unsupported&quot; } },
+      );
+    }
+    state = storedState;
+    globalThis.openai.widgetState = state;
+    globalThis.dispatchEvent(
+      new CustomEvent(&quot;openai:set_globals&quot;, {
+        detail: { globals: { widgetState: state } },
+      }),
+    );
+    if (statePersistence === &quot;none&quot;) {
+      throw persistenceError();
+    }
+    const id = ++nextStateRequestId;
+    return new Promise((resolve, reject) =&gt; {
+      const timeout = globalThis.setTimeout(() =&gt; {
+        pendingStateWrites.delete(id);
+        reject(persistenceError());
+      }, 30_000);
+      pendingStateWrites.set(id, { resolve, reject, timeout, serializedState });
+      postToHost(&quot;widget-state-write&quot;, { id, state: serializedState });
+    });
+  };
+  const bindingElement = document.getElementById(&quot;codex-visualization-bindings&quot;);
+  const mockElement = document.getElementById(&quot;codex-connector-mocks&quot;);
+  const fileElement = document.getElementById(&quot;codex-preview-files&quot;);
+  const connectorGlobals = {};
+  if (bindingElement != null || mockElement != null || fileElement != null) {
+    const bindings = parse(bindingElement?.textContent ?? &quot;{}&quot;);
+    bindingElement?.remove();
+    const values = new Map();
+    for (const [name, binding] of Object.entries(bindings)) {
+      if (binding.type === &quot;json&quot;) values.set(name, structuredClone(binding.value));
+    }
+    const pending = [bindings];
+    while (pending.length) {
+      const object = pending.pop();
+      Object.freeze(object);
+      for (const child of Object.values(object)) {
+        if (child !== null &amp;&amp; typeof child === &quot;object&quot;) pending.push(child);
+      }
+    }
+    const updates = [];
+    if (mockElement != null) {
+      const mocks = Object.entries(parse(mockElement.textContent));
+      mockElement.remove();
+      for (const [name, value] of mocks) {
+        values.set(name, value);
+        updates.push({ name, revision: 1, state: &quot;ready&quot;, value: { type: &quot;json&quot;, value } });
+      }
+    }
+    if (fileElement != null) {
+      const files = parse(fileElement.textContent);
+      fileElement.remove();
+      const blobs = new Map();
+      const urls = [];
+      for (const [name, binding] of Object.entries(bindings)) {
+        if (binding.type !== &quot;file&quot; || !hasOwn(files, binding.path)) continue;
+        const file = files[binding.path];
+        let blob = blobs.get(binding.path);
+        if (blob == null) {
+          const bytes = Uint8Array.fromBase64?.(file.base64) ??
+            Uint8Array.from(atob(file.base64), (char) =&gt; char.charCodeAt(0));
+          blob = new Blob([bytes], { type: file.mimeType });
+          blobs.set(binding.path, blob);
+        }
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        values.set(name, { name: file.name, blob, url });
+        updates.push({ name, revision: 1, state: &quot;ready&quot;, value: { type: &quot;file&quot;, ...file } });
+      }
+      globalThis.addEventListener(&quot;pagehide&quot;, (event) =&gt; {
+        // A persisted pagehide can restore this same document and its subscriptions.
+        if (event.persisted) return;
+        for (const url of urls) URL.revokeObjectURL(url);
+        urls.length = 0;
+      });
+    }
+    if (mockElement != null || fileElement != null) connectorGlobals.visualizationData = { updates };
+    connectorGlobals.visualization = {
+      get bindings() {
+        return bindings;
+      },
+      /** @param {string} name @param {(value: unknown) =&gt; void} callback */
+      onData(name, callback) {
+        if (typeof callback !== &quot;function&quot;) {
+          throw new TypeError(&quot;onData requires a callback&quot;);
+        }
+        try {
+          callback(values.get(name));
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Keep authored callback failures local.
+          console.error(&quot;Live visualization data callback failed&quot;, error);
+        }
+        // A static preview delivers the current value once per subscription.
+        return () =&gt; {};
+      },
+    };
+  }
+  const syncTheme = () =&gt; {
+    const theme = mediaQuery.matches ? &quot;dark&quot; : &quot;light&quot;;
+    root.dataset.theme = theme;
+    globalThis.openai = {
+      ...globalThis.openai,
+      ...connectorGlobals,
+      openExternal,
+      sendFollowUpMessage,
+      setWidgetState,
+      theme,
+      visualizationStyleVariables: {},
+      visualizationTheme: theme,
+      widgetState: state,
+      statePersistence,
+      stateModelContext: &quot;none&quot;,
+    };
+    globalThis.dispatchEvent(
+      new CustomEvent(&quot;openai:set_globals&quot;, {
+        detail: { globals: globalThis.openai },
+      }),
+    );
+  };
+  const sendHeight = () =&gt; {
+    postToHost(&quot;height&quot;, {
+      height: Math.ceil(
+        Math.max(
+          document.body.scrollHeight,
+          document.body.getBoundingClientRect().height,
+        ),
+      ),
+    });
+  };
+
+  globalThis.addEventListener(
+    &quot;message&quot;,
+    (event) =&gt; {
+      const data = apply(getMessageData, event, []);
+      const ports = apply(getMessagePorts, event, []);
+      const source = apply(getMessageSource, event, []);
+      if (
+        hostPort != null ||
+        source !== parentWindow ||
+        typeof data !== &quot;object&quot; ||
+        data?.type !== &quot;codex-visualization-initialize&quot; ||
+        !isArray(ports) ||
+        ports.length !== 1
+      ) {
+        return;
+      }
+      apply(stopMessagePropagation, event, []);
+      const nextHostPort = ports[0];
+      try {
+        apply(addHostMessageListener, nextHostPort, [
+          &quot;message&quot;,
+          (event) =&gt; {
+            const data = apply(getMessageData, event, []);
+            if (typeof data === &quot;object&quot; &amp;&amp; data?.type === &quot;measure&quot;) {
+              sendHeight();
+            } else if (
+              typeof data === &quot;object&quot; &amp;&amp;
+              data?.type === &quot;widget-state-result&quot;
+            ) {
+              /** @type {unknown} */
+              const id = data.id;
+              if (typeof id !== &quot;number&quot;) {
+                return;
+              }
+              const pending = pendingStateWrites.get(id);
+              if (pending != null) {
+                pendingStateWrites.delete(id);
+                globalThis.clearTimeout(pending.timeout);
+                if (data.ok === true) {
+                  pending.resolve();
+                } else {
+                  pending.reject(persistenceError());
+                }
+              }
+            }
+          },
+        ]);
+        apply(startHostPort, nextHostPort, []);
+      } catch {
+        return;
+      }
+      hostPort = nextHostPort;
+      for (const [id, { serializedState }] of pendingStateWrites) {
+        postToHost(&quot;widget-state-write&quot;, { id, state: serializedState });
+      }
+      sendHeight();
+    },
+    { capture: true },
+  );
+  document.currentScript?.remove();
+  mediaQuery.addEventListener(&quot;change&quot;, syncTheme);
+  globalThis.addEventListener(&quot;click&quot;, (event) =&gt; {
+    if (event.defaultPrevented) {
+      return;
+    }
+    let element = null;
+    if (event.target instanceof globalThis.Element) {
+      element = event.target;
+    } else if (event.target instanceof globalThis.Node) {
+      element = event.target.parentElement;
+    }
+    const link = element?.closest(&quot;a[href]&quot;);
+    const href = link?.getAttribute(&quot;href&quot;);
+    if (href == null) {
+      return;
+    }
+    if (href.startsWith(&quot;#&quot;)) {
+      let id;
+      try {
+        id = decodeURIComponent(href.slice(1));
+      } catch {
+        return;
+      }
+      const target = id.length === 0 ? root : document.getElementById(id);
+      if (
+        target == null ||
+        globalThis.navigator.userActivation?.isActive !== true
+      ) {
+        return;
+      }
+      event.preventDefault();
+      postToHost(&quot;scroll-to&quot;, {
+        top: target.getBoundingClientRect().top + globalThis.scrollY,
+      });
+      return;
+    }
+    event.preventDefault();
+    openExternal({ href });
+  });
+  new ResizeObserver(sendHeight).observe(document.body);
+  syncTheme();
+})();
+&lt;/script&gt;
+&lt;section id=&quot;fusionpanel-readiness-sprint-40&quot; aria-labelledby=&quot;fp-readiness-title&quot;&gt;
+  &lt;style&gt;
+    #fusionpanel-readiness-sprint-40 { color-scheme: only dark; background: Canvas; color: CanvasText; --foreground: CanvasText; --muted-foreground: color-mix(in srgb, CanvasText 76%, Canvas); --muted: color-mix(in srgb, CanvasText 17%, Canvas); --primary: CanvasText; --primary-foreground: Canvas; --input: color-mix(in srgb, CanvasText 44%, Canvas); --border: color-mix(in srgb, CanvasText 25%, Canvas); --viz-series-1: color-mix(in srgb, AccentColor 60%, CanvasText); --font-size-base: 14px; }
+    #fusionpanel-readiness-sprint-40 .fp-delta { color: var(--muted-foreground); }
+    #fusionpanel-readiness-sprint-40 { display:grid; gap:var(--font-size-base); }
+    #fusionpanel-readiness-sprint-40 .fp-stack { display:grid; gap:calc(var(--font-size-base) * .4); }
+    #fusionpanel-readiness-sprint-40 .fp-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:var(--font-size-base); align-items:center; }
+    #fusionpanel-readiness-sprint-40 .fp-chart { display:grid; place-items:center; width:min(100%,390px); justify-self:center; }
+    #fusionpanel-readiness-sprint-40 .fp-chart &gt; * { grid-area:1/1; }
+    #fusionpanel-readiness-sprint-40 .fp-chart svg { width:100%; display:block; }
+    #fusionpanel-readiness-sprint-40 .fp-center { text-align:center; pointer-events:none; }
+    #fusionpanel-readiness-sprint-40 .fp-gates { display:grid; gap:calc(var(--font-size-base) * .3); }
+    #fusionpanel-readiness-sprint-40 .fp-track { stroke:var(--muted); pointer-events:none; }
+    #fusionpanel-readiness-sprint-40 .fp-value { stroke:var(--viz-series-1); opacity:.58; }
+    #fusionpanel-readiness-sprint-40 .fp-value.fp-active { opacity:1; }
+    #fusionpanel-readiness-sprint-40 td:first-child { overflow-wrap:anywhere; }
+    @media (max-width:560px) {
+      #fusionpanel-readiness-sprint-40 .fp-layout { grid-template-columns:minmax(0,1fr); }
+      #fusionpanel-readiness-sprint-40 .fp-chart { width:min(100%,300px); }
+      #fusionpanel-readiness-sprint-40 .fp-legend { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      #fusionpanel-readiness-sprint-40 .fp-value { transition:opacity 160ms ease-in-out; }
+    }
+  &lt;/style&gt;
+
+  &lt;header class=&quot;fp-stack&quot;&gt;
+    &lt;h1 id=&quot;fp-readiness-title&quot;&gt;FusionPanel · Readiness by Layer&lt;/h1&gt;
+    &lt;p class=&quot;text-small text-muted&quot;&gt;&lt;code&gt;master 5aa2c34&lt;/code&gt; · Code through Sprint 40 (&lt;code&gt;787f6ab&lt;/code&gt;) · Sprints 41–70 planned&lt;/p&gt;
+  &lt;/header&gt;
+
+  &lt;div class=&quot;fp-gates text-small&quot;&gt;
+    &lt;p&gt;&lt;b&gt;Work package gates · 20 points each&lt;/b&gt;&lt;br&gt;S Scope · I Implementation · U Unit tests · R Real integration · E End-to-end&lt;/p&gt;
+    &lt;p&gt;0 no credit · 10 partial credit · 15 expanded partial implementation · 20 criterion met. Provisional mean across 63 work packages.&lt;/p&gt;
+  &lt;/div&gt;
+
+  &lt;details class=&quot;text-small&quot;&gt;
+    &lt;summary&gt;&lt;strong&gt;Installability · 60%&lt;/strong&gt; · S38 · unchanged&lt;/summary&gt;
+    &lt;p&gt;Scope 20/20 · Implementation 10/20 · Unit tests 20/20 · Real integration 10/20 · End-to-end 0/20.&lt;/p&gt;
+    &lt;p&gt;Reproducible packaging and updater checks are documented. An Ubuntu Docker smoke run supports partial installation credit. A clean install of the current artifact, systemd activation, reboot, and rollback on a Debian 12 VM remain pending. Packaging has not changed since Sprint 33.&lt;/p&gt;
+    &lt;p&gt;&lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/sessions/S38.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;Criteria&lt;/a&gt; · &lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/SPRINT_02_HANDOFF_2026-11-15.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;Installation smoke run&lt;/a&gt; · &lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/SPRINT_12_EVIDENCE.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;VM qualification status&lt;/a&gt;&lt;/p&gt;
+  &lt;/details&gt;
+
+  &lt;details class=&quot;text-small&quot;&gt;
+    &lt;summary&gt;Sprints 34–40 · progress and outstanding evidence&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;&lt;b&gt;34 · Containers.&lt;/b&gt; Compose, GPU, and idle settings. The reviewed deploy route updates state in SQLite.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;35 · WordPress.&lt;/b&gt; Fleet, staging, and repair screens. The push action records the result without copying data.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;36 · Compliance.&lt;/b&gt; Audit chain, CSP, and provenance metadata. The registered signature still needs artifact verification.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;37 · Migration.&lt;/b&gt; Read-only SQLite discovery and dry runs. Cutover and rollback record state transitions.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;38 · Observability.&lt;/b&gt; Authenticated Prometheus metrics, ingestion, and span records. External OTLP delivery is pending.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;39 · Contracts.&lt;/b&gt; OpenAPI and SDKs. Terraform remains a scaffold with simulated state.&lt;/li&gt;
+      &lt;li&gt;&lt;b&gt;40 · GA.&lt;/b&gt; The endpoint derives its 100% score from fixed counts and gate values. The disaster recovery drill does not restore a real backup.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+
+  &lt;div class=&quot;fp-layout&quot;&gt;
+    &lt;div class=&quot;fp-chart&quot; role=&quot;img&quot; aria-label=&quot;Average readiness of 59.52 percent across 63 work packages. Six concentric rings, one per layer.&quot;&gt;
+      &lt;svg viewBox=&quot;0 0 364 364&quot; aria-hidden=&quot;true&quot;&gt;
+        &lt;g transform=&quot;translate(182 182) rotate(-90)&quot; fill=&quot;none&quot; stroke-width=&quot;12&quot; id=&quot;fp-readiness-arcs&quot;&gt;
+          &lt;circle r=&quot;66&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;66&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;86.250000 13.750000&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;87&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;87&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;68.750000 31.250000&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;108&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;108&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;62.307692 37.692308&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;129&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;129&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;80.000000 20.000000&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;150&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;150&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;50.000000 50.000000&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;171&quot; pathLength=&quot;100&quot; class=&quot;fp-track&quot;&gt;&lt;/circle&gt;
+          &lt;circle r=&quot;171&quot; pathLength=&quot;100&quot; class=&quot;fp-value&quot; stroke-dasharray=&quot;40.454545 59.545455&quot;&gt;&lt;/circle&gt;
+        &lt;/g&gt;
+      &lt;/svg&gt;
+      &lt;div class=&quot;fp-center&quot; aria-hidden=&quot;true&quot;&gt;
+        &lt;h2 class=&quot;tabular-nums&quot;&gt;59.52%&lt;/h2&gt;
+        &lt;p class=&quot;text-small text-muted&quot;&gt;+0.48 pp&lt;/p&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+    &lt;div class=&quot;fp-stack fp-legend&quot; id=&quot;fp-readiness-selector&quot; role=&quot;group&quot; aria-label=&quot;Select a layer, from innermost to outermost&quot;&gt;&lt;/div&gt;
+  &lt;/div&gt;
+
+  &lt;div class=&quot;fp-stack&quot; aria-live=&quot;polite&quot;&gt;
+    &lt;h2 id=&quot;fp-readiness-detail&quot;&gt;&lt;/h2&gt;
+    &lt;p class=&quot;text-small&quot; id=&quot;fp-readiness-delta&quot;&gt;&lt;/p&gt;
+    &lt;div class=&quot;table-responsive&quot;&gt;
+      &lt;table class=&quot;table table-sm&quot; aria-labelledby=&quot;fp-readiness-detail&quot;&gt;
+        &lt;thead&gt;&lt;tr&gt;&lt;th scope=&quot;col&quot;&gt;Work package&lt;/th&gt;&lt;th scope=&quot;col&quot; class=&quot;text-end text-nowrap&quot;&gt;S/I/U/R/E&lt;/th&gt;&lt;th scope=&quot;col&quot; class=&quot;text-end&quot;&gt;Previous → revised&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+        &lt;tbody id=&quot;fp-readiness-packages&quot;&gt;&lt;/tbody&gt;
+      &lt;/table&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+
+  &lt;p class=&quot;text-small text-muted&quot;&gt;Implementation credit increased for 6 packages · Gate I, 69.05% → 71.43% · Integration and end-to-end scores use prior evidence.&lt;br&gt;&lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/READINESS_CATALOG_2026-11-17.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;Catalog and criteria&lt;/a&gt; · &lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/SPRINTS.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;Sprint records&lt;/a&gt; · &lt;a href=&quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/docs/execution/SPRINTS_31_40_PLAN.md&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;&gt;Sprint 31–40 criteria&lt;/a&gt;&lt;/p&gt;
+
+  &lt;script type=&quot;application/json&quot; id=&quot;fp-readiness-data&quot;&gt;[
+  {
+    &quot;name&quot;: &quot;Core&quot;,
+    &quot;average&quot;: 86.25,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S01&quot;,
+        &quot;name&quot;: &quot;Domain model&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Typed identifiers, validated domains, ownership and lifecycle transitions. Required integration: Serialization compatibility and ownership boundaries. Required E2E: Exercise validated resource lifecycle through the integrated API.&quot;,
+        &quot;note&quot;: &quot;The full domain model workflow through the API is still pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S02&quot;,
+        &quot;name&quot;: &quot;Control-plane API&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Real HTTP health and authenticated capability discovery. Required integration: Actual HTTP listener and secret-redacted errors. Required E2E: Real API binary plus real CLI, valid/invalid credentials.&quot;,
+        &quot;note&quot;: &quot;Sprint 39 adds an OpenAPI 3.1 document and TypeScript, Python, and Rust SDKs. Historical API/CLI evidence still applies. The new contract has yet to be checked against the complete router.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S03&quot;,
+        &quot;name&quot;: &quot;Agent protocol&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Strict versioned operation envelopes and safe validation. Required integration: Golden request/response compatibility. Required E2E: Real agent socket through control plane after S24.&quot;,
+        &quot;note&quot;: &quot;New operations extend the protocol contracts. Historical protocol qualification still applies.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S04&quot;,
+        &quot;name&quot;: &quot;Persistent jobs&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Transactional SQLite job transitions and claims. Required integration: Separate DB connections, concurrent claims, reopen. Required E2E: Kill/restart worker; reconcile running jobs without duplicate work.&quot;,
+        &quot;note&quot;: &quot;Sprint 33 adds LIFO compensation and traces for composite operations in the control store. Recovery after a worker fails while executing a real operation still needs evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S05&quot;,
+        &quot;name&quot;: &quot;Administrative CLI&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Real HTTP client, safe tokens, human/JSON output. Required integration: Local HTTP failure fixture, timeouts, redaction. Required E2E: Real CLI against real API process.&quot;,
+        &quot;note&quot;: &quot;Credit carried forward from the previous snapshot. No new evidence supported changing the gates.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S06&quot;,
+        &quot;name&quot;: &quot;Foundation integration&quot;,
+        &quot;value&quot;: 90,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          10
+        ],
+        &quot;before&quot;: 90,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          10
+        ],
+        &quot;scope&quot;: &quot;Reconcile and integrate five reviewed packages, freeze executable contracts. Required integration: API/CLI and real SQLite, clean workspace build. Required E2E: Run test harness against built binaries.&quot;,
+        &quot;note&quot;: &quot;Sprints 1–2 and 10 document the reconciled workspace and runnable API, CLI, and agent binaries. The existing workflows cover parts of the integrated contract.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S07&quot;,
+        &quot;name&quot;: &quot;Real test laboratory&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Black-box acceptance runner, disposable service fixtures and evidence capture. Required integration: Real HTTP processes, databases and Docker service fixtures. Required E2E: API/CLI process journey; later browser/VM suites must fail when prerequisite missing.&quot;,
+        &quot;note&quot;: &quot;Credit carried forward from the previous snapshot. No new evidence supported changing the gates.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S08&quot;,
+        &quot;name&quot;: &quot;Identity and permissions&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Tenant/site-scoped RBAC, users, sessions, password hashing and revocation model. Required integration: Real persistence reopen and independent tenant contexts. Required E2E: Denied cross-tenant API requests after S25.&quot;,
+        &quot;note&quot;: &quot;Sprint 9 documents cross-tenant 403 responses, scoped tokens, and TOTP. Sprint 1 documents session persistence and revocation.&quot;
+      }
+    ],
+    &quot;before&quot;: 86.25
+  },
+  {
+    &quot;name&quot;: &quot;Components&quot;,
+    &quot;average&quot;: 68.75,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S09&quot;,
+        &quot;name&quot;: &quot;Hosting plans and configuration&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;PHP/static/reverse-proxy specs, per-user isolation and validated Nginx/PHP configuration plans. Required integration: nginx -t and PHP-FPM config checks in disposable containers. Required E2E: Create domain, serve uploaded content and undo failed provision after S26.&quot;,
+        &quot;note&quot;: &quot;Sprint 30 persists PHP-FPM pools and renders configuration. Sprint 32 adds disk, bandwidth, and isolation policies. Deployment of these settings and their effects on the host still need evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S10&quot;,
+        &quot;name&quot;: &quot;Database adapters&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          0
+        ],
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          0
+        ],
+        &quot;scope&quot;: &quot;MariaDB/MySQL and PostgreSQL create/users/grants/dump/restore adapters with host/container strategies. Required integration: Real disposable MariaDB and PostgreSQL grant/dump/restore. Required E2E: App writes data then restores it on a separate DB instance.&quot;,
+        &quot;note&quot;: &quot;Sprint 33 adds coordinated site, database, and user records in the control store. A workflow with a real database engine and files remains pending. Sprint 5 evidence for PostgreSQL and MariaDB still applies.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S11&quot;,
+        &quot;name&quot;: &quot;Backup and recovery core&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 40 adds a multi-region recovery record. The control store fills in the restore steps, and the data loss result depends on the audit chain. Previous evidence from real backups still applies.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Real files plus DB backup manifests, checksums, retention and independent restore. Required integration: Real filesystem archive/restore with tamper detection. Required E2E: Restore to a separate target and verify file hashes and application records.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S12&quot;,
+        &quot;name&quot;: &quot;Container management&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 34 adds models and endpoints for Compose, GPU assignment, and sleep/wake. Compose deploy updates the stack state in SQLite. Sprint 13 remains the qualified workflow with real Docker.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Docker/Compose lifecycle, image inventory, resource limits, networks and volumes. Required integration: Real isolated Docker daemon/container lifecycle. Required E2E: Deploy stateful service, restart it and prove volume data survives.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S13&quot;,
+        &quot;name&quot;: &quot;DNS management&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 27 adds DNS templates and DNSSEC records. The route builds records from a hash without signing a zone. Sprint 7 credit for integration with BIND9 still applies.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Zone/record/provider contracts, local authoritative backend and DNSSEC support boundary. Required integration: Real disposable authoritative DNS; query actual records. Required E2E: Create/update record, resolve via DNS and verify exported zone restoration.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S14&quot;,
+        &quot;name&quot;: &quot;Mail management&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 27 stores Rspamd, relay, and webmail preferences and exposes delivery logs. The reviewed route persists the policy. Existing credit comes from the Sprint 11 SMTP, IMAP, and DKIM workflow.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Mail domain/mailbox/relay config, credentials and service ownership; actual local delivery path. Required integration: Disposable SMTP/IMAP services, real send and retrieve. Required E2E: Mailbox-to-mailbox message delivery and retrieval; external deliverability remains separate.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S15&quot;,
+        &quot;name&quot;: &quot;Host security controls&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 36 adds CSP rendering and violation reporting. Evidence of policy enforcement in a browser and the effects of host controls is still pending.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Firewall/SSH/WAF/CSP typed policies, validation and safe apply plans. Required integration: Real config parsers and namespace/container WAF traffic. Required E2E: Benign requests succeed, malicious requests blocked, emergency access preserved.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S16&quot;,
+        &quot;name&quot;: &quot;Metrics, alerts and incidents&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Host/site/container metrics contracts, Prometheus, probes, alert delivery and incident states. Required integration: Actual HTTP/TCP probe targets and webhook receivers. Required E2E: Trigger a real fixture outage, receive alert and resolve incident.&quot;,
+        &quot;note&quot;: &quot;Sprint 38 adds sample ingestion and authenticated Prometheus metrics. The trace endpoint persists spans. Delivery to an external OTLP collector still needs evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S18&quot;,
+        &quot;name&quot;: &quot;Migration discovery and planner&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 37 opens SQLite in read-only mode and inventories sites, databases, certificates, and cron jobs. The dry run compares the inventory with the tenant. I was already 20/20. A recorded run against a real copy or an executed fixture is still pending.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Read-only CloudPanel/version discovery, normalized inventory and explicit dry-run actions. Required integration: Real SQLite fixtures, symlinks, cron and certificate parsing. Required E2E: Read sanitized server copy, plan import without changing source or target.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S19&quot;,
+        &quot;name&quot;: &quot;Deployment workflows&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 31 adds webhooks, deployment windows, dual approval, and artifact records. The endpoint calls simulate_build_execution. This snapshot grants no credit for actual Git builds.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Git builds, signed webhooks, releases, previews, approval and rollback contracts. Required integration: Local git repo, real build runner and isolated release directories. Required E2E: Deploy known commit, serve it, rollback and verify prior content.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S20&quot;,
+        &quot;name&quot;: &quot;Administration and customer workflows&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Users/resellers, quotas, white-label settings, maintenance plans and reports. Required integration: Persist/reopen profiles and generate real report artifacts. Required E2E: Customer scopes and scheduled report delivery through integrated UI.&quot;,
+        &quot;note&quot;: &quot;Sprint 28 extends the reseller hierarchy, quotas, branding, plans, and reports. Reports use real SQLite inventory with uptime and scan fields derived from plan settings or defaults. Implementation remains partial.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S21&quot;,
+        &quot;name&quot;: &quot;Node management&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 33 adds declared node capacity and load-aware placement recommendations. Transfer states are recorded in SQLite. A verified transfer between two agents is still pending.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Enrollment, key identity, revocation, load-aware placement and movement plans. Required integration: Two real local service identities with signed transport fixtures. Required E2E: Enrol two disposable nodes, revoke one and reject its further requests.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S22&quot;,
+        &quot;name&quot;: &quot;WordPress management&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 35 adds records for plugins, staging, repair, and Redis. Pushing from staging updates SQLite without copying files or database contents. Operation against a real WordPress instance remains pending.&quot;,
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;WP-CLI operations, staging/updates/repair/integrity and URL rewrite plans. Required integration: Actual disposable WordPress/MariaDB and WP-CLI. Required E2E: Update/stage/restore real WordPress and inspect content/database.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S23&quot;,
+        &quot;name&quot;: &quot;Secrets and encryption&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 26 adds destination management and snapshot references. Encryption and restoration in a real Restic repository still need evidence.&quot;,
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Encrypted secret storage, key rotation, scoped access and backup-key recovery. Required integration: Real encrypted files/store reopen and key rotation. Required E2E: Inject secret into isolated service without logging it; recover after restore.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S39&quot;,
+        &quot;name&quot;: &quot;Remote backup destinations&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;S3-compatible, SFTP/FTPS, B2/GCS contracts, encryption, retention and verification. Required integration: Actual MinIO and SSH/FTPS fixtures; native cloud checks explicitly gated. Required E2E: Upload/verify/restore off-host; fail corrupt artifact and inaccessible key.&quot;,
+        &quot;note&quot;: &quot;Sprint 26 registers SFTP, FTPS, B2, GCS, S3, and local destinations. Destination verification only updates SQLite state, and the reviewed snapshot flow does not invoke Restic. Sprint 6 credit for real MinIO still applies.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S40&quot;,
+        &quot;name&quot;: &quot;Application templates and image scanning&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Versioned validated app manifests, image digests, Grype/Syft adapters and deploy gates. Required integration: Real representative image deploy/scan/SBOM, pinned tool versions. Required E2E: Launch representative stateful/stateless templates, gate vulnerable image.&quot;,
+        &quot;note&quot;: &quot;Sprint 21 adds catalog entries and digest comparisons. Sprint 24 applies rules to supplied CVE findings and persists the SBOM. The scan endpoint does not execute Trivy or Grype. A workflow with a real scanner and application is pending.&quot;
+      }
+    ],
+    &quot;before&quot;: 68.75
+  },
+  {
+    &quot;name&quot;: &quot;Integration&quot;,
+    &quot;average&quot;: 62.30769230769231,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S24&quot;,
+        &quot;name&quot;: &quot;Real node runtime&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 33 adds compensation in the control store. Sprint 2 evidence for separate binaries and restarts still applies. Resource compensation on real nodes is pending.&quot;,
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Implement authenticated local socket, operation execution, ownership and durable compensation. Required integration: Real Unix socket, worker jobs and disposable filesystem. Required E2E: Control plane performs real agent operation; interrupted work reconciles.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S25&quot;,
+        &quot;name&quot;: &quot;Identity/API integration&quot;,
+        &quot;value&quot;: 90,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          10
+        ],
+        &quot;before&quot;: 90,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          10
+        ],
+        &quot;scope&quot;: &quot;Connect scoped permissions, session lifecycle and authentication to actual API. Required integration: Real API/persistence, expired/revoked sessions and tenant separation. Required E2E: Browser/CLI cannot access another tenant or retain revoked permission.&quot;,
+        &quot;note&quot;: &quot;Sprint 23 adds passkey and OIDC routes and token controls. Evidence from a real OIDC provider and browser is still pending. The Sprints 1 and 9 records support the RBAC and revocation credit.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S26&quot;,
+        &quot;name&quot;: &quot;Hosting runtime/API&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Real provision/update/delete/suspend/resume for static, PHP and proxy sites. Required integration: Actual Nginx/PHP through agent in disposable OS. Required E2E: Serve multiple real domains, deploy writeable app and test failed provision rollback.&quot;,
+        &quot;note&quot;: &quot;The Sprint 30 API renders PHP-FPM configuration. Sprint 32 persists quotas and edge policies. Serving a PHP app through the applied pool and verifying host limits remain pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S27&quot;,
+        &quot;name&quot;: &quot;Database/backup runtime&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Connect databases and backup jobs to agent with independent restore paths. Required integration: Real databases and persistent backup store across worker restart. Required E2E: Create/write/backup/delete/restore and compare exact data.&quot;,
+        &quot;note&quot;: &quot;Sprint 40 adds a disaster recovery record. The code records successful steps without restoring an artifact, so it earns no restoration credit. Sprint 6 evidence of a real restore still applies.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S28&quot;,
+        &quot;name&quot;: &quot;Container runtime/API&quot;,
+        &quot;value&quot;: 85,
+        &quot;gates&quot;: [
+          20,
+          15,
+          20,
+          20,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 34 adds Compose content validation, persisted stacks, GPU capacity checks, and idle policy validation in the API. I rises to 15/20 for those routes and rules. Deploy updates SQLite state. Real Compose, GPU, and wake behavior still needs evidence.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          10
+        ],
+        &quot;scope&quot;: &quot;Connect real container operations, policies and jobs to API. Required integration: Actual Docker agent operations and shared port/network ownership. Required E2E: Create stateful app via API, inspect real service and retain data on restart.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/control-store/src/containers_adv_ext.rs#L215&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S29&quot;,
+        &quot;name&quot;: &quot;DNS/mail runtime/API&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Connect DNS/mail jobs with ownership, credential storage and service reload. Required integration: Real DNS queries plus SMTP/IMAP message exchange. Required E2E: Create domain/mailbox through API, resolve records and send/retrieve actual mail.&quot;,
+        &quot;note&quot;: &quot;DNSSEC and extended mail policy gain API routes and persistence. The documented operational coverage still comes from DNS and mail in Sprints 7 and 11.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S30&quot;,
+        &quot;name&quot;: &quot;Deployments runtime/API&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 31 connects signed webhooks, previews, deployment windows, and approvals. Both the webhook and the manual trigger call the build simulator. Implementation credit remains partial.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Execute builds/previews/approvals and safe deployment recovery. Required integration: Real Git webhooks, build execution and proxy switching. Required E2E: Change service content, intentionally fail release and rollback.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S31&quot;,
+        &quot;name&quot;: &quot;Monitoring runtime/API&quot;,
+        &quot;value&quot;: 100,
+        &quot;gates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;before&quot;: 100,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Connect collection/probes/alerts/incidents and token-gated metrics endpoint. Required integration: Real node/container metrics plus notifications. Required E2E: Kill fixture service and measure actual alert/incident recovery.&quot;,
+        &quot;note&quot;: &quot;Sprint 38 exposes node state and persisted samples to Prometheus and adds trace storage. Sprints 10 and 25 still support the existing credit. External scraping and OTLP delivery need evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S33&quot;,
+        &quot;name&quot;: &quot;WordPress runtime&quot;,
+        &quot;value&quot;: 35,
+        &quot;gates&quot;: [
+          20,
+          15,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 35 adds staging and fleet flows that validate actions and save changes for each instance, building on the existing install and update driver. I rises to 15/20 for this control flow. Pushing still does not copy content, and URL rewriting updates metadata.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Connect install/update/staging/repair/restore with mandatory pre-backup. Required integration: Real WordPress data and invalid plugin recovery. Required E2E: Stage change, push, update, intentionally break plugin, recover real site.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/control-store/src/wp_fleet_ext.rs#L662&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S34&quot;,
+        &quot;name&quot;: &quot;Multi-node runtime&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 33 implements placement recommendations, assignment changes, and LIFO compensation. The transfer checksum represents assignment metadata. Transmitting and checking files and data across agents remains pending.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Integrate enrollment, signed node requests, movement, placement and revocation. Required integration: Two disposable actual agent nodes. Required E2E: Move site and its data between nodes, isolate failed node.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S35&quot;,
+        &quot;name&quot;: &quot;Migration execution&quot;,
+        &quot;value&quot;: 45,
+        &quot;gates&quot;: [
+          20,
+          15,
+          10,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 37 opens SQLite in read-only mode, inventories a source, computes a diff, and persists the plan. I rises to 15/20 for import preparation. The cutover uses supplied results without performing synchronization or switching the service.&quot;,
+        &quot;before&quot;: 40,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Apply reviewed dry-run using normal provisioning/restore; record unsupported mappings. Required integration: Real exported fixture files/DBs and target services. Required E2E: Import sanitized CloudPanel workload and compare served content/data.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/api/src/cloudpanel_ext.rs#L169&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S36&quot;,
+        &quot;name&quot;: &quot;Administration runtime&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          20,
+          10,
+          0,
+          0
+        ],
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          10,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Connect resellers, branding, service plans, reports and quotas. Required integration: Actual scheduled report/persistence and plan actions. Required E2E: Tenant-specific branding/limits and report delivered via live workflow.&quot;,
+        &quot;note&quot;: &quot;Sprint 28 connects the API, SQLite, and the UI for resellers, branding, quotas, plans, and manual report generation. I reflects those connections. R and E remain zero pending observed scheduling and delivery.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S37&quot;,
+        &quot;name&quot;: &quot;Security runtime&quot;,
+        &quot;value&quot;: 45,
+        &quot;gates&quot;: [
+          20,
+          15,
+          10,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 36 connects per-site CSP policy storage, validation, header rendering, and violation reporting. I rises to 15/20. Applying these policies in the proxy, browser, and host still needs evidence.&quot;,
+        &quot;before&quot;: 40,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Apply WAF/firewall/SSH/CSP policies with audit and lockout prevention. Required integration: Disposable namespace/VM actual packet and HTTP behavior. Required E2E: Block attack traffic while keeping administrative recovery working.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/control-store/src/compliance_ext.rs#L297&quot;
+      }
+    ],
+    &quot;before&quot;: 60.76923076923077
+  },
+  {
+    &quot;name&quot;: &quot;Interface&quot;,
+    &quot;average&quot;: 80.0,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S17&quot;,
+        &quot;name&quot;: &quot;Unified administration frontend&quot;,
+        &quot;value&quot;: 70,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprints 34–40 add screens for stacks, WordPress, compliance, migration, telemetry, contracts, and GA. Frontend suites exist in the source. No browser results with real dependencies were located for this commit.&quot;,
+        &quot;before&quot;: 70,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          0
+        ],
+        &quot;scope&quot;: &quot;Accessible responsive shell, API client, login flow and selectable feature-mode UX. Required integration: Browser against real health/capability API; mock mode clearly segregated. Required E2E: Playwright against real API, including unauthorized and unavailable states.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S32&quot;,
+        &quot;name&quot;: &quot;Frontend live workflows&quot;,
+        &quot;value&quot;: 90,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          20
+        ],
+        &quot;note&quot;: &quot;New screens and component test suites are present. The browser credit with a real backend comes from the previous hosting and Docker workflows.&quot;,
+        &quot;before&quot;: 90,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Connect live site/container/auth workflows and selectable modes to backend. Required integration: Real browser/API interactions without route interception. Required E2E: Provision and operate a real site/container from browser.&quot;
+      }
+    ],
+    &quot;before&quot;: 80.0
+  },
+  {
+    &quot;name&quot;: &quot;Distribution&quot;,
+    &quot;average&quot;: 50.0,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S38&quot;,
+        &quot;name&quot;: &quot;Installer, update and recovery&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          0
+        ],
+        &quot;note&quot;: &quot;60/100. Scope 20, implementation 10, unit tests 20, real integration 10, and E2E 0. No new packaging changes or VM evidence. Provenance preflight checks metadata and signature presence without cryptographically verifying the current artifact.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          20,
+          10,
+          0
+        ],
+        &quot;scope&quot;: &quot;Fresh install/systemd, signed artifacts verification, update and recovery rollback. Required integration: Disposable Debian VM install/update/reboot. Required E2E: Failed update returns working services; local recovery works without UI.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S41&quot;,
+        &quot;name&quot;: &quot;CI and build qualification&quot;,
+        &quot;value&quot;: 40,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          0
+        ],
+        &quot;note&quot;: &quot;No qualification runs were found for 787f6ab on the push, pull_request, and workflow_dispatch events queried. Historical results still apply.&quot;,
+        &quot;before&quot;: 40,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          0
+        ],
+        &quot;scope&quot;: &quot;Reliable package/workspace CI, service integration lanes and separate VM qualification. Required integration: Real builds/tests and container-service jobs. Required E2E: CI fails on deliberate broken fixture; evidence artifacts are preserved.&quot;
+      }
+    ],
+    &quot;before&quot;: 50.0
+  },
+  {
+    &quot;name&quot;: &quot;Validation&quot;,
+    &quot;average&quot;: 40.45454545454545,
+    &quot;items&quot;: [
+      {
+        &quot;id&quot;: &quot;S42&quot;,
+        &quot;name&quot;: &quot;Foundation and identity E2E&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          20,
+          10
+        ],
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          20,
+          10
+        ],
+        &quot;scope&quot;: &quot;Complete real-process API/CLI and tenant isolation journeys. Required integration: Actual API/CLI/DB/session stores. Required E2E: Auth success/deny/revoke, worker interruption and CLI exit behavior.&quot;,
+        &quot;note&quot;: &quot;Sprints 1, 2, and 9 report real binaries, persistent sessions, restarts, and tenant separation. Interruption during an in-flight job still needs end-to-end evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S43&quot;,
+        &quot;name&quot;: &quot;Hosting and runtime E2E&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          10,
+          10,
+          10,
+          10
+        ],
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Domain-aware real HTTP/TLS/PHP/proxy/cron/file/limit journeys. Required integration: Real Nginx/PHP and cron execution. Required E2E: Read/write/upload/cache/redirect, domain mismatch and rollback.&quot;,
+        &quot;note&quot;: &quot;Sprint 30 reports passing workspace checks, including targeted PHP pool configuration validation and API tenant isolation cases. U is partial. Serving PHP in Nginx and enforcing actual limits remain pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S44&quot;,
+        &quot;name&quot;: &quot;Database and restore E2E&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 26 records restore verification without recovering content. Existing credit comes from workflows using real engines and the Sprint 6 restore.&quot;,
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Engine-specific grants and verified local/remote restoration journeys. Required integration: Real MariaDB/PostgreSQL and independent backup target. Required E2E: Exact content/schema/permission verification after destructive fixture loss.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S45&quot;,
+        &quot;name&quot;: &quot;Containers and app catalog E2E&quot;,
+        &quot;value&quot;: 60,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          20,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 34 adds stack, GPU, and sleep/wake configuration. Updating SQLite state does not establish a running Compose stack, GPU access, or actual volume persistence.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          20,
+          10
+        ],
+        &quot;scope&quot;: &quot;Real Compose/image/volume/limit/isolation/update/template journeys. Required integration: Docker inspect plus service and data probes. Required E2E: Stateful app restart/update, limits and isolation checked on real daemon.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S46&quot;,
+        &quot;name&quot;: &quot;CI/CD release E2E&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Git webhook to actual release, previews, approvals and rollback. Required integration: Real Git repo, builder, app and reverse proxy. Required E2E: Observe changed response content; reject unsafe volume blue-green transition.&quot;,
+        &quot;note&quot;: &quot;Sprint 31 adds Git, preview, and approval steps to the control panel. Builds are simulated. The workflow from Git to served content and rollback is still pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S47&quot;,
+        &quot;name&quot;: &quot;WordPress E2E&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 35 includes API cases for staging and repair. Results from those cases and observed effects on the WordPress site and database are still pending.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Actual WordPress update/staging/plugin failure/core repair and URL rewrite. Required integration: WP-CLI, MariaDB and served WordPress. Required E2E: Backup before update, repair and verify user content after restore.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S48&quot;,
+        &quot;name&quot;: &quot;Observability E2E&quot;,
+        &quot;value&quot;: 80,
+        &quot;gates&quot;: [
+          20,
+          20,
+          0,
+          20,
+          20
+        ],
+        &quot;note&quot;: &quot;Sprint 38 adds network telemetry, Prometheus, and spans. Existing outage and recovery credit comes from Sprints 10 and 25. No additional workflow with external Prometheus or OTLP was found.&quot;,
+        &quot;before&quot;: 80,
+        &quot;beforeGates&quot;: [
+          20,
+          20,
+          0,
+          20,
+          20
+        ],
+        &quot;scope&quot;: &quot;Metrics, real outages, alerts, public status and incident lifecycle. Required integration: Real collectors and notification receivers. Required E2E: Measured outage causes alert and recovery resolves incident without false healthy.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S49&quot;,
+        &quot;name&quot;: &quot;Multi-node failure E2E&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 33 records copy and rollback steps. The checksum uses IDs, the domain, and the database name. Data transfer during node failure remains unverified.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Two-node relocation, revoked keys, network partition and durable operation recovery. Required integration: Two real VMs/agents and controlled packet loss. Required E2E: Kill node during move; preserve data and reject revoked node.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S50&quot;,
+        &quot;name&quot;: &quot;DNS and mail E2E&quot;,
+        &quot;value&quot;: 50,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 27 adds DNSSEC APIs, DNS templates, and mail configuration. Publishing and cryptographically validating a zone and exercising the new mail policies remain pending.&quot;,
+        &quot;before&quot;: 50,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Authoritative DNS, DNSSEC and real mailbox send/receive/restore. Required integration: Actual resolver, SMTP/IMAP and signature validation. Required E2E: Roundtrip message and zone restore; external reputation separately qualified.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S51&quot;,
+        &quot;name&quot;: &quot;Administration and update E2E&quot;,
+        &quot;value&quot;: 40,
+        &quot;gates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;before&quot;: 40,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Customer scope, reports, limits and fresh install/update/recovery journeys. Required integration: Real services and disposable Debian VM. Required E2E: Reboot/update failure plus emergency local recovery.&quot;,
+        &quot;note&quot;: &quot;Sprint 40 adds no Debian VM run. Sprint 12 still records the full update and recovery workflow as NOT_RUN.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S52&quot;,
+        &quot;name&quot;: &quot;Security and secrets qualification&quot;,
+        &quot;value&quot;: 65,
+        &quot;gates&quot;: [
+          20,
+          15,
+          10,
+          10,
+          10
+        ],
+        &quot;note&quot;: &quot;Sprint 36 creates and verifies a hash chain over SQLite audit records. I rises to 15/20 for that implemented control. Delivery to immutable storage or syslog and a full security regression run remain pending.&quot;,
+        &quot;before&quot;: 60,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          10,
+          10
+        ],
+        &quot;scope&quot;: &quot;Tenant isolation, MFA/SSO/passkey gaps, audit integrity, secret rotation and hostile paths. Required integration: Actual request/agent/store paths, not mocked policy alone. Required E2E: Forbidden actions fail at real boundary and no canary secret leaks.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/control-store/src/compliance_ext.rs#L593&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S53&quot;,
+        &quot;name&quot;: &quot;Migration and rollback qualification&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 37 discovers sources and computes a diff. The cutover records state using supplied results. Import, service switching, and rollback on real files and databases remain pending.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Full sanitized workload import and independent machine/data rollback drill. Required integration: Real source export and target services. Required E2E: Compare files/data/cron/TLS; recover independently and measure interruption.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S54&quot;,
+        &quot;name&quot;: &quot;Hosting/WordPress capability closure&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Audit every HOST/WP requirement and schedule/fix evidence gaps without claiming absent support. Required integration: Repeat only affected real journeys. Required E2E: Every committed capability has artifact or explicit unresolved blocker.&quot;,
+        &quot;note&quot;: &quot;Sprint 35 expands WordPress management through the control store. Real staging, repair, caching, and recovery workflows are still pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S55&quot;,
+        &quot;name&quot;: &quot;Containers/deployments capability closure&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Audit CTR/DEP coverage, hardware and stateful limits; track gaps. Required integration: Actual template/build/release tools. Required E2E: No feature quietly removed; unsupported hardware/auto-scale remains explicit.&quot;,
+        &quot;note&quot;: &quot;Sprint 34 adds code for stacks, GPU, and sleep. No new qualified evidence was found for real image, volume, resource, and recovery scenarios.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S56&quot;,
+        &quot;name&quot;: &quot;Data/network capability closure&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Audit BAK/DB/NET coverage and native destination/mail limits. Required integration: Actual engines, stores, DNS and mail. Required E2E: All modes have data-integrity evidence and recovery limits.&quot;,
+        &quot;note&quot;: &quot;Sprints 26–27 extend the backup, database, DNS, and mail interfaces. Restic, actual SQL, signed DNSSEC, and new mail policies still need dependency-level evidence.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S57&quot;,
+        &quot;name&quot;: &quot;Operations/administration capability closure&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Audit OBS/NODE/ADM/SEC/MIG coverage and unresolved integration defects. Required integration: Actual operational services. Required E2E: Document each missing capability with owner and retest gate.&quot;,
+        &quot;note&quot;: &quot;Sprint 39 adds OpenAPI and clients. The verifier compares declared route lists. The Terraform provider is a scaffold, and the IaC routes manage state in SQLite. Operational closure with real clients and resources remains pending.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S58&quot;,
+        &quot;name&quot;: &quot;Variant compatibility qualification&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Test each selectable user workflow and incompatible combination against feature registry. Required integration: Real variants use same authorization/audit jobs. Required E2E: Change mode safely with preview, export/backup and rollback when required.&quot;,
+        &quot;note&quot;: &quot;No new execution results were found to qualify the Compose, GPU, WordPress, OTel, or Terraform variants as complete product workflows.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S59&quot;,
+        &quot;name&quot;: &quot;Performance and failure budget&quot;,
+        &quot;value&quot;: 35,
+        &quot;gates&quot;: [
+          20,
+          15,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;Sprint 40 adds SQLite query timing, p95/p99 calculations, and a threshold check. I rises to 15/20 for the measurement code. It times up to 64 serial queries. Concurrent load, resource use, and recovery remain pending.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Measure resource use, queue concurrency, capacity and recovery under actual load. Required integration: Real processes with bounded measured stress. Required E2E: Published hardware/config, p95/p99, data integrity after interrupted operations.&quot;,
+        &quot;source&quot;: &quot;https://github.com/scherenhaenden/FusionPanel/blob/5aa2c34/crates/control-store/src/ga_ext.rs#L294&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S60&quot;,
+        &quot;name&quot;: &quot;HA and autoscaling feasibility&quot;,
+        &quot;value&quot;: 40,
+        &quot;gates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;before&quot;: 40,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          10,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Evaluate research-only HA/autoscaling with failure/consistency model; do not promise unsupported behavior. Required integration: Real proof only if feasible; otherwise recorded blocker. Required E2E: No HA/zero-downtime claim without measured failover and data safety.&quot;,
+        &quot;note&quot;: &quot;The GA scenario records an HA promotion and uses audit chain integrity as a health signal. It does not establish quorum or measured failover across regions.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S61&quot;,
+        &quot;name&quot;: &quot;Release integration and regression&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;The GA endpoint marks all 162 features closed from a constant count table with four fixed gate values. It does not read feature evidence. The audited workspace version is 0.12.0-dev.1.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Collect reviewed outputs, dependency provenance, locked build, full regression and known gaps. Required integration: Clean build plus required actual integration lanes. Required E2E: Fresh machine install and selected full browser/API/CLI journeys.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S62&quot;,
+        &quot;name&quot;: &quot;Final recovery and operator handbook&quot;,
+        &quot;value&quot;: 30,
+        &quot;gates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;note&quot;: &quot;The Sprint 40 disaster recovery scenario reports restoration and zero data loss from states assembled in the control store. Recovery on independent machines with data comparison remains pending.&quot;,
+        &quot;before&quot;: 30,
+        &quot;beforeGates&quot;: [
+          20,
+          10,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Timed operator exercise, backup keys, maintenance/cutover/runbook and rollback. Required integration: Independent restore to another disposable machine. Required E2E: Operator follows documented commands and serves recovered application/data.&quot;
+      },
+      {
+        &quot;id&quot;: &quot;S63&quot;,
+        &quot;name&quot;: &quot;Final Jules correction reserve&quot;,
+        &quot;value&quot;: 20,
+        &quot;gates&quot;: [
+          20,
+          0,
+          0,
+          0,
+          0
+        ],
+        &quot;before&quot;: 20,
+        &quot;beforeGates&quot;: [
+          20,
+          0,
+          0,
+          0,
+          0
+        ],
+        &quot;scope&quot;: &quot;Reserved final corrections and evidence handoff before access ends. Required integration: Affected real dependency retest. Required E2E: Release status honest: accepted, blocked and deferred with no hidden losses.&quot;,
+        &quot;note&quot;: &quot;No qualified closure evidence was found for the correction reserve. The GA endpoint assigns closure by default without reviewing each feature’s evidence.&quot;
+      }
+    ],
+    &quot;before&quot;: 40.0
+  }
+]&lt;/script&gt;
+  &lt;script&gt;
+    (() =&gt; {
+      const root = document.getElementById(&#x27;fusionpanel-readiness-sprint-40&#x27;);
+      const layers = JSON.parse(root.querySelector(&#x27;#fp-readiness-data&#x27;).textContent);
+      const marks = root.querySelector(&#x27;#fp-readiness-arcs&#x27;);
+      const legend = root.querySelector(&#x27;#fp-readiness-selector&#x27;);
+      const heading = root.querySelector(&#x27;#fp-readiness-detail&#x27;);
+      const change = root.querySelector(&#x27;#fp-readiness-delta&#x27;);
+      const table = root.querySelector(&#x27;#fp-readiness-packages&#x27;);
+      const fmt = new Intl.NumberFormat(&#x27;en&#x27;, {style:&#x27;percent&#x27;, minimumFractionDigits:2, maximumFractionDigits:2});
+      const percentage = value =&gt; fmt.format(value / 100);
+      const points = value =&gt; new Intl.NumberFormat(&quot;en&quot;, { maximumFractionDigits: 2, signDisplay: &quot;exceptZero&quot; }).format(value) + &quot; pp&quot;;
+      marks.replaceChildren();
+      const controls = layers.map((layer, index) =&gt; {
+        const track = document.createElementNS(&#x27;http://www.w3.org/2000/svg&#x27;, &#x27;circle&#x27;);
+        track.setAttribute(&#x27;r&#x27;, 66 + index * 21);
+        track.setAttribute(&#x27;pathLength&#x27;, &#x27;100&#x27;);
+        track.classList.add(&#x27;fp-track&#x27;);
+        const arc = track.cloneNode();
+        arc.classList.replace(&#x27;fp-track&#x27;, &#x27;fp-value&#x27;);
+        arc.classList.add(&#x27;cursor-interaction&#x27;);
+        arc.setAttribute(&#x27;stroke-dasharray&#x27;, `${layer.average} ${100 - layer.average}`);
+        arc.setAttribute(&#x27;data-tooltip&#x27;, `${layer.name} · ${percentage(layer.average)}`);
+        arc.addEventListener(&#x27;click&#x27;, () =&gt; select(layer, true));
+        marks.append(track, arc);
+
+        const button = document.createElement(&#x27;button&#x27;);
+        button.type = &#x27;button&#x27;;
+        button.className = &#x27;btn btn-block&#x27;;
+        button.textContent = `${layer.name} · ${percentage(layer.average)} · ${points(layer.average - layer.before)}`;
+        button.addEventListener(&#x27;click&#x27;, () =&gt; select(layer, true));
+        legend.append(button);
+        return {layer, arc, button};
+      });
+
+      function select(layer, save = false) {
+        controls.forEach(control =&gt; {
+          const active = control.layer === layer;
+          control.button.setAttribute(&#x27;aria-pressed&#x27;, String(active));
+          control.arc.classList.toggle(&#x27;fp-active&#x27;, active);
+        });
+        heading.textContent = `${layer.name} · ${percentage(layer.average)} · ${layer.items.length} packages`;
+        const updated = layer.items.filter(item =&gt; item.before !== item.value).length;
+        change.textContent = `${percentage(layer.before)} → ${percentage(layer.average)} · ${points(layer.average - layer.before)} · ${updated}/${layer.items.length} with revised scores`;
+        table.replaceChildren(...layer.items.map(item =&gt; {
+          const row = document.createElement(&#x27;tr&#x27;);
+          const name = row.insertCell();
+          name.textContent = `${item.id} · ${item.name}`;
+          if (item.note) {
+            const note = document.createElement(&#x27;div&#x27;);
+            note.className = &#x27;text-small&#x27;;
+            note.textContent = item.note;
+            note.classList.add(&#x27;fp-delta&#x27;);
+            name.append(note);
+          }
+          if (item.source) {
+            const source = document.createElement(&#x27;a&#x27;);
+            source.className = &#x27;text-small&#x27;;
+            source.href = item.source;
+            source.target = &#x27;_blank&#x27;;
+            source.rel = &#x27;noopener&#x27;;
+            source.textContent = &#x27;Reviewed code&#x27;;
+            name.append(source);
+          }
+          if (item.scope) {
+            const details = document.createElement(&#x27;details&#x27;);
+            const summary = document.createElement(&#x27;summary&#x27;);
+            const scope = document.createElement(&#x27;p&#x27;);
+            details.className = &#x27;text-small&#x27;;
+            summary.textContent = &#x27;Catalog criteria&#x27;;
+            scope.textContent = item.scope;
+            details.append(summary, scope);
+            name.append(details);
+          }
+          const gates = row.insertCell();
+          gates.className = &#x27;text-end text-nowrap tabular-nums&#x27;;
+          gates.textContent = item.gates.join(&#x27;/&#x27;);
+          if (item.before !== item.value) {
+            const previous = document.createElement(&#x27;div&#x27;);
+            previous.className = &#x27;text-small fp-delta&#x27;;
+            previous.textContent = &#x27;Previous &#x27; + item.beforeGates.join(&#x27;/&#x27;);
+            gates.append(previous);
+          }
+          const total = row.insertCell();
+          total.className = &#x27;text-end text-nowrap tabular-nums&#x27;;
+          total.textContent = item.before === item.value ? percentage(item.value) : `${percentage(item.before)} → ${percentage(item.value)}`;
+          return row;
+        }));
+        if (save) window.openai?.setWidgetState?.({modelContent:{layer:layer.name}})?.catch(() =&gt; {});
+      }
+
+      const findLayer = name =&gt; layers.find(layer =&gt; layer.name === name);
+      select(findLayer(window.openai?.widgetState?.modelContent?.layer) ?? findLayer(&#x27;Integration&#x27;));
+      window.addEventListener(&#x27;openai:set_globals&#x27;, event =&gt; {
+        const layer = findLayer(event.detail?.globals?.widgetState?.modelContent?.layer);
+        if (layer) select(layer);
+      });
+    })();
+  &lt;/script&gt;
+&lt;/section&gt;
+
+&lt;script&gt;
+(() =&gt; {
+  let positioningReady = window.FloatingUIDOM
+    ? Promise.resolve(window.FloatingUIDOM)
+    : null;
+  const loadScript = (src) =&gt; new Promise((resolve, reject) =&gt; {
+    const script = document.createElement(&quot;script&quot;);
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () =&gt; {
+      script.remove();
+      reject(new Error(&quot;Could not load tooltip positioning&quot;));
+    };
+    document.head.appendChild(script);
+  });
+  const loadPositioning = async () =&gt; {
+    const domUrl = &quot;https://unpkg.com/@floating-ui/dom@1.7.4/dist/floating-ui.dom.umd.min.js&quot;;
+    const preload = document.createElement(&quot;link&quot;);
+    preload.rel = &quot;preload&quot;;
+    preload.as = &quot;script&quot;;
+    preload.href = domUrl;
+    document.head.appendChild(preload);
+    try {
+      if (window.FloatingUICore == null) {
+        await loadScript(&quot;https://unpkg.com/@floating-ui/core@1.7.3/dist/floating-ui.core.umd.min.js&quot;);
+      }
+      await loadScript(domUrl);
+      return window.FloatingUIDOM;
+    } finally {
+      preload.remove();
+    }
+  };
+  const getPositioning = () =&gt; positioningReady ??= loadPositioning().catch((error) =&gt; {
+    positioningReady = null;
+    throw error;
+  });
+  const tooltipPlacements = new Set([&quot;top&quot;, &quot;right&quot;, &quot;bottom&quot;, &quot;left&quot;]);
+  const tooltipId = `codex-visualization-tooltip-${
+    window.crypto?.randomUUID?.() ?? Date.now().toString(36)
+  }`;
+  const tooltipGap = 5;
+  const hoverDelay = 700;
+  const skipDelay = 300;
+  let activeTrigger = null;
+  let pendingTrigger = null;
+  let tooltip = null;
+  let openTimeout = null;
+  let autoUpdateCleanup = null;
+  let positionRequest = 0;
+  let skipDelayUntil = 0;
+  let lastPointerWasTouch = false;
+  let pinnedByTouch = false;
+
+  const getTrigger = (event) =&gt; {
+    for (const target of event.composedPath()) {
+      if (target?.nodeType === Node.ELEMENT_NODE) {
+        const trigger = target.closest(&quot;[data-tooltip]&quot;);
+        if (trigger) return trigger;
+      }
+    }
+    return null;
+  };
+  const containsTarget = (trigger, target) =&gt;
+    target?.nodeType != null &amp;&amp; trigger.contains(target);
+  const getContent = (trigger) =&gt;
+    trigger.getAttribute(&quot;data-tooltip&quot;)?.trim() ?? &quot;&quot;;
+  const getPlacement = (trigger) =&gt; {
+    const placement = trigger.getAttribute(&quot;data-tooltip-placement&quot;);
+    return tooltipPlacements.has(placement) ? placement : &quot;top&quot;;
+  };
+  const getTooltip = () =&gt; {
+    if (tooltip == null) {
+      tooltip = document.createElement(&quot;div&quot;);
+      tooltip.id = tooltipId;
+      tooltip.className = &quot;tooltip&quot;;
+      tooltip.setAttribute(&quot;role&quot;, &quot;tooltip&quot;);
+    }
+    return tooltip;
+  };
+  const setDescribedBy = (trigger, described) =&gt; {
+    const ids = new Set(
+      (trigger.getAttribute(&quot;aria-describedby&quot;) ?? &quot;&quot;)
+        .split(/\s+/)
+        .filter(Boolean),
+    );
+    if (described) {
+      ids.add(tooltipId);
+    } else {
+      ids.delete(tooltipId);
+    }
+    if (ids.size === 0) {
+      trigger.removeAttribute(&quot;aria-describedby&quot;);
+    } else {
+      trigger.setAttribute(&quot;aria-describedby&quot;, [...ids].join(&quot; &quot;));
+    }
+  };
+  const clearOpenTimeout = () =&gt; {
+    if (openTimeout != null) {
+      window.clearTimeout(openTimeout);
+      openTimeout = null;
+    }
+    pendingTrigger = null;
+  };
+  const closeTooltip = (activateSkipDelay = true) =&gt; {
+    clearOpenTimeout();
+    pinnedByTouch = false;
+    positionRequest += 1;
+    autoUpdateCleanup?.();
+    autoUpdateCleanup = null;
+    if (activeTrigger == null) {
+      return;
+    }
+    setDescribedBy(activeTrigger, false);
+    activeTrigger = null;
+    tooltip?.remove();
+    if (activateSkipDelay) {
+      skipDelayUntil = Date.now() + skipDelay;
+    }
+  };
+  const updatePosition = (trigger, floating, { computePosition, flip, offset, shift, size }) =&gt; {
+    const request = ++positionRequest;
+    void computePosition(trigger, floating, {
+      middleware: [
+        offset(tooltipGap),
+        flip({ padding: tooltipGap }),
+        shift({ padding: tooltipGap }),
+        size({
+          padding: tooltipGap,
+          apply({ availableHeight, availableWidth, elements }) {
+            elements.floating.style.setProperty(
+              &quot;--tooltip-available-width&quot;,
+              `${Math.max(0, availableWidth)}px`,
+            );
+            elements.floating.style.setProperty(
+              &quot;--tooltip-available-height&quot;,
+              `${Math.max(0, availableHeight)}px`,
+            );
+          },
+        }),
+      ],
+      placement: getPlacement(trigger),
+      strategy: &quot;fixed&quot;,
+    })
+      .then(({ x, y }) =&gt; {
+        if (activeTrigger !== trigger || request !== positionRequest) {
+          return;
+        }
+        const scale = window.devicePixelRatio || 1;
+        floating.style.transform = `translate(${Math.round(x * scale) / scale}px, ${Math.round(y * scale) / scale}px)`;
+        floating.style.visibility = &quot;visible&quot;;
+      })
+      .catch(() =&gt; {
+        if (activeTrigger === trigger &amp;&amp; request === positionRequest) {
+          closeTooltip(false);
+        }
+      });
+  };
+  const openTooltip = (trigger) =&gt; {
+    const content = getContent(trigger);
+    if (!trigger.isConnected || content.length === 0) {
+      return;
+    }
+    clearOpenTimeout();
+    if (activeTrigger === trigger) {
+      return;
+    }
+    closeTooltip();
+    const floating = getTooltip();
+    floating.textContent = content;
+    floating.style.visibility = &quot;hidden&quot;;
+    floating.style.transform = &quot;translate(0, 0)&quot;;
+    document.body.appendChild(floating);
+    activeTrigger = trigger;
+    setDescribedBy(trigger, true);
+    const request = positionRequest;
+    void getPositioning().then((positioning) =&gt; {
+      if (request !== positionRequest || !trigger.isConnected) return;
+      autoUpdateCleanup = positioning.autoUpdate(trigger, floating, () =&gt; {
+        updatePosition(trigger, floating, positioning);
+      });
+    }).catch(() =&gt; {
+      if (request === positionRequest) closeTooltip(false);
+    });
+  };
+  const requestOpen = (trigger, immediate = false) =&gt; {
+    if (
+      getContent(trigger).length === 0 ||
+      activeTrigger === trigger ||
+      pendingTrigger === trigger
+    ) {
+      return;
+    }
+    clearOpenTimeout();
+    pendingTrigger = trigger;
+    const delay =
+      immediate || activeTrigger != null || Date.now() &lt; skipDelayUntil
+        ? 0
+        : hoverDelay;
+    if (delay === 0) {
+      openTooltip(trigger);
+      return;
+    }
+    openTimeout = window.setTimeout(() =&gt; {
+      openTimeout = null;
+      pendingTrigger = null;
+      openTooltip(trigger);
+    }, delay);
+  };
+  const handlePointerOpen = (event) =&gt; {
+    if (event.pointerType === &quot;touch&quot;) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
+      return;
+    }
+    requestOpen(trigger);
+  };
+  const handlePointer = (event) =&gt; {
+    lastPointerWasTouch =
+      event.type === &quot;pointerdown&quot; &amp;&amp; event.pointerType === &quot;touch&quot;;
+  };
+  const handleTouchClick = (event) =&gt; {
+    const isTouch = event.pointerType === &quot;touch&quot; || lastPointerWasTouch;
+    lastPointerWasTouch = false;
+    if (!isTouch || event.detail === 0) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (
+      trigger == null ||
+      !trigger.isConnected ||
+      getContent(trigger).length === 0 ||
+      (pinnedByTouch &amp;&amp; activeTrigger === trigger)
+    ) {
+      if (pinnedByTouch) {
+        closeTooltip();
+      }
+      return;
+    }
+    openTooltip(trigger);
+    pinnedByTouch = activeTrigger === trigger;
+    window.setTimeout(() =&gt; {
+      if (activeTrigger === trigger &amp;&amp; !trigger.isConnected) {
+        closeTooltip(false);
+      }
+    }, 0);
+  };
+  const handleLeave = (event) =&gt; {
+    if (pinnedByTouch) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
+      return;
+    }
+    if (activeTrigger === trigger || pendingTrigger === trigger) {
+      closeTooltip();
+    }
+  };
+  const handleFocusIn = (event) =&gt; {
+    const trigger = getTrigger(event);
+    if (trigger?.matches(&quot;:focus-visible&quot;)) {
+      requestOpen(trigger, true);
+    }
+  };
+  const handleKeyDown = (event) =&gt; {
+    if (event.key === &quot;Escape&quot;) {
+      closeTooltip();
+    }
+  };
+  const handleContextMenu = (event) =&gt; {
+    lastPointerWasTouch = false;
+    const trigger = getTrigger(event);
+    if (activeTrigger === trigger || pendingTrigger === trigger) {
+      closeTooltip();
+    }
+  };
+  const handlers = {
+    pointerover: handlePointerOpen,
+    pointerdown: handlePointer,
+    pointercancel: handlePointer,
+    click: handleTouchClick,
+    pointerout: handleLeave,
+    focusin: handleFocusIn,
+    focusout: handleLeave,
+    keydown: handleKeyDown,
+    contextmenu: handleContextMenu,
+  };
+  const roots = new Map();
+  const handledEvents = new WeakSet();
+  const handleEvent = (event) =&gt; {
+    if (handledEvents.has(event)) return;
+    handledEvents.add(event);
+    handlers[event.type](event);
+  };
+  const discoverRoots = (node) =&gt; {
+    if (node.shadowRoot) listen(node.shadowRoot);
+    for (const element of node.querySelectorAll(&quot;*&quot;)) {
+      if (element.shadowRoot) listen(element.shadowRoot);
+    }
+  };
+  const listen = (root) =&gt; {
+    if (roots.has(root)) return;
+    for (const type of Object.keys(handlers)) root.addEventListener(type, handleEvent);
+    const observer = new window.MutationObserver((records) =&gt; {
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (node.nodeType === Node.ELEMENT_NODE) discoverRoots(node);
+        }
+      }
+      for (const [root, cleanup] of roots) {
+        if (root.host &amp;&amp; !root.host.isConnected) {
+          cleanup();
+          roots.delete(root);
+        }
+      }
+      if (activeTrigger &amp;&amp; !activeTrigger.isConnected) closeTooltip(false);
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    roots.set(root, () =&gt; {
+      observer.disconnect();
+      for (const type of Object.keys(handlers)) root.removeEventListener(type, handleEvent);
+    });
+    discoverRoots(root);
+  };
+  const destroy = () =&gt; {
+    closeTooltip(false);
+    lastPointerWasTouch = false;
+    for (const cleanup of roots.values()) cleanup();
+    roots.clear();
+    tooltip = null;
+  };
+
+  // Events between children of one shadow root never reach the document.
+  listen(document);
+  window.addEventListener(&quot;pagehide&quot;, destroy, { once: true });
+})();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-tabs&quot;&gt;
+(() =&gt; {
+  const selector = &#x27;.nav[role=&quot;tablist&quot;] [role=&quot;tab&quot;]&#x27;;
+  const disabled = &#x27;:disabled,[aria-disabled=&quot;true&quot;]&#x27;;
+  const selectTab = (selected) =&gt; {
+    const panelId = selected.getAttribute(&quot;aria-controls&quot;);
+    for (const tab of selected.closest(&#x27;[role=&quot;tablist&quot;]&#x27;).querySelectorAll(&#x27;[role=&quot;tab&quot;]&#x27;)) {
+      const active = tab === selected;
+      tab.classList.toggle(&quot;active&quot;, active);
+      tab.setAttribute(&quot;aria-selected&quot;, String(active));
+      const id = tab.getAttribute(&quot;aria-controls&quot;);
+      const panel = id &amp;&amp; document.getElementById(id);
+      if (panel != null) {
+        panel.hidden = id !== panelId;
+        if (!panel.hidden &amp;&amp; selected.id) {
+          panel.setAttribute(&quot;aria-labelledby&quot;, selected.id);
+        }
+      }
+    }
+  };
+  const interact = (event) =&gt; {
+    const tab = event.target?.closest?.(selector);
+    if (event.defaultPrevented || tab == null || tab.matches(disabled)) {
+      return;
+    }
+    if (event.type === &quot;click&quot;) {
+      selectTab(tab);
+      return;
+    }
+    const tabs = Array.from(
+      tab.closest(&#x27;[role=&quot;tablist&quot;]&#x27;).querySelectorAll(&#x27;[role=&quot;tab&quot;]&#x27;),
+    ).filter((candidate) =&gt; !candidate.matches(disabled));
+    const current = tabs.indexOf(tab);
+    let next;
+    if (event.key === &quot;ArrowRight&quot; || event.key === &quot;ArrowDown&quot;) {
+      next = (current + 1) % tabs.length;
+    } else if (event.key === &quot;ArrowLeft&quot; || event.key === &quot;ArrowUp&quot;) {
+      next = (current + tabs.length - 1) % tabs.length;
+    } else if (event.key === &quot;Home&quot;) {
+      next = 0;
+    } else if (event.key === &quot;End&quot;) {
+      next = tabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    tabs[next].focus();
+    selectTab(tabs[next]);
+  };
+
+  for (const list of document.querySelectorAll(&#x27;.nav[role=&quot;tablist&quot;]&#x27;)) {
+    const selected =
+      list.querySelector(&#x27;[role=&quot;tab&quot;][aria-selected=&quot;true&quot;]&#x27;) ??
+      list.querySelector(&#x27;[role=&quot;tab&quot;].active&#x27;) ??
+      list.querySelector(&#x27;[role=&quot;tab&quot;]&#x27;);
+    if (selected != null) {
+      selectTab(selected);
+    }
+  }
+  document.addEventListener(&quot;click&quot;, interact);
+  document.addEventListener(&quot;keydown&quot;, interact);
+  window.addEventListener(&quot;pagehide&quot;, () =&gt; {
+    document.removeEventListener(&quot;click&quot;, interact);
+    document.removeEventListener(&quot;keydown&quot;, interact);
+  }, { once: true });
+})();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-carousel&quot;&gt;
+  (() =&gt; {
+    for (const root of document.querySelectorAll(&quot;.viz-carousel&quot;)) {
+      const panels = Array.from(
+        root.querySelectorAll(&quot;:scope &gt; [data-variant]&quot;),
+      );
+      if (panels.length === 0) {
+        continue;
+      }
+      root.setAttribute(&quot;role&quot;, &quot;group&quot;);
+      panels.forEach((panel, index) =&gt; {
+        panel.hidden = index !== 0;
+        panel.setAttribute(&quot;role&quot;, &quot;group&quot;);
+        if (!panel.hasAttribute(&quot;aria-label&quot;)) {
+          panel.setAttribute(&quot;aria-label&quot;, panel.dataset.variant);
+        }
+      });
+      root.dataset.activeVariant = panels[0].dataset.variant;
+      if (panels.length === 1) {
+        continue;
+      }
+
+      const controls = document.createElement(&quot;div&quot;);
+      controls.className = &quot;viz-carousel-controls&quot;;
+      // Portable copy of the settings dropdown&#x27;s legacy glyph; no 14px icon-package preset matches it.
+      // https://github.com/openai/openai/blob/master/codex/codex-apps/webview/src/icons/chevron.svg
+      controls.innerHTML = `
+      &lt;button type=&quot;button&quot; class=&quot;viz-carousel-previous cursor-interaction&quot;&gt;&lt;i data-lucide=&quot;chevron-left&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;
+      &lt;details class=&quot;viz-carousel-picker&quot;&gt;
+        &lt;summary class=&quot;cursor-interaction&quot;&gt;
+          &lt;span class=&quot;viz-carousel-count tabular-nums&quot;&gt;&lt;/span&gt;
+          &lt;span class=&quot;viz-carousel-name&quot;&gt;&lt;/span&gt;
+          &lt;svg class=&quot;viz-carousel-caret&quot; width=&quot;14&quot; height=&quot;14&quot; viewBox=&quot;0 0 20 21&quot; fill=&quot;none&quot; aria-hidden=&quot;true&quot; focusable=&quot;false&quot;&gt;
+            &lt;path d=&quot;M15.2793 7.71101C15.539 7.45131 15.961 7.45131 16.2207 7.71101C16.4804 7.97071 16.4804 8.39272 16.2207 8.65242L10.4707 14.4024C10.211 14.6621 9.78902 14.6621 9.52932 14.4024L3.77932 8.65242L3.69436 8.54792C3.52385 8.28979 3.55205 7.93828 3.77932 7.71101C4.00659 7.48374 4.3581 7.45554 4.61623 7.62605L4.72073 7.71101L10 12.9903L15.2793 7.71101Z&quot; fill=&quot;currentColor&quot; stroke=&quot;currentColor&quot; stroke-width=&quot;0.6&quot; /&gt;
+          &lt;/svg&gt;
+        &lt;/summary&gt;
+        &lt;div class=&quot;viz-carousel-options&quot;&gt;&lt;/div&gt;
+      &lt;/details&gt;
+      &lt;button type=&quot;button&quot; class=&quot;viz-carousel-next cursor-interaction&quot;&gt;&lt;i data-lucide=&quot;chevron-right&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;`;
+      const previous = controls.querySelector(&quot;.viz-carousel-previous&quot;);
+      const next = controls.querySelector(&quot;.viz-carousel-next&quot;);
+      const picker = controls.querySelector(&quot;.viz-carousel-picker&quot;);
+      const summary = picker.querySelector(&quot;summary&quot;);
+      const count = controls.querySelector(&quot;.viz-carousel-count&quot;);
+      const name = controls.querySelector(&quot;.viz-carousel-name&quot;);
+      const options = controls.querySelector(&quot;.viz-carousel-options&quot;);
+      const status = document.createElement(&quot;span&quot;);
+      status.className = &quot;sr-only&quot;;
+      status.setAttribute(&quot;role&quot;, &quot;status&quot;);
+      status.setAttribute(&quot;aria-live&quot;, &quot;polite&quot;);
+      status.setAttribute(&quot;aria-atomic&quot;, &quot;true&quot;);
+      previous.setAttribute(
+        &quot;aria-label&quot;,
+        root.dataset.previousLabel ?? &quot;Previous variant&quot;,
+      );
+      next.setAttribute(&quot;aria-label&quot;, root.dataset.nextLabel ?? &quot;Next variant&quot;);
+
+      let active = 0;
+      let mousePointerId = null;
+      let summaryPointerHandled = false;
+      summary.addEventListener(&quot;pointerdown&quot;, (event) =&gt; {
+        summaryPointerHandled =
+          event.pointerType === &quot;mouse&quot; &amp;&amp; event.button === 0 &amp;&amp; !event.ctrlKey;
+        if (!summaryPointerHandled) {
+          return;
+        }
+        event.preventDefault();
+        summary.focus({ preventScroll: true });
+        picker.open = !picker.open;
+        mousePointerId = picker.open ? event.pointerId : null;
+      });
+      summary.addEventListener(&quot;click&quot;, (event) =&gt; {
+        if (summaryPointerHandled &amp;&amp; event.detail &gt; 0) {
+          event.preventDefault();
+        }
+      });
+      const choices = panels.map((panel, index) =&gt; {
+        const choice = document.createElement(&quot;button&quot;);
+        choice.type = &quot;button&quot;;
+        choice.className = &quot;cursor-interaction&quot;;
+        choice.textContent = panel.dataset.variant;
+        choice.addEventListener(&quot;click&quot;, () =&gt; {
+          select(index);
+          summary.focus();
+        });
+        choice.addEventListener(&quot;pointerup&quot;, (event) =&gt; {
+          if (
+            picker.open &amp;&amp;
+            event.pointerType === &quot;mouse&quot; &amp;&amp;
+            event.button === 0 &amp;&amp;
+            event.pointerId === mousePointerId
+          ) {
+            choice.click();
+          }
+        });
+        options.appendChild(choice);
+        return choice;
+      });
+      const select = (index) =&gt; {
+        const changed = active !== index;
+        active = index;
+        panels.forEach((panel, position) =&gt; {
+          panel.hidden = position !== active;
+          choices[position].setAttribute(
+            &quot;aria-current&quot;,
+            String(position === active),
+          );
+        });
+        root.dataset.activeVariant = panels[active].dataset.variant;
+        count.textContent = `${active + 1} / ${panels.length}`;
+        name.textContent = panels[active].dataset.variant;
+        picker.open = false;
+        mousePointerId = null;
+        if (changed) {
+          status.textContent = `${count.textContent}: ${name.textContent}`;
+        }
+      };
+      previous.addEventListener(&quot;click&quot;, () =&gt;
+        select((active + panels.length - 1) % panels.length),
+      );
+      next.addEventListener(&quot;click&quot;, () =&gt;
+        select((active + 1) % panels.length),
+      );
+      picker.addEventListener(&quot;keydown&quot;, (event) =&gt; {
+        if (event.key === &quot;Escape&quot; &amp;&amp; picker.open) {
+          event.preventDefault();
+          picker.open = false;
+          mousePointerId = null;
+          summary.focus();
+          return;
+        }
+        if (event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        const index = choices.indexOf(document.activeElement);
+        let nextIndex;
+        if (event.key === &quot;ArrowDown&quot;) {
+          nextIndex = index &lt; 0 ? active : (index + 1) % choices.length;
+        } else if (event.key === &quot;ArrowUp&quot;) {
+          nextIndex = index &lt; 0 ? active : (index + choices.length - 1) % choices.length;
+        } else if (picker.open &amp;&amp; event.key === &quot;Home&quot;) {
+          nextIndex = 0;
+        } else if (picker.open &amp;&amp; event.key === &quot;End&quot;) {
+          nextIndex = choices.length - 1;
+        } else {
+          return;
+        }
+        event.preventDefault();
+        picker.open = true;
+        choices[nextIndex].focus();
+      });
+      picker.addEventListener(&quot;focusout&quot;, (event) =&gt; {
+        if (!picker.contains(event.relatedTarget)) {
+          picker.open = false;
+          mousePointerId = null;
+        }
+      });
+      const dismiss = (event) =&gt; {
+        if (!summary.contains(event.target)) {
+          mousePointerId = null;
+        }
+        if (!picker.contains(event.target)) {
+          picker.open = false;
+        }
+      };
+      const endPointerSelection = () =&gt; {
+        mousePointerId = null;
+      };
+      const sizePicker = () =&gt; {
+        root.style.setProperty(
+          &quot;--viz-carousel-picker-height&quot;,
+          `${picker.open ? options.offsetHeight : 0}px`,
+        );
+      };
+      picker.addEventListener(&quot;toggle&quot;, sizePicker);
+      window.addEventListener(&quot;resize&quot;, sizePicker);
+      document.addEventListener(&quot;pointerdown&quot;, dismiss);
+      document.addEventListener(&quot;pointerup&quot;, endPointerSelection);
+      document.addEventListener(&quot;pointercancel&quot;, endPointerSelection);
+      window.addEventListener(&quot;blur&quot;, endPointerSelection);
+      window.addEventListener(
+        &quot;pagehide&quot;,
+        () =&gt; {
+          document.removeEventListener(&quot;pointerdown&quot;, dismiss);
+          document.removeEventListener(&quot;pointerup&quot;, endPointerSelection);
+          document.removeEventListener(&quot;pointercancel&quot;, endPointerSelection);
+          window.removeEventListener(&quot;blur&quot;, endPointerSelection);
+          window.removeEventListener(&quot;resize&quot;, sizePicker);
+        },
+        { once: true },
+      );
+      root.append(controls, status);
+      select(0);
+    }
+  })();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-lucide&quot; async src=&quot;https://unpkg.com/lucide@1.17.0/dist/umd/lucide.js&quot;&gt;&lt;/script&gt;
+&lt;script&gt;
+(() =&gt; {
+  const initialize = () =&gt; {
+    globalThis.lucide?.createIcons({ attrs: { width: 16, height: 16 } });
+  };
+  if (globalThis.lucide != null) {
+    initialize();
+    return;
+  }
+  document
+    .getElementById(&quot;codex-visualization-lucide&quot;)
+    ?.addEventListener(&quot;load&quot;, initialize, { once: true });
+})();
+&lt;/script&gt;
+
+&lt;/body&gt;
+&lt;/html&gt;
+"></iframe>
+
+<script>(() => {
+  const frame = document.getElementById("codex-visualization");
+  if (!(frame instanceof HTMLIFrameElement)) {
+    return;
+  }
+  const isShare = document.documentElement.classList.contains(
+    "visualization-share-root",
+  );
+  let viewportHeight = globalThis.innerHeight;
+  let sizeFingerprint = null;
+  let sizeWriteTimeout;
+  let lastSize = null;
+  let pendingSize = null;
+  const storageKey = `codex:visualization-widget-state-v2:${JSON.stringify([
+    globalThis.location.pathname,
+    globalThis.location.search,
+  ])}`;
+  const sizeStorageKey = `${storageKey}:share-size-v1`;
+  const parseState = (serializedState) => {
+    if (
+      typeof serializedState !== "string" ||
+      new TextEncoder().encode(serializedState).length > 16 * 1024
+    ) {
+      throw new TypeError(
+        "Widget state must be a JSON object of at most 16 KiB",
+      );
+    }
+    /** @type {unknown} */
+    const state = JSON.parse(serializedState);
+    if (
+      state == null ||
+      typeof state !== "object" ||
+      Array.isArray(state) ||
+      ("imageIds" in state &&
+        (!Array.isArray(state.imageIds) || state.imageIds.length > 0))
+    ) {
+      throw new TypeError("Widget state must be a JSON object");
+    }
+    const storedState = { modelContent: null, privateContent: null, ...state };
+    const canonicalState = JSON.stringify(
+      storedState,
+      (_key, /** @type {unknown} */ value) => {
+        if (typeof value === "number" && !Number.isFinite(value)) {
+          throw new TypeError("Widget state must contain finite numbers");
+        }
+        return value;
+      },
+    );
+    if (new TextEncoder().encode(canonicalState).length > 16 * 1024) {
+      throw new TypeError(
+        "Widget state must be a JSON object of at most 16 KiB",
+      );
+    }
+    return storedState;
+  };
+  let storage = null;
+  let state = null;
+  try {
+    const localStorage = globalThis.localStorage;
+    const probeKey = `${storageKey}:probe`;
+    localStorage.setItem(probeKey, "1");
+    localStorage.removeItem(probeKey);
+    storage = localStorage;
+    const savedState = storage.getItem(storageKey);
+    if (savedState != null) {
+      try {
+        state = parseState(savedState);
+      } catch {
+        // Invalid saved state does not disable future writes.
+      }
+    }
+  } catch {
+    storage = null;
+  }
+  const persistSize = () => {
+    globalThis.clearTimeout(sizeWriteTimeout);
+    if (pendingSize == null) {
+      return;
+    }
+    try {
+      storage?.setItem(sizeStorageKey, pendingSize);
+    } catch {
+      // A denied or full cache must not affect the visualization.
+    }
+    pendingSize = null;
+  };
+  if (isShare) {
+    globalThis.addEventListener("pagehide", persistSize);
+  }
+  const initialGlobals = {
+    widgetState: state,
+    statePersistence: storage == null ? "none" : "local",
+  };
+
+  const channel = new MessageChannel();
+  channel.port1.addEventListener("message", (event) => {
+    const data = event.data;
+    if (typeof data !== "object" || data == null) {
+      return;
+    }
+    if (data.type === "widget-state-write") {
+      if (!Number.isSafeInteger(data.id) || data.id <= 0) {
+        return;
+      }
+      let ok = false;
+      try {
+        if (storage != null) {
+          const state = parseState(data.state);
+          storage.setItem(storageKey, JSON.stringify(state));
+          ok = true;
+        }
+      } catch {
+        // Storage denial, quota limits, and invalid state return a failed receipt.
+      }
+      channel.port1.postMessage({
+        type: "widget-state-result",
+        id: data.id,
+        ok,
+      });
+      return;
+    }
+    if (data.type === "height") {
+      const height = data.height;
+      if (
+        typeof height !== "number" ||
+        !Number.isFinite(height) ||
+        height < 0
+      ) {
+        return;
+      }
+      if (height <= 10_000) {
+        const width = isShare && storage != null ? frame.clientWidth : null;
+        frame.style.height = Math.ceil(height) + "px";
+        if (isShare && storage != null) {
+          const size = JSON.stringify({
+            fingerprint: sizeFingerprint,
+            width,
+            viewportHeight: globalThis.innerHeight,
+            dark: globalThis.matchMedia("(prefers-color-scheme: dark)").matches,
+            scale: globalThis.devicePixelRatio,
+            height: Math.ceil(height),
+          });
+          if (size !== lastSize) {
+            lastSize = size;
+            pendingSize = size;
+            globalThis.clearTimeout(sizeWriteTimeout);
+            sizeWriteTimeout = globalThis.setTimeout(persistSize, 100);
+          }
+        }
+      }
+      if (isShare) {
+        // Keep unusually tall content accessible without accepting an unbounded height.
+        if (height > 10_000 && Number.parseFloat(frame.style.height) === 0) {
+          frame.style.removeProperty("height");
+        }
+        frame.scrolling = height > 10_000 ? "auto" : "no";
+        document.documentElement.classList.add("visualization-share-ready");
+      }
+      return;
+    }
+    if (data.type === "scroll-to") {
+      const top = data.top;
+      if (
+        typeof top === "number" &&
+        Number.isFinite(top) &&
+        top >= 0 &&
+        globalThis.navigator.userActivation?.isActive === true
+      ) {
+        globalThis.scrollTo({
+          top: Math.ceil(
+            globalThis.scrollY + frame.getBoundingClientRect().top + top,
+          ),
+        });
+      }
+      return;
+    }
+    if (data.type === "open-external") {
+      const rawHref = data.href;
+      if (typeof rawHref !== "string") {
+        return;
+      }
+      let href;
+      try {
+        const url = new URL(rawHref, document.baseURI);
+        if (url.protocol !== "https:") {
+          return;
+        }
+        href = url.href;
+      } catch {
+        return;
+      }
+      if (globalThis.navigator.userActivation?.isActive === true) {
+        const anchor = document.createElement("a");
+        anchor.href = href;
+        anchor.rel = "noopener noreferrer";
+        anchor.target = "_blank";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      return;
+    }
+    if (data.type === "follow-up") {
+      const prompt = data.prompt;
+      if (
+        typeof prompt !== "string" ||
+        globalThis.navigator.userActivation?.isActive !== true
+      ) {
+        return;
+      }
+      const title = data.title;
+      globalThis.prompt(typeof title === "string" ? title : prompt, prompt);
+    }
+  });
+  channel.port1.start();
+  const srcdoc = frame.dataset.srcdoc;
+  if (srcdoc == null) {
+    return;
+  }
+  globalThis.addEventListener("resize", () => {
+    const height = Number.parseFloat(frame.style.height);
+    if (!isShare && (!Number.isFinite(height) || height <= viewportHeight)) {
+      frame.style.removeProperty("height");
+    }
+    viewportHeight = globalThis.innerHeight;
+    channel.port1.postMessage({ type: "measure" });
+  });
+  frame.addEventListener(
+    "load",
+    () => {
+      frame.contentWindow?.postMessage(
+        { type: "codex-visualization-initialize" },
+        "*",
+        [channel.port2],
+      );
+    },
+    { once: true },
+  );
+  // Match the trusted bootstrap element, not the same text in an authored title.
+  const frameHtml = srcdoc.replace(
+    '<script type="application/json" id="codex-visualization-widget-state">__CODEX_VISUALIZATION_WIDGET_STATE__<\/script>',
+    () =>
+      '<script type="application/json" id="codex-visualization-widget-state">' +
+      JSON.stringify(initialGlobals).replaceAll("<", "\\u003c") +
+      "<\/script>",
+  );
+  if (isShare && storage != null) {
+    // Fingerprint the rendered document, including restored widget state, without
+    // storing its content. This is a layout cache, not a security identity.
+    let hash = 5381;
+    for (let index = 0; index < frameHtml.length; index += 1) {
+      hash = (hash * 33 + frameHtml.charCodeAt(index)) % 4_294_967_296;
+    }
+    sizeFingerprint = hash.toString(36);
+    try {
+      const size = JSON.parse(storage.getItem(sizeStorageKey) ?? "null");
+      if (
+        size?.fingerprint === sizeFingerprint &&
+        size.width === frame.clientWidth &&
+        size.viewportHeight === globalThis.innerHeight &&
+        size.dark ===
+          globalThis.matchMedia("(prefers-color-scheme: dark)").matches &&
+        size.scale === globalThis.devicePixelRatio &&
+        typeof size.height === "number" &&
+        Number.isFinite(size.height) &&
+        size.height >= 0 &&
+        size.height <= 10_000
+      ) {
+        frame.style.height = size.height + "px";
+      }
+    } catch {
+      // Ignore missing or invalid cache entries and measure the live frame.
+    }
+  }
+  frame.srcdoc = frameHtml;
+  delete frame.dataset.srcdoc;
+})();
+</script>
+</body>
+</html>

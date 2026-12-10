@@ -1,5 +1,7 @@
 # Current readiness milestone
 
+[Open the interactive Sprint 40 readiness snapshot](READINESS_SPRINT_40.html). The audit covers 63 work packages, with provisional readiness of 59.52% and S38 installability of 60%.
+
 > **Active Sprint & Feature Status Board**: See [SPRINTS.md](SPRINTS.md) for current sprint progress, quality gates, and what works end-to-end today.
 
 Latest [10 November 2026 snapshot](READINESS_SNAPSHOT_2026-11-10.md), source baseline `3e7862c5edbed38c50d04ff88beb43e5c7233a91`. This is the handoff reference for local development from 11 November.
