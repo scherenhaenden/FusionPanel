@@ -92,6 +92,17 @@ import {
   SourcePanelKind,
 } from '../types/ha_mig_ext';
 import {
+  AtomicProvisionResponse,
+  NodeCapacityProfile,
+  PlacementCandidate,
+  PlacementRecommendResponse,
+  PlacementWeights,
+  ProvisioningTransactionRecord,
+  WorkloadPlacementRecord,
+  WorkloadTransferRecord,
+  WorkloadTransferResponse,
+} from '../types/mobility_ext';
+import {
   CreatePhpMyAdminSessionResponse,
   FpmProfilerSnapshot,
   PhpFpmPoolSpec,
@@ -2525,9 +2536,105 @@ export const api = {
     }>(`/v1/containers/${encodeURIComponent(containerId)}/autoscale/evaluate`, payload);
     return response.data;
   },
+
+  listPlacementProfiles: async (): Promise<PlacementCandidate[]> => {
+    const response = await apiClient.get<{ candidates: PlacementCandidate[] }>(
+      '/v1/nodes/placement/profiles',
+    );
+    return response.data.candidates;
+  },
+
+  upsertNodeCapacity: async (
+    nodeId: string,
+    payload: {
+      cpu_cores: number;
+      cpu_used_pct: number;
+      ram_total_mb: number;
+      ram_used_mb: number;
+      disk_total_gb: number;
+      disk_used_gb: number;
+      site_count?: number;
+      region?: string;
+    },
+  ): Promise<NodeCapacityProfile> => {
+    const response = await apiClient.put<{ profile: NodeCapacityProfile }>(
+      `/v1/nodes/${encodeURIComponent(nodeId)}/capacity`,
+      payload,
+    );
+    return response.data.profile;
+  },
+
+  recommendNodePlacement: async (
+    weights?: Partial<PlacementWeights> & { exclude_node_id?: string },
+  ): Promise<PlacementRecommendResponse> => {
+    const response = await apiClient.post<PlacementRecommendResponse>(
+      '/v1/nodes/placement/recommend',
+      weights ?? {},
+    );
+    return response.data;
+  },
+
+  listWorkloadPlacements: async (): Promise<WorkloadPlacementRecord[]> => {
+    const response = await apiClient.get<{ placements: WorkloadPlacementRecord[] }>(
+      '/v1/mobility/placements',
+    );
+    return response.data.placements;
+  },
+
+  listWorkloadTransfers: async (): Promise<WorkloadTransferRecord[]> => {
+    const response = await apiClient.get<{ transfers: WorkloadTransferRecord[] }>(
+      '/v1/mobility/transfers',
+    );
+    return response.data.transfers;
+  },
+
+  executeWorkloadTransfer: async (payload: {
+    site_id: string;
+    target_node_id: string;
+    mode: 'move' | 'copy';
+    target_domain?: string;
+    inject_checksum_mismatch?: boolean;
+    inject_failure_step?: string;
+  }): Promise<WorkloadTransferResponse> => {
+    const response = await apiClient.post<WorkloadTransferResponse>(
+      '/v1/mobility/transfers',
+      payload,
+      { validateStatus: (status) => (status >= 200 && status < 300) || status === 422 },
+    );
+    return response.data;
+  },
+
+  atomicProvisionSiteAndDb: async (payload: {
+    domain: string;
+    node_id?: string;
+    site_kind?: 'static' | 'reverse_proxy';
+    document_root?: string;
+    upstream_url?: string;
+    db_engine: 'postgresql' | 'mariadb';
+    db_name: string;
+    db_user: string;
+    db_password?: string;
+    issue_tls?: boolean;
+    inject_failure_step?: string;
+  }): Promise<AtomicProvisionResponse> => {
+    const response = await apiClient.post<AtomicProvisionResponse>(
+      '/v1/mobility/atomic-provision',
+      payload,
+      { validateStatus: (status) => (status >= 200 && status < 300) || status === 422 },
+    );
+    return response.data;
+  },
+
+  listProvisioningTransactions: async (): Promise<ProvisioningTransactionRecord[]> => {
+    const response = await apiClient.get<{ transactions: ProvisioningTransactionRecord[] }>(
+      '/v1/mobility/transactions',
+    );
+    return response.data.transactions;
+  },
 };
 
 export * from '../types/admin_ext';
 export * from '../types/php_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';
+export * from '../types/mobility_ext';
