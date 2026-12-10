@@ -7,6 +7,7 @@ mod audit_mfa;
 mod backups;
 mod containers;
 mod containers_adv_ext;
+mod contracts_ext;
 mod cron;
 mod databases;
 mod deployments;
@@ -323,6 +324,7 @@ fn app(state: AppState) -> Router {
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
         .merge(compliance_ext::routes())
+        .merge(contracts_ext::routes())
         .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)

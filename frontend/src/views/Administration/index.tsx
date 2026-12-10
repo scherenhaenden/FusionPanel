@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { UserPlus, Shield, Activity, Users, KeyRound, Trash2, Building2, Terminal, FileCode2 } from 'lucide-react';
+import { UserPlus, Shield, Activity, Users, KeyRound, Trash2, Building2, Terminal, FileCode2, Layers } from 'lucide-react';
 import { AdminUserRecord, ApiTokenRecord, AuditLogRecord, api } from '../../api';
 import {
   IacCareReportsPanel,
   ResellersWhiteLabelPanel,
   WebSshSystemdPanel,
 } from '../../components/Sprint28Panels';
+import { ContractsSdksTerraformPanel } from '../../components/Sprint39Panels';
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   if (typeof err === 'object' && err !== null && 'response' in err) {
@@ -28,7 +29,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 
 export default function AdministrationView() {
   const [activeTab, setActiveTab] = useState<
-    'operators' | 'tokens' | 'audit' | 'resellers' | 'host_ops' | 'iac_reports'
+    'operators' | 'tokens' | 'audit' | 'resellers' | 'host_ops' | 'iac_reports' | 'contracts_sdks'
   >('operators');
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [tokens, setTokens] = useState<ApiTokenRecord[]>([]);
@@ -248,6 +249,19 @@ export default function AdministrationView() {
               <FileCode2 className="w-4 h-4" /> IaC & Care Reports
             </div>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('contracts_sdks')}
+            className={`py-2 px-4 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'contracts_sdks'
+                ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4" /> Contracts, SDKs & Terraform
+            </div>
+          </button>
         </nav>
       </div>
 
@@ -392,6 +406,8 @@ export default function AdministrationView() {
         <WebSshSystemdPanel />
       ) : activeTab === 'iac_reports' ? (
         <IacCareReportsPanel />
+      ) : activeTab === 'contracts_sdks' ? (
+        <ContractsSdksTerraformPanel />
       ) : (
         <div className="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
           <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
