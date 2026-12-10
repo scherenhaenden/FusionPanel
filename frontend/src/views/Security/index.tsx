@@ -4,6 +4,7 @@ import {
   SecretRotationRecord,
   SecurityPolicyRevisionRecord,
 } from '../../api';
+import { TenantIsolationPanel } from '../../components/Sprint32Panels';
 
 interface SecurityRule {
   id?: number | string;
@@ -406,6 +407,7 @@ export default function SecurityRulesUI() {
           </div>
         )}
       </div>
+      <TenantIsolationPanel />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { CreateSiteModal } from './CreateSiteModal';
 import { SiteDetail } from './SiteDetail';
 import { SiteList } from './SiteList';
 import { PhpSitePoolsPanel } from '../../components/Sprint30Panels';
+import { SiteQuotasLimitsEdgePanel } from '../../components/Sprint32Panels';
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -484,6 +485,7 @@ export const WebsitesView: React.FC = () => {
       />
 
       <PhpSitePoolsPanel sites={sites} />
+      <SiteQuotasLimitsEdgePanel sites={sites} />
     </main>
   );
 };

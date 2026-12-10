@@ -115,6 +115,21 @@ import {
   CreateCicdGitTargetRequest,
 } from '../types/cicd_ext';
 
+import {
+  BandwidthCheckResult,
+  BandwidthLimitResponse,
+  BandwidthLimitSpec,
+  DiskQuotaResponse,
+  DiskQuotaSpec,
+  DiskWriteCheckResult,
+  EdgeOptimizationPreviewResult,
+  EdgeOptimizationResponse,
+  EdgeOptimizationSpec,
+  IsolationAccessVerifyResult,
+  TenantIsolationResponse,
+  TenantIsolationSpec,
+} from '../types/limits_ext';
+
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
 export type ManagedRuntimeKind = 'nodejs' | 'python';
@@ -2712,10 +2727,141 @@ export const api = {
     );
     return response.data.artifact;
   },
+
+  // Sprint 32: OS Disk Quotas, Bandwidth Shaping, Edge Image Optimization & AppArmor Isolation
+  getSiteDiskQuota: async (siteId: string): Promise<DiskQuotaResponse> => {
+    const response = await apiClient.get<DiskQuotaResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/disk-quota`,
+    );
+    return response.data;
+  },
+
+  upsertSiteDiskQuota: async (
+    siteId: string,
+    payload: DiskQuotaSpec,
+  ): Promise<DiskQuotaResponse> => {
+    const response = await apiClient.put<DiskQuotaResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/disk-quota`,
+      payload,
+    );
+    return response.data;
+  },
+
+  deleteSiteDiskQuota: async (siteId: string): Promise<void> => {
+    await apiClient.delete(`/v1/websites/${encodeURIComponent(siteId)}/disk-quota`);
+  },
+
+  checkSiteDiskWrite: async (
+    siteId: string,
+    payload: { write_mb: number; inodes_delta?: number; commit?: boolean },
+  ): Promise<DiskWriteCheckResult> => {
+    const response = await apiClient.post<DiskWriteCheckResult>(
+      `/v1/websites/${encodeURIComponent(siteId)}/disk-quota/write-check`,
+      payload,
+    );
+    return response.data;
+  },
+
+  getSiteBandwidthLimit: async (siteId: string): Promise<BandwidthLimitResponse> => {
+    const response = await apiClient.get<BandwidthLimitResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/bandwidth-limit`,
+    );
+    return response.data;
+  },
+
+  upsertSiteBandwidthLimit: async (
+    siteId: string,
+    payload: BandwidthLimitSpec,
+  ): Promise<BandwidthLimitResponse> => {
+    const response = await apiClient.put<BandwidthLimitResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/bandwidth-limit`,
+      payload,
+    );
+    return response.data;
+  },
+
+  deleteSiteBandwidthLimit: async (siteId: string): Promise<void> => {
+    await apiClient.delete(`/v1/websites/${encodeURIComponent(siteId)}/bandwidth-limit`);
+  },
+
+  checkSiteBandwidthCap: async (
+    siteId: string,
+    payload: { transfer_gb: number; commit?: boolean },
+  ): Promise<BandwidthCheckResult> => {
+    const response = await apiClient.post<BandwidthCheckResult>(
+      `/v1/websites/${encodeURIComponent(siteId)}/bandwidth-limit/check`,
+      payload,
+    );
+    return response.data;
+  },
+
+  getSiteEdgeOptimization: async (siteId: string): Promise<EdgeOptimizationResponse> => {
+    const response = await apiClient.get<EdgeOptimizationResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/edge-optimization`,
+    );
+    return response.data;
+  },
+
+  upsertSiteEdgeOptimization: async (
+    siteId: string,
+    payload: EdgeOptimizationSpec,
+  ): Promise<EdgeOptimizationResponse> => {
+    const response = await apiClient.put<EdgeOptimizationResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/edge-optimization`,
+      payload,
+    );
+    return response.data;
+  },
+
+  previewSiteEdgeOptimization: async (
+    siteId: string,
+    acceptHeader: string = 'image/avif,image/webp,image/*',
+    acceptEncoding: string = 'gzip, deflate, br',
+  ): Promise<EdgeOptimizationPreviewResult> => {
+    const response = await apiClient.get<EdgeOptimizationPreviewResult>(
+      `/v1/websites/${encodeURIComponent(siteId)}/edge-optimization/preview`,
+      {
+        headers: {
+          Accept: acceptHeader,
+          'Accept-Encoding': acceptEncoding,
+        },
+      },
+    );
+    return response.data;
+  },
+
+  getTenantIsolationProfile: async (): Promise<TenantIsolationResponse> => {
+    const response = await apiClient.get<TenantIsolationResponse>(
+      '/v1/security/isolation/profile',
+    );
+    return response.data;
+  },
+
+  upsertTenantIsolationProfile: async (
+    payload: TenantIsolationSpec,
+  ): Promise<TenantIsolationResponse> => {
+    const response = await apiClient.put<TenantIsolationResponse>(
+      '/v1/security/isolation/profile',
+      payload,
+    );
+    return response.data;
+  },
+
+  verifyIsolationAccess: async (payload: {
+    target_path: string;
+    target_tenant_id?: string;
+  }): Promise<IsolationAccessVerifyResult> => {
+    const response = await apiClient.post<IsolationAccessVerifyResult>(
+      '/v1/security/isolation/verify-access',
+      payload,
+    );
+    return response.data;
+  },
 };
 
 export * from '../types/admin_ext';
 export * from '../types/php_ext';
 export * from '../types/cicd_ext';
+export * from '../types/limits_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';
