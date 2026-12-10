@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { api, DatabaseCredentials, DatabaseEngine, DatabaseRecord } from '../../api';
 import { DatabaseExplorerPanel } from '../../components/Sprint27Panels';
+import { ProtectedPhpMyAdminPanel } from '../../components/Sprint30Panels';
 
 interface FormErrors {
   nameError: string;
@@ -303,6 +304,7 @@ const DatabasesView: React.FC = () => {
       )}
 
       <DatabaseExplorerPanel databases={databases} />
+      <ProtectedPhpMyAdminPanel databases={databases} />
     </div>
   );
 };

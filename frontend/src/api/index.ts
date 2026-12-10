@@ -91,6 +91,16 @@ import {
   MigrationTransportMode,
   SourcePanelKind,
 } from '../types/ha_mig_ext';
+import {
+  CreatePhpMyAdminSessionResponse,
+  FpmProfilerSnapshot,
+  PhpFpmPoolSpec,
+  PhpFpmRenderedConfig,
+  PhpMyAdminAuditEntry,
+  PhpMyAdminSessionRecord,
+  PhpPoolResponse,
+  PhpVersionInfo,
+} from '../types/php_ext';
 
 export type WebsiteKind = 'static' | 'reverse_proxy' | 'managed_runtime';
 export type WebsiteState = 'provisioning' | 'active' | 'failed' | 'deleting';
@@ -2132,6 +2142,82 @@ export const api = {
     return response.data;
   },
 
+  // Sprint 30: PHP versions, extensions, PHP-FPM pools, profiler & protected phpMyAdmin
+  listPhpVersions: async (): Promise<PhpVersionInfo[]> => {
+    const response = await apiClient.get<{ versions: PhpVersionInfo[] }>('/v1/php/versions');
+    return response.data.versions ?? [];
+  },
+
+  updatePhpExtensions: async (version: string, extensions: string[]): Promise<PhpVersionInfo> => {
+    const response = await apiClient.put<{ version: PhpVersionInfo }>(
+      `/v1/php/versions/${encodeURIComponent(version)}/extensions`,
+      { extensions },
+    );
+    return response.data.version;
+  },
+
+  getSitePhpPool: async (siteId: string): Promise<PhpPoolResponse> => {
+    const response = await apiClient.get<PhpPoolResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/php-pool`,
+    );
+    return response.data;
+  },
+
+  upsertSitePhpPool: async (siteId: string, spec: PhpFpmPoolSpec): Promise<PhpPoolResponse> => {
+    const response = await apiClient.put<PhpPoolResponse>(
+      `/v1/websites/${encodeURIComponent(siteId)}/php-pool`,
+      spec,
+    );
+    return response.data;
+  },
+
+  deleteSitePhpPool: async (siteId: string): Promise<{ deleted: boolean }> => {
+    const response = await apiClient.delete<{ deleted: boolean }>(
+      `/v1/websites/${encodeURIComponent(siteId)}/php-pool`,
+    );
+    return response.data;
+  },
+
+  renderSitePhpPool: async (siteId: string, spec: PhpFpmPoolSpec): Promise<PhpFpmRenderedConfig> => {
+    const response = await apiClient.post<{ rendered: PhpFpmRenderedConfig }>(
+      `/v1/websites/${encodeURIComponent(siteId)}/php-pool/render`,
+      spec,
+    );
+    return response.data.rendered;
+  },
+
+  getSiteFpmProfiler: async (siteId: string): Promise<FpmProfilerSnapshot> => {
+    const response = await apiClient.get<{ profiler: FpmProfilerSnapshot }>(
+      `/v1/websites/${encodeURIComponent(siteId)}/php-pool/profiler`,
+    );
+    return response.data.profiler;
+  },
+
+  listPhpMyAdminSessions: async (): Promise<{
+    sessions: PhpMyAdminSessionRecord[];
+    audit_logs: PhpMyAdminAuditEntry[];
+  }> => {
+    const response = await apiClient.get<{
+      sessions: PhpMyAdminSessionRecord[];
+      audit_logs: PhpMyAdminAuditEntry[];
+    }>('/v1/databases/phpmyadmin/sessions');
+    return {
+      sessions: response.data.sessions ?? [],
+      audit_logs: response.data.audit_logs ?? [],
+    };
+  },
+
+  createPhpMyAdminSession: async (
+    databaseId: string,
+    payload: { allowed_cidr: string; ttl_minutes: number },
+  ): Promise<CreatePhpMyAdminSessionResponse> => {
+    const response = await apiClient.post<CreatePhpMyAdminSessionResponse>(
+      `/v1/databases/${encodeURIComponent(databaseId)}/phpmyadmin/sessions`,
+      payload,
+    );
+    return response.data;
+  },
+
   listMigrationManifests: async (): Promise<MigrationManifestRecord[]> => {
     const response = await apiClient.get<{ manifests: MigrationManifestRecord[] }>(
       '/v1/migrations/manifests',
@@ -2191,6 +2277,14 @@ export const api = {
   closeSshSession: async (sessionId: string): Promise<WebSshSessionRecord> => {
     const response = await apiClient.post<{ session: WebSshSessionRecord }>(
       `/v1/admin/ssh/sessions/${encodeURIComponent(sessionId)}/close`,
+      {},
+    );
+    return response.data.session;
+  },
+
+  revokePhpMyAdminSession: async (sessionId: string): Promise<PhpMyAdminSessionRecord> => {
+    const response = await apiClient.post<{ session: PhpMyAdminSessionRecord }>(
+      `/v1/databases/phpmyadmin/sessions/${encodeURIComponent(sessionId)}/revoke`,
       {},
     );
     return response.data.session;
@@ -2434,5 +2528,6 @@ export const api = {
 };
 
 export * from '../types/admin_ext';
+export * from '../types/php_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';

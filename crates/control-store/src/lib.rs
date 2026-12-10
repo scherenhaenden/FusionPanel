@@ -18,6 +18,7 @@ mod ha_mig_ext;
 mod mail;
 mod migrations;
 mod net_db_ext;
+mod php_ext;
 mod security;
 mod telemetry;
 mod tls;
@@ -58,10 +59,17 @@ pub use ha_mig_ext::{
     HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
     MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
 };
+pub use php_ext::{
+    is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
+    validate_php_extensions, validate_php_fpm_pool_spec, FpmProfilerSnapshot, FpmSlowLogEntry,
+    PhpFpmPoolRecord, PhpFpmPoolSpec, PhpFpmRenderedConfig, PhpMyAdminAuditEntry,
+    PhpMyAdminSessionRecord, PhpVersionInfo, SUPPORTED_PHP_EXTENSIONS, SUPPORTED_PHP_VERSIONS,
+    SUPPORTED_PM_MODES,
+};
 pub use security::{
-    valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry, OidcProviderRecord,
-    SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord, UserMfaRecord,
-    WebAuthnCredentialRecord,
+    ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
+    OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
+    UserMfaRecord, WebAuthnCredentialRecord,
 };
 
 pub use databases::{

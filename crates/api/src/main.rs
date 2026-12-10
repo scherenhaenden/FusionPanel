@@ -18,6 +18,7 @@ mod node_jobs;
 mod backup_ext;
 mod ha_mig_ext;
 mod net_db_ext;
+mod php_ext;
 mod telemetry;
 mod websites;
 mod wordpress;
@@ -309,6 +310,7 @@ fn app(state: AppState) -> Router {
         .merge(ha_mig_ext::routes())
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
+        .merge(php_ext::routes())
         .merge(telemetry::routes())
         .fallback(fallback_handler)
         .with_state(state)

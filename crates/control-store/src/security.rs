@@ -1192,7 +1192,7 @@ pub fn valid_cidr(cidr: &str) -> bool {
     }
 }
 
-fn ip_matches_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
+pub fn ip_matches_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
     let Some((net_str, prefix_str)) = cidr.trim().split_once('/') else {
         return false;
     };
