@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod admin_ext;
 mod backups;
 mod cicd_ext;
+mod cloudpanel_ext;
 mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
@@ -52,6 +53,13 @@ pub use cicd_ext::{
     CicdGitTargetRecord, CicdOidcBindingRecord, CicdPreviewRecord, CicdPromotionRecord,
     NewCicdGitTargetSpec, SimulatedBuildOutcome, SUPPORTED_BUILD_LANGUAGES,
     SUPPORTED_BUILD_SYSTEMS,
+};
+pub use cloudpanel_ext::{
+    discover_cloudpanel_from_json, discover_cloudpanel_from_sqlite, write_cloudpanel_sqlite_fixture,
+    CloudPanelCronJobSpec, CloudPanelCutoverRecord, CloudPanelCutoverSpec, CloudPanelDatabaseSpec,
+    CloudPanelDiffCron, CloudPanelDiffDatabase, CloudPanelDiffSite, CloudPanelDiscoveryResult,
+    CloudPanelDryRunDiff, CloudPanelImportRecord, CloudPanelSiteSpec, CloudPanelTlsCertSpec,
+    CutoverStepResult,
 };
 pub use compliance_ext::{
     is_valid_sha256_hex, render_csp_header, sha256_hex, validate_csp_directive,

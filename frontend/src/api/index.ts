@@ -92,6 +92,14 @@ import {
   SourcePanelKind,
 } from '../types/ha_mig_ext';
 import {
+  CloudPanelCutoverPayload,
+  CloudPanelCutoverRecord,
+  CloudPanelDiscoveryResult,
+  CloudPanelDryRunDiff,
+  CloudPanelImportRecord,
+  CloudPanelSourcePayload,
+} from '../types/cloudpanel_ext';
+import {
   CreatePhpMyAdminSessionResponse,
   FpmProfilerSnapshot,
   PhpFpmPoolSpec,
@@ -155,18 +163,6 @@ import {
 } from '../types/containers_adv_ext';
 
 
-import { apiClient } from './client';
-import type {
-  AtomicProvisionResponse,
-  NodeCapacityProfile,
-  PlacementCandidate,
-  PlacementRecommendResponse,
-  PlacementWeights,
-  ProvisioningTransactionRecord,
-  WorkloadPlacementRecord,
-  WorkloadTransferRecord,
-  WorkloadTransferResponse,
-} from '../types/mobility_ext';
 import type {
   WpAutoUpdateRunRecord,
   WpChecksumRepairRecord,
@@ -3455,6 +3451,73 @@ export const api = {
     );
     return response.data.bundle;
   },
+
+  // Sprint 37: CloudPanel Discovery/Import, Deterministic Dry-Run Diff & Zero-Downtime Cutover
+  listCloudPanelImports: async (): Promise<CloudPanelImportRecord[]> => {
+    const response = await apiClient.get<{ imports: CloudPanelImportRecord[] }>(
+      '/v1/migrations/cloudpanel/imports',
+    );
+    return response.data.imports;
+  },
+
+  discoverCloudPanelSource: async (
+    payload: CloudPanelSourcePayload,
+  ): Promise<CloudPanelDiscoveryResult> => {
+    const response = await apiClient.post<{ discovery: CloudPanelDiscoveryResult }>(
+      '/v1/migrations/cloudpanel/discover',
+      payload,
+    );
+    return response.data.discovery;
+  },
+
+  dryRunCloudPanelSource: async (
+    payload: CloudPanelSourcePayload,
+  ): Promise<{ discovery: CloudPanelDiscoveryResult; diff: CloudPanelDryRunDiff }> => {
+    const response = await apiClient.post<{
+      discovery: CloudPanelDiscoveryResult;
+      diff: CloudPanelDryRunDiff;
+    }>('/v1/migrations/cloudpanel/dry-run', payload);
+    return response.data;
+  },
+
+  importCloudPanelSource: async (
+    payload: CloudPanelSourcePayload,
+  ): Promise<{ plan: { plan_id: string }; import: CloudPanelImportRecord; diff: CloudPanelDryRunDiff }> => {
+    const response = await apiClient.post<{
+      plan: { plan_id: string };
+      import: CloudPanelImportRecord;
+      diff: CloudPanelDryRunDiff;
+    }>('/v1/migrations/cloudpanel/import', payload);
+    return response.data;
+  },
+
+  dryRunCloudPanelImport: async (
+    importId: string,
+  ): Promise<{ import: CloudPanelImportRecord; diff: CloudPanelDryRunDiff }> => {
+    const response = await apiClient.post<{
+      import: CloudPanelImportRecord;
+      diff: CloudPanelDryRunDiff;
+    }>(`/v1/migrations/cloudpanel/imports/${importId}/dry-run`, {});
+    return response.data;
+  },
+
+  cutoverCloudPanelImport: async (
+    importId: string,
+    payload: CloudPanelCutoverPayload,
+  ): Promise<{ import: CloudPanelImportRecord; cutover: CloudPanelCutoverRecord }> => {
+    const response = await apiClient.post<{
+      import: CloudPanelImportRecord;
+      cutover: CloudPanelCutoverRecord;
+    }>(`/v1/migrations/cloudpanel/imports/${importId}/cutover`, payload);
+    return response.data;
+  },
+
+  listCloudPanelCutovers: async (importId: string): Promise<CloudPanelCutoverRecord[]> => {
+    const response = await apiClient.get<{ cutovers: CloudPanelCutoverRecord[] }>(
+      `/v1/migrations/cloudpanel/imports/${importId}/cutovers`,
+    );
+    return response.data.cutovers;
+  },
 };
 
 export * from '../types/admin_ext';
@@ -3467,3 +3530,4 @@ export * from '../types/wp_fleet_ext';
 export * from '../types/compliance_ext';
 export * from './client';
 export * from '../types/ha_mig_ext';
+export * from '../types/cloudpanel_ext';
