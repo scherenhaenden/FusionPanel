@@ -16,6 +16,7 @@ mod metrics;
 mod migrations;
 mod node_jobs;
 mod backup_ext;
+mod ha_mig_ext;
 mod net_db_ext;
 mod telemetry;
 mod websites;
@@ -305,6 +306,7 @@ fn app(state: AppState) -> Router {
         .merge(audit_mfa::routes())
         .merge(alerts::routes())
         .merge(backup_ext::routes())
+        .merge(ha_mig_ext::routes())
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(telemetry::routes())

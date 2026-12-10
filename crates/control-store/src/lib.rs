@@ -14,6 +14,7 @@ mod databases;
 mod deployments;
 mod dns;
 mod backup_destinations;
+mod ha_mig_ext;
 mod mail;
 mod migrations;
 mod net_db_ext;
@@ -51,6 +52,11 @@ pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
 pub use net_db_ext::{
     is_safe_readonly_sql, DbColumnInfo, DbTableSchema, DnsTemplateRecordSpec, DnsZoneTemplate,
     DnssecKeyRecord, MailDeliveryLog, MailSecurityPolicy,
+};
+pub use ha_mig_ext::{
+    is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
+    HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
+    MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
 };
 pub use security::{
     valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry, OidcProviderRecord,

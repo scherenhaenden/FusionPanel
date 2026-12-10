@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { NodeRecord } from '../../types';
+import { HaControlPlanePanel } from '../../components/Sprint29Panels';
 
 const messageFromError = (error: unknown): string => {
   const value = error as { response?: { data?: { error?: { message?: string } } }; message?: string };
@@ -138,6 +139,8 @@ export const NodesView: React.FC = () => {
           </div>
         )}
       </section>
+
+      <HaControlPlanePanel />
     </main>
   );
 };
