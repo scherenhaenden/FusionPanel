@@ -46,7 +46,7 @@ curl --fail --silent --show-error --location --retry 3 --max-time 60 \
 printf '%s  %s\n' "$(cat "$scratch/kubectl.sha256")" "$scratch/kubectl" | sha256sum --check --status
 chmod 755 "$scratch/kubectl"
 
-docker network create --internal --label "fp.s48.owner=$owner" "$network" >/dev/null
+docker network create --internal --subnet 10.248.48.0/24 --label "fp.s48.owner=$owner" "$network" >/dev/null
 subnet=$(docker network inspect -f '{{ (index .IPAM.Config 0).Subnet }}' "$network")
 api_ip=$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 10)' "$subnet")
 docker run -d --name "$prefix-etcd" --label "fp.s48.owner=$owner" --network "$network" --network-alias etcd \
