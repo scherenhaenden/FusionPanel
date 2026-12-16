@@ -1,0 +1,62 @@
+name: Sprint 50 dependency regressions
+on:
+  pull_request:
+    branches: [sprint-50]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s50-dependency-regressions-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s50-dependency-regressions'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_TARGET_DIR: /tmp/fp-s50-deps-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources and tracked locks
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp "$RUNNER_TEMP"
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          python3 tests/qualification/sprint50/dependency-locks.py
+      - name: Install locked frontend dependencies and exercise regressions
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          timeout 8m npm ci --ignore-scripts --no-audit --no-fund
+          timeout 1m node ../tests/qualification/sprint50/dependency-regressions.cjs
+          timeout 5m npm test -- --runInBand --coverage --collectCoverageFrom=src/auth/session.ts --runTestsByPath src/__tests__/api.test.ts
+          git diff --exit-code -- package.json package-lock.json
+      - name: Remove frontend scratch before Rust
+        run: rm -rf -- frontend/node_modules frontend/coverage
+      - name: Check Prometheus text metrics without protobuf
+        run: |
+          set -euo pipefail
+          timeout 25m cargo test --manifest-path modules/observability/Cargo.toml --test integration test_metrics_registry
+          timeout 3m cargo generate-lockfile --manifest-path integration/observability/Cargo.toml
+          python3 tests/qualification/sprint50/dependency-locks.py modules/observability/Cargo.lock integration/observability/Cargo.lock
+      - name: Clean task-owned resources
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/fp-s50-deps-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          rm -rf -- frontend/node_modules frontend/coverage
+          df -h / /tmp "$RUNNER_TEMP"
