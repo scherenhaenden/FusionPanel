@@ -37,6 +37,27 @@ jobs:
             cargo clippy --manifest-path "$manifest" -- -D warnings || result=1
           done
           exit "$result"
+      - name: Exercise network services on the hosted Docker daemon
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          docker system df
+          for path in / /tmp "$docker_root"; do
+            test "$(df -Pk "$path" | awk 'NR==2 {print $4}')" -ge 12582912
+          done
+          # The test owns this name only after verifying it is absent.
+          if docker container inspect fusionpanel-test-mail-stack >/dev/null 2>&1; then
+            echo "Container name already in use" >&2
+            exit 1
+          fi
+          cleanup() {
+            if docker container inspect fusionpanel-test-mail-stack >/dev/null 2>&1; then
+              docker rm -f fusionpanel-test-mail-stack
+            fi
+          }
+          trap cleanup EXIT
+          timeout 15m cargo test --manifest-path integration/network-services/Cargo.toml -- --test-threads=1
       - name: Remove scoped build output
         if: always()
         run: |
