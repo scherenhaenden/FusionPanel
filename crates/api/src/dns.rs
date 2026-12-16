@@ -27,6 +27,12 @@ use uuid::Uuid;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BindZoneNodeRequest {
+    node_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateZoneRequest {
     domain: String,
     #[serde(default = "default_zone_ttl")]
@@ -83,10 +89,41 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/dns/zones/{id}/records/{record_id}",
             put(update_record).delete(delete_record),
         )
+        .route("/v1/dns/zones/{id}/node-binding", put(bind_zone_node))
         .route("/v1/dns/zones/{id}/dkim", post(upsert_dkim))
         .route("/api/v1/dns/zones/{id}/dkim", post(upsert_dkim))
         .route("/v1/dns/zones/{id}/probe", post(probe_zone))
         .route("/api/v1/dns/zones/{id}/probe", post(probe_zone))
+}
+
+/// A system administrator explicitly associates an existing ready zone with
+/// one tenant-owned node. Previous writes must be terminal before binding.
+async fn bind_zone_node(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(zone_id): Path<Uuid>,
+    Json(body): Json<BindZoneNodeRequest>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    if !node_jobs::authorized_admin(&state, &headers) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "forbidden",
+                message: "DNS node binding requires system administration",
+            },
+        });
+    }
+    let context = website_authorization_context(&state, &headers).await?;
+    let tenant = context.tenant_id.to_uuid();
+    let mut store = state.control_store.lock().await;
+    store
+        .get_dns_zone(zone_id)
+        .map_err(map_store_error)?
+        .filter(|z| z.zone.tenant_id == tenant)
+        .ok_or_else(not_found)?;
+    store
+        .bind_dns_zone_node(zone_id, tenant, body.node_id)
+        .map_err(map_store_error)?;
+    Ok(Json(json!({"zone_id": zone_id, "node_id": body.node_id})))
 }
 
 async fn list_zones(
@@ -431,18 +468,32 @@ async fn probe_zone(
         .validate()
         .map_err(|_| bad_request("Invalid DNS probe parameters"))?;
 
-    let scoped_key = format!("dns-probe:{zone_id}:{idempotency_key}");
+    let tenant = context.tenant_id.to_uuid();
+    let mut store = state.control_store.lock().await;
+    let node = store
+        .dns_zone_node_binding(zone_id, tenant)
+        .map_err(map_store_error)?;
+    if let Some(node) = node {
+        if !store
+            .dns_bound_node_is_eligible(zone_id, tenant, node)
+            .map_err(map_store_error)?
+        {
+            return Err(bad_request("Bound DNS node is unavailable"));
+        }
+    }
+    let scoped_key = match node {
+        Some(_) => format!("dns-bound-probe:{zone_id}:{idempotency_key}"),
+        None => format!("dns-probe:{zone_id}:{idempotency_key}"),
+    };
     let fingerprint = format!(
         "dns.probe:{}:{:?}:{:?}",
         record_name, body.record_type, expected_substring
     );
 
-    let reservation = state
-        .control_store
-        .lock()
-        .await
+    let reservation = store
         .reserve_dns_probe(&scoped_key, &fingerprint, zone_id)
         .map_err(map_store_error)?;
+    drop(store);
 
     let job = if reservation.idempotent_replay {
         load_existing_job(&state, reservation.job_id).await?
@@ -452,7 +503,7 @@ async fn probe_zone(
             request_id: reservation.request_id,
             operation: Operation::DnsProbe(probe_payload),
         };
-        enqueue_dns_job(&state, &scoped_key, req).await?
+        enqueue_dns_job_on_node(&state, &scoped_key, req, node).await?
     };
 
     Ok((
@@ -503,16 +554,35 @@ async fn enqueue_dns_job(
     scoped_key: &str,
     req: Request,
 ) -> Result<Job, ErrorResponse> {
+    enqueue_dns_job_on_node(state, scoped_key, req, None).await
+}
+
+async fn enqueue_dns_job_on_node(
+    state: &AppState,
+    scoped_key: &str,
+    req: Request,
+    node: Option<Uuid>,
+) -> Result<Job, ErrorResponse> {
     req.validate()
         .map_err(|_| bad_request("Invalid DNS operation payload"))?;
     let payload_value = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
     let job_key = format!("dns-job:{scoped_key}");
-    let (job_id, _) = state
-        .jobs_store
-        .lock()
-        .await
-        .create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
-        .map_err(node_jobs::map_job_error)?;
+    let (job_id, _) = {
+        let mut jobs = state.jobs_store.lock().await;
+        match node {
+            Some(node) => jobs.create_targeted_idempotent(
+                "agent_operation",
+                &payload_value,
+                &job_key,
+                &payload_value,
+                &node.to_string(),
+            ),
+            None => {
+                jobs.create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
+            }
+        }
+        .map_err(node_jobs::map_job_error)?
+    };
     let job_uuid = Uuid::parse_str(&job_id).map_err(|_| node_jobs::internal_error())?;
     state
         .control_store
