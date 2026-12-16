@@ -377,6 +377,7 @@ struct CompleteRequest<'a> {
 #[derive(Debug)]
 enum TypedOperation {
     SystemInfo,
+    BuildHost(fusionpanel_agent_protocol::BuildHostPayload),
     SiteValidate {
         domain: String,
         document_root: String,
@@ -926,6 +927,29 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::BuildHost(payload)) => {
+                let node_id = Uuid::parse_str(&node.node_id).unwrap_or(Uuid::nil());
+                let future = crate::build_runtime::dispatch(node_id, payload);
+                tokio::pin!(future);
+                let mut renewal = tokio::time::interval_at(
+                    tokio::time::Instant::now() + Duration::from_secs(60), Duration::from_secs(60));
+                let result = loop {
+                    tokio::select! {
+                        result = &mut future => break result,
+                        _ = renewal.tick() => {
+                            if self.api.append_log(node, &job.id, "system", "Build operation lease renewed").await.is_err() {
+                                break Err("build lease renewal failed".to_owned());
+                            }
+                        }
+                    }
+                };
+                match result {
+                    Ok(value) => OperationOutcome::success_with_result("Host operation completed".into(), value),
+                    Err(error) => OperationOutcome {
+                        succeeded: false, log_text: error.clone(), error_text: Some(error), result: None,
+                    },
+                }
+            }
             Ok(TypedOperation::DeploymentPromote(payload)) => {
                 for val in payload.env.values().filter(|s| !s.is_empty()) {
                     extra_secrets.push(val.clone());
@@ -1303,6 +1327,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         .map_err(|_| OperationOutcome::failure("Agent operation input is invalid"))?;
     match request.operation {
         ProtocolOperation::SystemInfo(_) => Ok(TypedOperation::SystemInfo),
+        ProtocolOperation::BuildHost(payload) => Ok(TypedOperation::BuildHost(payload)),
         ProtocolOperation::SiteValidate(payload) => Ok(TypedOperation::SiteValidate {
             domain: payload.domain,
             document_root: payload.document_root,
@@ -1484,7 +1509,8 @@ fn execute_operation(
             Ok(()) => OperationOutcome::success(format!("tls.delete completed for {domain}")),
             Err(error) => OperationOutcome::failure(site_delete_failure_message(&error)),
         },
-        TypedOperation::DatabaseApply { .. }
+        TypedOperation::BuildHost(_)
+        | TypedOperation::DatabaseApply { .. }
         | TypedOperation::DatabaseDelete { .. }
         | TypedOperation::DatabaseUserCreate { .. }
         | TypedOperation::BackupCreate(_)

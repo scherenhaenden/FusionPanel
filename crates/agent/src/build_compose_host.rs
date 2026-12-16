@@ -27,6 +27,16 @@ async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, 
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    // Build helpers must use the dedicated user's rootless Docker socket.
+    // The privileged agent retains the system Docker configuration for Compose.
+    if let Ok(metadata) = std::fs::metadata("/proc/self") {
+        let uid = metadata.uid();
+        if uid != 0 {
+            let runtime = format!("/run/user/{uid}");
+            command.env("XDG_RUNTIME_DIR", &runtime)
+                .env("DOCKER_HOST", format!("unix://{runtime}/docker.sock"));
+        }
+    }
     let mut child = command
         .spawn()
         .map_err(|_| format!("cannot start {program}"))?;
