@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod admin_ext;
 mod backups;
+pub mod billing;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
@@ -260,13 +261,19 @@ impl ControlStore {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::run_migrations(&mut conn)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        store.ensure_admin_ext_tables()?;
+        store.conn.execute_batch(include_str!("billing.sql"))?;
+        Ok(store)
     }
 
     pub fn new_in_memory() -> Result<Self, StoreError> {
         let mut conn = Connection::open_in_memory()?;
         Self::run_migrations(&mut conn)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        store.ensure_admin_ext_tables()?;
+        store.conn.execute_batch(include_str!("billing.sql"))?;
+        Ok(store)
     }
 
     fn run_migrations(conn: &mut Connection) -> Result<(), StoreError> {

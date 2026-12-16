@@ -5,6 +5,7 @@ mod admin_ext;
 mod alerts;
 mod audit_mfa;
 mod backups;
+mod billing;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -324,6 +325,7 @@ fn app(state: AppState) -> Router {
         .merge(mobility_ext::routes())
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
+        .merge(billing::routes())
         .merge(php_ext::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
@@ -388,6 +390,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     alerts::spawn_uptime_monitor(state.clone());
+    billing::spawn_reconciliation(state.clone());
     let app = app(state);
 
     let listener = TcpListener::bind(&listen_addr).await?;

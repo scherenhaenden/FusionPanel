@@ -694,6 +694,7 @@ dependencies = [
  "fusionpanel-domain",
  "fusionpanel-jobs",
  "hex",
+ "hmac 0.12.1",
  "http-body-util",
  "identity",
  "integration-identity",
