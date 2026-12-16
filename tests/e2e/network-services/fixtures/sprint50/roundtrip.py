@@ -21,9 +21,11 @@ DOMAIN = "mail-e2e.local"
 MAIL = os.environ["FP_S50_MAIL"]
 DNS = os.environ["FP_S50_DNS"]
 SCRATCH = Path(os.environ["FP_S50_SCRATCH"])
-SMTP_PORT = int(os.environ["FP_S50_SMTP_PORT"])
-IMAP_PORT = int(os.environ["FP_S50_IMAP_PORT"])
-DNS_PORT = int(os.environ["FP_S50_DNS_PORT"])
+SMTP_PORT = 587
+IMAP_PORT = 143
+DNS_PORT = 5353
+MAIL_HOST = os.environ["FP_S50_MAIL_HOST"]
+DNS_HOST = os.environ["FP_S50_DNS_HOST"]
 
 
 def docker(*args, data=None, stdout=subprocess.PIPE):
@@ -59,7 +61,7 @@ def dns_answer():
     query = struct.pack("!HHHHHH", 0x5101, 0, 1, 0, 0, 0) + labels + struct.pack("!HH", 1, 1)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(2)
-        sock.sendto(query, ("127.0.0.1", DNS_PORT))
+        sock.sendto(query, (DNS_HOST, DNS_PORT))
         data, _ = sock.recvfrom(4096)
     ident, flags, questions, answers, _, _ = struct.unpack_from("!HHHHHH", data)
     assert ident == 0x5101 and flags & 0x8000 and flags & 0x0400 and not flags & 0x000F
@@ -130,7 +132,7 @@ def configure_mail():
 
 
 def smtp_ready(context, passwords):
-    with smtplib.SMTP("127.0.0.1", SMTP_PORT, timeout=10) as smtp:
+    with smtplib.SMTP(MAIL_HOST, SMTP_PORT, timeout=10) as smtp:
         smtp.ehlo()
         smtp._host = "mail.mail-e2e.local"
         smtp.starttls(context=context)
@@ -146,7 +148,7 @@ def submit(context, passwords, subject):
     message["Subject"] = subject
     message["Message-ID"] = f"<{subject}@{DOMAIN}>"
     message.set_content("Synthetic message for isolated restore qualification.")
-    with smtplib.SMTP("127.0.0.1", SMTP_PORT, timeout=10) as smtp:
+    with smtplib.SMTP(MAIL_HOST, SMTP_PORT, timeout=10) as smtp:
         smtp.ehlo()
         smtp._host = "mail.mail-e2e.local"  # hostname verified against the fixture certificate
         smtp.starttls(context=context)
@@ -156,7 +158,7 @@ def submit(context, passwords, subject):
 
 
 def search(context, passwords, subject):
-    with imaplib.IMAP4("127.0.0.1", IMAP_PORT, timeout=10) as imap:
+    with imaplib.IMAP4(MAIL_HOST, IMAP_PORT, timeout=10) as imap:
         imap.host = "mail.mail-e2e.local"
         imap.starttls(ssl_context=context)
         imap.login(f"bob@{DOMAIN}", passwords["bob"])

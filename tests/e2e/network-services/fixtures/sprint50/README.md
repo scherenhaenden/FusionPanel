@@ -1,7 +1,7 @@
 # DNS and mailbox restore fixture
 
-The hosted-only fixture uses an internal Docker network and loopback-published
-ports. It builds the existing Sprint 11 Postfix, Dovecot and OpenDKIM image,
+The hosted-only fixture uses an internal Docker network without published
+ports. The Linux runner connects to the private bridge addresses. It builds the existing Sprint 11 Postfix, Dovecot and OpenDKIM image,
 runs BIND separately, and limits container memory, CPU and process counts.
 The workflow checks disk space before starting. Cleanup removes only resources
 with the run-specific label and the scratch directory.

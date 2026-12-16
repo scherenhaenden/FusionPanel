@@ -76,9 +76,9 @@ docker network create --internal --label "$label" "$net" >/dev/null
 fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../sprint11" && pwd)
 docker build --label "$label" --tag "$image" --file "$fixture_dir/Dockerfile.mail" "$fixture_dir"
 docker run -d --name "$mail" --label "$label" --network "$net" --memory 384m --memory-swap 384m \
-    --cpus 0.75 --pids-limit 256 --publish 127.0.0.1::587/tcp --publish 127.0.0.1::143/tcp "$image" >/dev/null
+    --cpus 0.75 --pids-limit 256 "$image" >/dev/null
 docker run -d --name "$dns" --label "$label" --network "$net" --memory 192m --memory-swap 192m \
-    --cpus 0.5 --pids-limit 128 --publish 127.0.0.1::5353/udp \
+    --cpus 0.5 --pids-limit 128 \
     --mount "type=bind,src=$scratch/dns,dst=/fixture,readonly" \
     --entrypoint /usr/sbin/named "$bind_image" -g -c /fixture/named.conf -u bind >/dev/null
 ready=0
@@ -97,7 +97,10 @@ docker exec "$mail" postconf mail_version
 docker exec "$mail" dovecot --version
 docker exec "$dns" /usr/sbin/named -v
 export FP_S50_MAIL="$mail" FP_S50_DNS="$dns" FP_S50_SCRATCH="$scratch"
-export FP_S50_SMTP_PORT="$(docker port "$mail" 587/tcp | awk -F: 'NR==1 {print $NF}')"
-export FP_S50_IMAP_PORT="$(docker port "$mail" 143/tcp | awk -F: 'NR==1 {print $NF}')"
-export FP_S50_DNS_PORT="$(docker port "$dns" 5353/udp | awk -F: 'NR==1 {print $NF}')"
+# Docker does not publish ports on an internal network. The Linux runner
+# reaches the private bridge addresses directly without external exposure.
+export FP_S50_MAIL_HOST="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}" "$mail")"
+export FP_S50_DNS_HOST="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}" "$dns")"
+test -n "$FP_S50_MAIL_HOST"
+test -n "$FP_S50_DNS_HOST"
 python3 "$(dirname -- "${BASH_SOURCE[0]}")/roundtrip.py"
