@@ -66,6 +66,7 @@ async fn execute(
         project_id: project,
         node_id: body.node_id,
         build_system: None,
+        traceparent: None,
         action: body.action,
     };
     payload
