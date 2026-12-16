@@ -20,6 +20,10 @@ def owned(name):
     prefix = "fp-dep-" + uuid.UUID(project).hex[:8] + "-r"
     return name.startswith(prefix) and name[len(prefix):].isdigit()
 
+if len(args) == 3 and args[:2] == ["image", "inspect"]:
+    if args[2] not in refs:
+        raise SystemExit("unrecognized pinned fixture image")
+    os.execv(prefix[0], prefix + ["image", "inspect", refs[args[2]]])
 if not args or args[0] not in ("run", "rm", "stop"):
     raise SystemExit("unsupported fixture command")
 if args[0] == "run":

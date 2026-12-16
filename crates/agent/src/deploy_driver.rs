@@ -233,6 +233,61 @@ pub async fn execute_deployment_rollback(
     execute_rollback_with_deps(node_id, payload, &cfg, runner.as_ref(), &probe, &switcher).await
 }
 
+/// Reject image-declared volumes before starting or removing any container.
+/// Blue-green candidates must not silently acquire writable anonymous volumes.
+async fn require_volume_free_image(
+    runner: &dyn DockerRunner,
+    image: &str,
+) -> Result<(), DeployError> {
+    if !fusionpanel_agent_protocol::valid_pinned_image_ref(image) {
+        return Err(DeployError::new("deployment requires a pinned image"));
+    }
+    let inspect = || {
+        vec![
+            "image".to_string(),
+            "inspect".to_string(),
+            image.to_string(),
+        ]
+    };
+    let run = |args: Vec<String>| async move { runner.run(&args).await };
+    let mut output = run(inspect())
+        .await
+        .map_err(|_| DeployError::new("cannot inspect deployment image"))?;
+    if !output.success {
+        // Preserve the existing ability to deploy a pinned image not yet cached.
+        let pulled = run(vec!["pull".into(), image.to_string()])
+            .await
+            .map_err(|_| DeployError::new("cannot pull deployment image"))?;
+        if !pulled.success {
+            return Err(DeployError::new("cannot pull deployment image"));
+        }
+        output = run(inspect())
+            .await
+            .map_err(|_| DeployError::new("cannot inspect deployment image"))?;
+    }
+    if !output.success {
+        return Err(DeployError::new("cannot inspect deployment image"));
+    }
+    let images: serde_json::Value = serde_json::from_str(&output.stdout)
+        .map_err(|_| DeployError::new("invalid deployment image inspection"))?;
+    let images = images
+        .as_array()
+        .filter(|v| v.len() == 1)
+        .ok_or_else(|| DeployError::new("invalid deployment image inspection"))?;
+    let config = images[0]
+        .get("Config")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| DeployError::new("invalid deployment image configuration"))?;
+    match config.get("Volumes") {
+        None | Some(serde_json::Value::Null) => Ok(()),
+        Some(serde_json::Value::Object(volumes)) if volumes.is_empty() => Ok(()),
+        Some(serde_json::Value::Object(_)) => Err(DeployError::new(
+            "image-declared volumes are unsafe for blue-green deployment; active revision preserved",
+        )),
+        _ => Err(DeployError::new("invalid deployment image volumes")),
+    }
+}
+
 pub async fn execute_promote_with_deps(
     node_id: &str,
     payload: &DeploymentPromotePayload,
@@ -266,6 +321,8 @@ pub async fn execute_promote_with_deps(
             }
         }
     }
+
+    require_volume_free_image(runner, &payload.image_digest).await?;
 
     // Clean up any interrupted in-flight candidate from a prior crash
     if let Some(stale) = state.in_flight_container_name.take() {
@@ -552,7 +609,11 @@ mod tests {
             self.commands.lock().unwrap().push(args.to_vec());
             Ok(DockerOutput {
                 success: true,
-                stdout: "ok\n".to_string(),
+                stdout: if args.first().is_some_and(|s| s == "image") {
+                    r#"[{"Config":{"Volumes":null}}]"#.to_string()
+                } else {
+                    "ok\n".to_string()
+                },
                 stderr: String::new(),
             })
         }
@@ -714,6 +775,67 @@ mod tests {
                     .count(),
                 1
             );
+        }
+    }
+
+    struct InspectDocker {
+        output: &'static str,
+        commands: Mutex<Vec<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl DockerRunner for InspectDocker {
+        async fn run(&self, args: &[String]) -> Result<DockerOutput, ContainerDriverError> {
+            self.commands.lock().unwrap().push(args.to_vec());
+            Ok(DockerOutput {
+                success: true,
+                stdout: self.output.into(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn volume_and_invalid_inspection_leave_active_revision_untouched() {
+        let dir = TempDir::new().unwrap();
+        let cfg = test_cfg(&dir);
+        let project = Uuid::new_v4();
+        let active = sample_promote(project, 1);
+        let candidate = sample_promote(project, 2);
+        let switcher = MockSwitch::new(false);
+        let health = MockHealth { fail: false };
+        execute_promote_with_deps(
+            "node-1",
+            &active,
+            &cfg,
+            &MockDocker::new(),
+            &health,
+            &switcher,
+        )
+        .await
+        .unwrap();
+        for output in [
+            r#"[{"Config":{"Volumes":{"/data":{}}}}]"#,
+            r#"[{"Config":{"Volumes":"invalid"}}]"#,
+            r#"[{}]"#,
+            "invalid JSON",
+        ] {
+            let docker = InspectDocker {
+                output,
+                commands: Mutex::new(Vec::new()),
+            };
+            let error =
+                execute_promote_with_deps("node-1", &candidate, &cfg, &docker, &health, &switcher)
+                    .await
+                    .unwrap_err();
+            assert!(!error.uncertain);
+            let state = load_state(&cfg.state_dir, project).unwrap();
+            assert_eq!(state.active_revision_id, Some(active.revision_id));
+            assert!(state.in_flight_container_name.is_none());
+            let commands = docker.commands.lock().unwrap();
+            assert_eq!(commands.len(), 1);
+            assert_eq!(&commands[0][..2], &["image", "inspect"]);
+            assert_eq!(switcher.calls.lock().unwrap().len(), 1);
         }
     }
 

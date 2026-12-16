@@ -25,3 +25,19 @@ until the other required journeys and variants are independently verified.
 The job removes its isolated Podman containers and images and stops only
 verified task-owned pause processes. It then removes its scratch and Cargo
 target directories. Cleanup failure fails the job.
+
+## Blue-green volume guard
+
+Before staging a new revision, the deployment driver inspects the pinned
+image configuration and rejects any declared VOLUME. If the image is not
+cached it pulls the pinned reference and inspects it before proceeding.
+Inspection errors fail closed. No existing container or volume is removed
+on rejection. This conservative policy does not classify safe shared
+storage or provide volume migration.
+
+The separate hosted volume-guard lane builds a real image declaring VOLUME
+with rootless Podman, serves the active revision through the fixture proxy,
+and checks rejection, unchanged route and state, and preserved existing
+volume data. The test-only Docker adapter resolves verified OCI references
+to the isolated Podman store. Production Docker and persistent-volume
+migration remain unqualified.

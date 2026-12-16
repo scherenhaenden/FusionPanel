@@ -64,6 +64,12 @@ def cleanup(env):
                     (project_prefix and name.startswith(project_prefix) and name[len(project_prefix):].isdigit())):
                 raise RuntimeError("cleanup blocked: unexpected container")
             run(podman_args() + ["rm", "--force", name], env)
+        volumes = run(podman_args() + ["volume", "ls", "--format", "{{.Name}}"], env,
+                      capture_output=True, text=True).stdout.splitlines()
+        for volume in volumes:
+            if volume != f"fp-s46-{os.environ['GITHUB_RUN_ID']}-existing":
+                raise RuntimeError("cleanup blocked: unexpected volume")
+            run(podman_args() + ["volume", "rm", volume], env)
         tags = run(podman_args() + ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
                    env, capture_output=True, text=True).stdout.splitlines()
         for tag in tags:
@@ -143,7 +149,12 @@ int main(void) {
     (source / "Containerfile").write_text('FROM scratch\nCOPY service /service\nENTRYPOINT ["/service"]\n')
     run(["git", "init", "-q", str(source)], env)
     images, refs, revisions = {}, {}, {}
-    for label in ("a", "b", "bad"):
+    labels = ("a", "volume") if "--volume-guard" in sys.argv[1:] else ("a", "b", "bad")
+    for label in labels:
+        (source / "Containerfile").write_text(
+            'FROM scratch\nCOPY service /service\n'
+            + ('VOLUME ["/data"]\n' if label == "volume" else '')
+            + 'ENTRYPOINT ["/service"]\n')
         body = f"release-{label}"
         response = f"HTTP/1.0 200 OK\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n{body}"
         (source / "revision.h").write_text(f'#define BAD {int(label == "bad")}\n#define RESPONSE "{response}"\n')
@@ -189,6 +200,16 @@ int main(void) {
         ref = f"localhost/fp-s46-{label}@{digest}"
         images[label], refs[ref] = ref, image_id
         print(f"Built {label}: git={revision} manifest={digest}", flush=True)
+    if "--volume-guard" in sys.argv[1:]:
+        volume = f"fp-s46-{os.environ['GITHUB_RUN_ID']}-existing"
+        run(podman_args() + ["volume", "create", volume], env)
+        mount = run(podman_args() + ["volume", "inspect", "--format", "{{.Mountpoint}}", volume],
+                    env, capture_output=True, text=True).stdout.strip()
+        mount = pathlib.Path(mount).resolve()
+        if not mount.is_relative_to(ROOT / "storage") or not mount.is_dir():
+            raise RuntimeError("unexpected fixture volume location")
+        (mount / "sentinel").write_text("preserve-existing-data")
+        (ROOT / "volume-path").write_text(str(mount))
     (ROOT / "images.json").write_text(json.dumps(images))
     (ROOT / "revisions.json").write_text(json.dumps(revisions))
     (ROOT / "refs.json").write_text(json.dumps(refs))
@@ -230,7 +251,16 @@ int main(void) {
     thread.start()
     env["FP_S46_PROXY_URL"] = f"http://127.0.0.1:{server.server_port}/"
     try:
-        if "--api" in sys.argv[1:]:
+        if "--volume-guard" in sys.argv[1:]:
+            run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
+                 "--test", "release_rollback_live", "--", "--ignored", "--exact",
+                 "hosted_volume_guard", "--nocapture"], env, timeout=480)
+            mount = pathlib.Path((ROOT / "volume-path").read_text())
+            if not mount.resolve().is_relative_to(ROOT / "storage"):
+                raise RuntimeError("fixture volume location changed")
+            if (mount / "sentinel").read_text() != "preserve-existing-data":
+                raise RuntimeError("existing volume changed")
+        elif "--api" in sys.argv[1:]:
             run(["cargo", "test", "--locked", "-p", "fusionpanel-api", "--bin", "fusionpanel-api",
                  "cicd_ext::release_tests::hosted_attested_release", "--", "--ignored", "--exact",
                  "--nocapture"], env, timeout=480)
