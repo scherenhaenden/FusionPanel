@@ -410,11 +410,13 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
                         php::stage_wordpress_core(
                             &w.user,
                             w.uid,
-                            &stage.parent,
-                            request_id,
+                            php::WordPressStage {
+                                parent: &stage.parent,
+                                id: request_id,
+                                version: &stage.version,
+                                locale: &stage.locale,
+                            },
                             &w.binary,
-                            &stage.version,
-                            &stage.locale,
                             &php::SystemHostCommandRunner,
                         )
                         .map_err(failed)?;

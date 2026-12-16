@@ -51,10 +51,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/telemetry/otel/spans",
             get(list_otel_spans).post(record_otel_span),
         )
-        .route(
-            "/v1/telemetry/otel/propagate-job",
-            post(propagate_otel_job),
-        )
+        .route("/v1/telemetry/otel/propagate-job", post(propagate_otel_job))
 }
 
 fn bad_request(message: &'static str) -> ErrorResponse {
@@ -142,8 +139,14 @@ async fn stream_network_traffic(
         .map_err(|_| bad_request("Invalid limit"))?
         .unwrap_or(100)
         .clamp(1, 500);
-    let scope_kind = q.get("scope_kind").map(String::as_str).filter(|s| !s.is_empty());
-    let scope_name = q.get("scope_name").map(String::as_str).filter(|s| !s.is_empty());
+    let scope_kind = q
+        .get("scope_kind")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
+    let scope_name = q
+        .get("scope_name")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
 
     let stream = state
         .control_store
@@ -247,20 +250,25 @@ async fn scrape_prometheus_metrics(
         return Err(unauthorized("Prometheus scrape token is not configured"));
     };
     let valid_token = provided_hash.len() == expected_hash.len()
-        && bool::from(
-            provided_hash
-                .as_bytes()
-                .ct_eq(expected_hash.as_bytes()),
-        );
+        && bool::from(provided_hash.as_bytes().ct_eq(expected_hash.as_bytes()));
     if !valid_token {
         return Err(unauthorized("Invalid Prometheus scrape bearer token"));
     }
 
     let node_samples = state.metrics_store.lock().await.latest();
-    let base_labels = format_labels(&auth.cluster, &auth.region, &auth.env, &auth.extra_labels, &[]);
+    let base_labels = format_labels(
+        &auth.cluster,
+        &auth.region,
+        &auth.env,
+        &auth.extra_labels,
+        &[],
+    );
 
     let mut body = String::new();
-    let _ = writeln!(body, "# HELP fusionpanel_up Control plane Prometheus exporter health.");
+    let _ = writeln!(
+        body,
+        "# HELP fusionpanel_up Control plane Prometheus exporter health."
+    );
     let _ = writeln!(body, "# TYPE fusionpanel_up gauge");
     let _ = writeln!(body, "fusionpanel_up{{{base_labels}}} 1");
 
@@ -499,7 +507,10 @@ async fn list_otel_spans(
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ErrorResponse> {
     node_jobs::require_global_observability_admin(&state, &headers).await?;
-    let trace_id = q.get("trace_id").map(String::as_str).filter(|s| !s.is_empty());
+    let trace_id = q
+        .get("trace_id")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
     let limit = q
         .get("limit")
         .map(|s| s.parse::<usize>())
@@ -745,7 +756,12 @@ mod tests {
         // 1. Unconfigured / unauthenticated /metrics returns 401
         let resp = router
             .clone()
-            .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
@@ -770,7 +786,10 @@ mod tests {
         let cfg_body: Value =
             serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(cfg_body["config"]["scrape_token_configured"], true);
-        assert_eq!(cfg_body["config"]["scrape_token_redacted"], "***redacted***");
+        assert_eq!(
+            cfg_body["config"]["scrape_token_redacted"],
+            "***redacted***"
+        );
 
         // 3. Wrong bearer token returns 401
         let resp = router
@@ -875,10 +894,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stream_resp.status(), StatusCode::OK);
-        let stream_json: Value = serde_json::from_slice(
-            &stream_resp.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let stream_json: Value =
+            serde_json::from_slice(&stream_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(stream_json["samples"].as_array().unwrap().len(), 1);
         assert_eq!(stream_json["samples"][0]["scope_name"], "api.example.com");
         assert_eq!(stream_json["latest_by_scope"].as_array().unwrap().len(), 2);
@@ -932,7 +950,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/v1/telemetry/otel/spans?trace_id={incoming_trace_id}"))
+                    .uri(format!(
+                        "/v1/telemetry/otel/spans?trace_id={incoming_trace_id}"
+                    ))
                     .header("authorization", "Bearer test-admin-token")
                     .body(Body::empty())
                     .unwrap(),
@@ -940,10 +960,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(spans_resp.status(), StatusCode::OK);
-        let spans_json: Value = serde_json::from_slice(
-            &spans_resp.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let spans_json: Value =
+            serde_json::from_slice(&spans_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(spans_json["spans"].as_array().unwrap().len(), 2);
     }
 }
