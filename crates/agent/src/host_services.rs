@@ -227,7 +227,7 @@ fn failed(_: String) -> String {
     "host service operation failed; inspect local service state".into()
 }
 
-/// At most two service operations may run concurrently. Blocking drivers keep
+/// At most one service operation may run at a time. Blocking drivers keep
 /// their permit even if the caller disconnects.
 pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Result<Value, String> {
     request.validate().map_err(|_| "invalid service request")?;
@@ -235,7 +235,7 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
         return Err("node mismatch".into());
     }
     let permit = SLOTS
-        .get_or_init(|| Arc::new(Semaphore::new(2)))
+        .get_or_init(|| Arc::new(Semaphore::new(1)))
         .clone()
         .try_acquire_owned()
         .map_err(|_| "host service capacity exhausted")?;
