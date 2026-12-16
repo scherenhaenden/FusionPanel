@@ -1464,20 +1464,10 @@ pub(super) async fn website_authorization_context(
         .parse::<SessionId>()
         .map_err(|_| node_jobs::unauthorized())?;
 
-    let now = Utc::now();
     let identity_store = state.identity_store.lock().await;
-    let Some(mut session) = identity_store
-        .get_session(session_id)
-        .map_err(|_| node_jobs::unauthorized())?
-    else {
-        return Err(node_jobs::unauthorized());
-    };
-    if session.is_revoked() || session.validate_and_touch(now).is_err() {
-        return Err(node_jobs::unauthorized());
-    }
-    identity_store
-        .update_session_touch(session_id, now)
-        .map_err(|_| node_jobs::internal_error())?;
+    let session = identity_store
+        .authenticate_session(session_id, Utc::now())
+        .map_err(|_| node_jobs::unauthorized())?;
     let bindings = identity_store
         .get_user_role_bindings(session.user_id())
         .map_err(|_| node_jobs::internal_error())?;

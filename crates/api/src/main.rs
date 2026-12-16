@@ -48,7 +48,6 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use chrono::Utc;
 use fusionpanel_control_store::ControlStore;
 use identity::{SessionId, SqliteIdentityStore};
 use integration_identity::{auth_routes, AuthState};
@@ -151,19 +150,11 @@ async fn validate_session_id(store: &Arc<Mutex<SqliteIdentityStore>>, session_id
     let Ok(sid) = session_id.parse::<SessionId>() else {
         return false;
     };
-    let store = store.lock().await;
-    let Ok(Some(mut session)) = store.get_session(sid) else {
-        return false;
-    };
-    if session.is_revoked() {
-        return false;
-    }
-    let now = Utc::now();
-    if session.validate_and_touch(now).is_err() {
-        return false;
-    }
-    let _ = store.update_session_touch(sid, now);
-    true
+    store
+        .lock()
+        .await
+        .authenticate_session(sid, chrono::Utc::now())
+        .is_ok()
 }
 
 async fn capabilities_handler(
@@ -520,6 +511,49 @@ mod tests {
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
         })
+    }
+
+    #[tokio::test]
+    async fn revoked_sessions_are_rejected_by_both_authorization_paths() {
+        let store = SqliteIdentityStore::in_memory().unwrap();
+        let user = identity::User::new(
+            "revocation-test".into(),
+            "revocation@example.test".into(),
+            "test-hash".into(),
+        )
+        .unwrap();
+        store.create_user(&user).unwrap();
+        let session =
+            identity::Session::new(user.id(), identity::TenantId::new_v4(), 3600, 1800).unwrap();
+        store.save_session(&session).unwrap();
+        let token = session.id().to_string();
+        let state = AppState {
+            admin_token: Arc::new("test-secret-token".to_string()),
+            identity_store: Arc::new(Mutex::new(store)),
+            control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
+            frontend_dir: None,
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+        };
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        assert!(validate_session_id(&state.identity_store, &token).await);
+        assert!(websites::website_authorization_context(&state, &headers)
+            .await
+            .is_ok());
+        state
+            .identity_store
+            .lock()
+            .await
+            .record_revocation("user", &user.id().to_string(), "test")
+            .unwrap();
+        assert!(!validate_session_id(&state.identity_store, &token).await);
+        assert!(websites::website_authorization_context(&state, &headers)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
