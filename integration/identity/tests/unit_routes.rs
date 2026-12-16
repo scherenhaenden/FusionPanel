@@ -259,3 +259,118 @@ async fn test_auth_me_endpoint() {
     let me_revoked_resp = app.clone().oneshot(me_revoked_req).await.unwrap();
     assert_eq!(me_revoked_resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn refresh_and_me_reject_bulk_revocation() {
+    let store = setup_store();
+    let app = setup_app(store.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"username":"testuser","password":"password123"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let locked = store.lock().await;
+    let user = locked.get_user_by_username("testuser").unwrap().unwrap();
+    locked
+        .record_revocation("user", &user.id().to_string(), "test")
+        .unwrap();
+    drop(locked);
+    for (method, path) in [("POST", "/v1/auth/refresh"), ("GET", "/v1/auth/me")] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn refresh_cannot_revive_expired_session() {
+    let store = setup_store();
+    let locked = store.lock().await;
+    let user = locked.get_user_by_username("testuser").unwrap().unwrap();
+    let now = chrono::Utc::now();
+    let session = identity::Session::from_persisted(
+        identity::SessionId::new_v4(),
+        user.id(),
+        identity::TenantId::new_v4(),
+        now - chrono::Duration::hours(2),
+        now - chrono::Duration::hours(1),
+        now - chrono::Duration::hours(2),
+        1800,
+        false,
+        None,
+    )
+    .unwrap();
+    locked.save_session(&session).unwrap();
+    drop(locked);
+    let response = setup_app(store)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/auth/refresh")
+                .header("cookie", format!("SESSION_ID={}", session.id()))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn suspended_user_cannot_log_in() {
+    let store = SqliteIdentityStore::in_memory().unwrap();
+    let mut user = User::new(
+        "suspended".into(),
+        "suspended@example.test".into(),
+        PasswordManager::hash_password("password123").unwrap(),
+    )
+    .unwrap();
+    user.set_status(identity::UserStatus::Suspended);
+    store.create_user(&user).unwrap();
+    let app = setup_app(Arc::new(Mutex::new(store)));
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"username":"suspended","password":"password123"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers().get("set-cookie").is_none());
+}
