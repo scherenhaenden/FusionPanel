@@ -93,6 +93,14 @@ struct Credentials {
     google_credentials_file: Option<PathBuf>,
     ssh_auth_sock: Option<PathBuf>,
     s3_ca_file: Option<PathBuf>,
+    sftp_transport: Option<SftpTransport>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SftpTransport {
+    port: u16,
+    identity_file: PathBuf,
+    known_hosts: PathBuf,
 }
 impl From<Credentials> for restic::Credentials {
     fn from(c: Credentials) -> Self {
@@ -105,6 +113,11 @@ impl From<Credentials> for restic::Credentials {
             google_credentials_file: c.google_credentials_file,
             ssh_auth_sock: c.ssh_auth_sock,
             s3_ca_file: c.s3_ca_file,
+            sftp_transport: c.sftp_transport.map(|t| restic::SftpTransport {
+                port: t.port,
+                identity_file: t.identity_file,
+                known_hosts: t.known_hosts,
+            }),
         }
     }
 }
