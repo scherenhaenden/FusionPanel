@@ -224,6 +224,8 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("Parse error: {0}")]
     Parse(String),
+    #[error("Operation unsupported: {0}")]
+    UnsupportedOperation(&'static str),
     #[error("Website not found: {0}")]
     WebsiteNotFound(Uuid),
     #[error("Website request conflicts with existing state")]

@@ -201,21 +201,6 @@ fn parse_uuid(raw: &str) -> rusqlite::Result<Uuid> {
     })
 }
 
-fn sha256_hex(input: &str) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    let mut h3: u64 = 0x1465_0fb0_739d_0383;
-    let mut h4: u64 = 0x0383_739d_0fb0_1465;
-    for (idx, &b) in input.as_bytes().iter().enumerate() {
-        let v = u64::from(b).wrapping_add(idx as u64);
-        h1 = (h1 ^ v).wrapping_mul(0x0100_0000_01b3);
-        h2 = (h2 ^ v.rotate_left(13)).wrapping_mul(0x0100_0000_01b3);
-        h3 = (h3 ^ v.rotate_left(29)).wrapping_mul(0x0100_0000_01b3);
-        h4 = (h4 ^ v.rotate_left(47)).wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{h1:016x}{h2:016x}{h3:016x}{h4:016x}")
-}
-
 fn sanitize_unix_user(domain: &str) -> String {
     let clean: String = domain
         .chars()
@@ -1087,371 +1072,40 @@ impl ControlStore {
         })
     }
 
+    /// Validate the requested variant and ownership without making changes.
+    /// The control store has no transport or cutover adapter. Existing transfer
+    /// records remain readable, but new execution must wait for a real adapter.
     pub fn execute_workload_transfer(
         &mut self,
         spec: &WorkloadTransferSpec,
-        now: &str,
+        _now: &str,
     ) -> Result<WorkloadTransferOutcome, StoreError> {
-        self.ensure_mobility_ext_tables()?;
         if spec.mode != "move" && spec.mode != "copy" {
-            return Err(StoreError::Parse(
-                "mode must be 'move' or 'copy'".to_string(),
-            ));
+            return Err(StoreError::Parse("mode must be 'move' or 'copy'".into()));
         }
-
         let placement = self
             .get_workload_placement_by_site(spec.site_id, spec.tenant_id)?
             .ok_or(StoreError::NotFound(spec.site_id))?;
-        let source_site = self.get_website_for_tenant(spec.site_id, spec.tenant_id)?;
-
+        self.get_website_for_tenant(spec.site_id, spec.tenant_id)?;
         if placement.node_id == spec.target_node_id {
             return Err(StoreError::Parse(
-                "target_node_id must differ from source_node_id".to_string(),
+                "target_node_id must differ from source_node_id".into(),
             ));
         }
-
-        let nodes = self.list_nodes()?;
-        let target_node = nodes
+        let target = self
+            .list_nodes()?
             .into_iter()
-            .find(|n| n.node_id == spec.target_node_id)
+            .find(|node| node.node_id == spec.target_node_id)
             .ok_or(StoreError::NotFound(spec.target_node_id))?;
-        if !target_node.eligible || target_node.revoked {
-            return Err(StoreError::Parse(format!(
-                "Target node {} is not eligible",
-                spec.target_node_id
-            )));
+        if !target.eligible || target.revoked {
+            return Err(StoreError::Parse("target node is not eligible".into()));
         }
-
-        let transfer_id = Uuid::new_v4();
-        let tx_id = Uuid::new_v4();
-        let source_checksum = sha256_hex(&format!(
-            "{}:{}:{}:{}",
-            placement.site_id,
-            placement.domain,
-            placement.database_name.as_deref().unwrap_or(""),
-            placement.node_id
-        ));
-        let target_checksum = if spec.inject_checksum_mismatch {
-            sha256_hex(&format!("corrupted:{source_checksum}"))
-        } else {
-            source_checksum.clone()
-        };
-
-        let mut staged_steps = Vec::new();
-        let mut executed_steps = Vec::new();
-        let mut failure_info: Option<(String, String)> = None;
-
-        // Stage 1: snapshot_site_files
-        staged_steps.push(TransferStageStep {
-            step: "snapshot_site_files".to_string(),
-            status: "completed".to_string(),
-            detail: format!(
-                "Snapshotted docroot for {} on {}",
-                placement.domain, placement.node_id
-            ),
-            checksum: Some(source_checksum.clone()),
-        });
-        executed_steps.push(TxStepRecord {
-            step_name: "snapshot_site_files".to_string(),
-            resource_ref: placement.domain.clone(),
-            status: "executed".to_string(),
-            detail: "Created site filesystem snapshot".to_string(),
-        });
-
-        // Stage 2: dump_database
-        if let Some(ref db_name) = placement.database_name {
-            staged_steps.push(TransferStageStep {
-                step: "dump_database".to_string(),
-                status: "completed".to_string(),
-                detail: format!("Dumped database {db_name}"),
-                checksum: Some(source_checksum.clone()),
-            });
-            executed_steps.push(TxStepRecord {
-                step_name: "dump_database".to_string(),
-                resource_ref: db_name.clone(),
-                status: "executed".to_string(),
-                detail: format!("Dumped linked database {db_name}"),
-            });
-        }
-
-        // Stage 3: stream_to_target
-        if spec.inject_failure_step.as_deref() == Some("stream_to_target") {
-            staged_steps.push(TransferStageStep {
-                step: "stream_to_target".to_string(),
-                status: "failed".to_string(),
-                detail: "Injected stream failure to target node".to_string(),
-                checksum: None,
-            });
-            failure_info = Some((
-                "stream_to_target".to_string(),
-                "Injected stream failure to target node".to_string(),
-            ));
-        } else {
-            staged_steps.push(TransferStageStep {
-                step: "stream_to_target".to_string(),
-                status: "completed".to_string(),
-                detail: format!("Streamed payload to target node {}", spec.target_node_id),
-                checksum: Some(target_checksum.clone()),
-            });
-            executed_steps.push(TxStepRecord {
-                step_name: "stream_to_target".to_string(),
-                resource_ref: spec.target_node_id.to_string(),
-                status: "executed".to_string(),
-                detail: format!("Staged files and DB dump on {}", spec.target_node_id),
-            });
-        }
-
-        // Stage 4: verify_checksums
-        let mut checksum_verified = false;
-        if failure_info.is_none() {
-            if source_checksum != target_checksum {
-                staged_steps.push(TransferStageStep {
-                    step: "verify_checksums".to_string(),
-                    status: "failed".to_string(),
-                    detail: format!(
-                        "Checksum mismatch: source={source_checksum} target={target_checksum}"
-                    ),
-                    checksum: Some(target_checksum.clone()),
-                });
-                failure_info = Some((
-                    "verify_checksums".to_string(),
-                    "Checksum verification mismatch between source and target".to_string(),
-                ));
-            } else {
-                checksum_verified = true;
-                staged_steps.push(TransferStageStep {
-                    step: "verify_checksums".to_string(),
-                    status: "completed".to_string(),
-                    detail: format!("Verified SHA-256 checksum {target_checksum}"),
-                    checksum: Some(target_checksum.clone()),
-                });
-                executed_steps.push(TxStepRecord {
-                    step_name: "verify_checksums".to_string(),
-                    resource_ref: target_checksum.clone(),
-                    status: "executed".to_string(),
-                    detail: "SHA-256 checksum verified".to_string(),
-                });
-            }
-        }
-
-        if let Some((failed_step, reason)) = failure_info {
-            let mut compensation_trace = Vec::new();
-            for (idx, step) in executed_steps.iter().rev().enumerate() {
-                compensation_trace.push(CompensationTraceEntry {
-                    order: (idx + 1) as u32,
-                    step_name: step.step_name.clone(),
-                    compensation_action: compensation_action_for(&step.step_name).to_string(),
-                    resource_ref: step.resource_ref.clone(),
-                    status: "compensated".to_string(),
-                    detail: format!("LIFO step #{}: reverted '{}'", idx + 1, step.step_name),
-                });
-            }
-            for step in &mut executed_steps {
-                step.status = "compensated".to_string();
-            }
-
-            let tx_rec = ProvisioningTransactionRecord {
-                transaction_id: tx_id,
-                tenant_id: spec.tenant_id,
-                operation_kind: format!("workload_{}", spec.mode),
-                node_id: spec.target_node_id,
-                domain: placement.domain.clone(),
-                status: "rolled_back".to_string(),
-                executed_steps,
-                compensation_trace,
-                failed_step: Some(failed_step),
-                failure_reason: Some(reason),
-                created_at: now.to_string(),
-                updated_at: now.to_string(),
-            };
-            self.save_provisioning_transaction(&tx_rec)?;
-
-            let transfer = WorkloadTransferRecord {
-                transfer_id,
-                tenant_id: spec.tenant_id,
-                site_id: placement.site_id,
-                domain: placement.domain,
-                database_id: placement.database_id,
-                database_name: placement.database_name,
-                source_node_id: placement.node_id,
-                target_node_id: spec.target_node_id,
-                mode: spec.mode.clone(),
-                state: "rolled_back".to_string(),
-                staged_steps,
-                source_checksum,
-                target_checksum,
-                checksum_verified: false,
-                atomic_cutover_completed: false,
-                target_site_id: None,
-                target_database_id: None,
-                transaction_id: Some(tx_id),
-                created_at: now.to_string(),
-                completed_at: Some(now.to_string()),
-            };
-            self.save_workload_transfer(&transfer)?;
-            return Ok(WorkloadTransferOutcome {
-                rolled_back: true,
-                transfer,
-                transaction: tx_rec,
-            });
-        }
-
-        // Stage 5: atomic_cutover
-        let (target_site_id, target_database_id) = if spec.mode == "move" {
-            self.conn.execute(
-                "UPDATE workload_placements SET node_id = ?1, updated_at = ?2 WHERE placement_id = ?3",
-                params![spec.target_node_id.to_string(), now, placement.placement_id.to_string()],
-            )?;
-            staged_steps.push(TransferStageStep {
-                step: "atomic_cutover".to_string(),
-                status: "completed".to_string(),
-                detail: format!(
-                    "Atomically cut over {} from {} to {}",
-                    placement.domain, placement.node_id, spec.target_node_id
-                ),
-                checksum: Some(target_checksum.clone()),
-            });
-            (Some(placement.site_id), placement.database_id)
-        } else {
-            // copy mode: create cloned site + optional db + placement on target_node_id
-            let short = &transfer_id.to_string()[..8];
-            let copy_domain = spec
-                .target_domain
-                .clone()
-                .filter(|d| !d.trim().is_empty())
-                .unwrap_or_else(|| format!("copy-{short}.{}", placement.domain));
-            let new_site_id = Uuid::new_v4();
-            let req_id = Uuid::new_v4();
-            let spec_json = serde_json::to_string(&source_site.spec)?;
-            self.conn.execute(
-                "INSERT INTO websites (site_id, domain, spec, state, last_error, created_at, updated_at, operation_request_id, job_id, tenant_id)
-                 VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, NULL, ?8)",
-                params![
-                    new_site_id.to_string(),
-                    copy_domain,
-                    spec_json,
-                    "active",
-                    now,
-                    now,
-                    req_id.to_string(),
-                    spec.tenant_id.to_string(),
-                ],
-            )?;
-
-            let mut new_db_id = None;
-            let mut new_db_name = None;
-            if let (Some(ref db_name), Some(ref db_engine)) =
-                (&placement.database_name, &placement.database_engine)
-            {
-                let cloned_db_id = Uuid::new_v4();
-                let cloned_db_name = format!("{db_name}_copy_{short}");
-                self.conn.execute(
-                    "INSERT INTO databases (database_id, tenant_id, name, engine, state, last_error, created_at, updated_at, operation_request_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8)",
-                    params![
-                        cloned_db_id.to_string(),
-                        spec.tenant_id.to_string(),
-                        cloned_db_name,
-                        db_engine,
-                        DatabaseState::Ready.as_str(),
-                        now,
-                        now,
-                        req_id.to_string(),
-                    ],
-                )?;
-                new_db_id = Some(cloned_db_id);
-                new_db_name = Some(cloned_db_name);
-            }
-
-            let new_placement_id = Uuid::new_v4();
-            self.conn.execute(
-                "INSERT INTO workload_placements (
-                    placement_id, tenant_id, site_id, domain, database_id, database_name,
-                    database_engine, node_id, unix_user, env_binding_redacted, tls_issued,
-                    created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
-                params![
-                    new_placement_id.to_string(),
-                    spec.tenant_id.to_string(),
-                    new_site_id.to_string(),
-                    copy_domain,
-                    new_db_id.map(|id| id.to_string()),
-                    new_db_name,
-                    placement.database_engine,
-                    spec.target_node_id.to_string(),
-                    sanitize_unix_user(&copy_domain),
-                    placement.env_binding_redacted,
-                    if placement.tls_issued { 1 } else { 0 },
-                    now,
-                ],
-            )?;
-
-            staged_steps.push(TransferStageStep {
-                step: "atomic_cutover".to_string(),
-                status: "completed".to_string(),
-                detail: format!(
-                    "Cloned {} to {} on node {}",
-                    placement.domain, copy_domain, spec.target_node_id
-                ),
-                checksum: Some(target_checksum.clone()),
-            });
-            (Some(new_site_id), new_db_id)
-        };
-
-        executed_steps.push(TxStepRecord {
-            step_name: "atomic_cutover".to_string(),
-            resource_ref: target_site_id.map(|id| id.to_string()).unwrap_or_default(),
-            status: "executed".to_string(),
-            detail: format!("Completed {} atomic cutover", spec.mode),
-        });
-
-        let tx_rec = ProvisioningTransactionRecord {
-            transaction_id: tx_id,
-            tenant_id: spec.tenant_id,
-            operation_kind: format!("workload_{}", spec.mode),
-            node_id: spec.target_node_id,
-            domain: placement.domain.clone(),
-            status: "committed".to_string(),
-            executed_steps,
-            compensation_trace: Vec::new(),
-            failed_step: None,
-            failure_reason: None,
-            created_at: now.to_string(),
-            updated_at: now.to_string(),
-        };
-        self.save_provisioning_transaction(&tx_rec)?;
-
-        let transfer = WorkloadTransferRecord {
-            transfer_id,
-            tenant_id: spec.tenant_id,
-            site_id: placement.site_id,
-            domain: placement.domain,
-            database_id: placement.database_id,
-            database_name: placement.database_name,
-            source_node_id: placement.node_id,
-            target_node_id: spec.target_node_id,
-            mode: spec.mode.clone(),
-            state: "completed".to_string(),
-            staged_steps,
-            source_checksum,
-            target_checksum,
-            checksum_verified,
-            atomic_cutover_completed: true,
-            target_site_id,
-            target_database_id,
-            transaction_id: Some(tx_id),
-            created_at: now.to_string(),
-            completed_at: Some(now.to_string()),
-        };
-        self.save_workload_transfer(&transfer)?;
-
-        Ok(WorkloadTransferOutcome {
-            rolled_back: false,
-            transfer,
-            transaction: tx_rec,
-        })
+        Err(StoreError::UnsupportedOperation(
+            "workload transfer requires a verified transport and cutover adapter",
+        ))
     }
 
+    #[cfg(test)]
     fn save_workload_transfer(&self, tr: &WorkloadTransferRecord) -> Result<(), StoreError> {
         self.ensure_mobility_ext_tables()?;
         self.conn.execute(
@@ -1620,46 +1274,80 @@ mod tests {
     }
 
     #[test]
-    fn workload_move_and_copy_with_checksum_verification() {
+    fn workload_transfer_rejects_unavailable_runtime_and_preserves_history() {
         let (mut store, tenant, n1, n2) = setup_store();
-        let ok = store
+        let provision = store
             .atomic_provision_site_and_db(
                 &AtomicProvisionSpec {
                     tenant_id: tenant,
-                    domain: "movable.example.test".to_string(),
+                    domain: "movable.example.test".into(),
                     node_id: Some(n1),
                     site_spec: WebsiteSpec::Static {
-                        document_root: "/var/www/movable".to_string(),
+                        document_root: "/var/www/movable".into(),
                     },
                     db_engine: DatabaseEngine::Mariadb,
-                    db_name: "movable_db".to_string(),
-                    db_user: "movable_usr".to_string(),
-                    db_password: "pw".to_string(),
+                    db_name: "movable_db".into(),
+                    db_user: "movable_usr".into(),
+                    db_password: "pw".into(),
                     issue_tls: true,
                     inject_failure_step: None,
                 },
                 "2026-12-10T00:00:00Z",
             )
             .unwrap();
-        let site_id = ok.site.unwrap().id;
-
-        // Checksum mismatch -> rollback
-        let bad_move = store
-            .execute_workload_transfer(
-                &WorkloadTransferSpec {
+        let site_id = provision.site.unwrap().id;
+        // A historical record remains queryable with its original state and flags.
+        let historical = WorkloadTransferRecord {
+            transfer_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            site_id,
+            domain: "movable.example.test".into(),
+            database_id: None,
+            database_name: None,
+            source_node_id: n1,
+            target_node_id: n2,
+            mode: "move".into(),
+            state: "completed".into(),
+            staged_steps: vec![],
+            source_checksum: "legacy-source".into(),
+            target_checksum: "legacy-target".into(),
+            checksum_verified: true,
+            atomic_cutover_completed: true,
+            target_site_id: Some(site_id),
+            target_database_id: None,
+            transaction_id: None,
+            created_at: "2026-12-09T00:00:00Z".into(),
+            completed_at: Some("2026-12-09T00:01:00Z".into()),
+        };
+        store.save_workload_transfer(&historical).unwrap();
+        let before = store.list_workload_transfers(tenant).unwrap();
+        for mode in ["move", "copy"] {
+            for inject_checksum_mismatch in [false, true] {
+                let spec = WorkloadTransferSpec {
                     tenant_id: tenant,
                     site_id,
                     target_node_id: n2,
-                    mode: "move".to_string(),
-                    target_domain: None,
-                    inject_checksum_mismatch: true,
+                    mode: mode.into(),
+                    target_domain: Some("copy.example.test".into()),
+                    inject_checksum_mismatch,
                     inject_failure_step: None,
-                },
-                "2026-12-10T00:01:00Z",
-            )
-            .unwrap();
-        assert!(bad_move.rolled_back);
-        assert!(!bad_move.transfer.checksum_verified);
+                };
+                assert!(matches!(
+                    store.execute_workload_transfer(&spec, "2026-12-10T00:01:00Z"),
+                    Err(StoreError::UnsupportedOperation(_))
+                ));
+                let foreign = WorkloadTransferSpec {
+                    tenant_id: Uuid::new_v4(),
+                    ..spec
+                };
+                assert!(matches!(
+                    store.execute_workload_transfer(&foreign, ""),
+                    Err(StoreError::NotFound(_))
+                ));
+            }
+        }
+        assert_eq!(store.list_workload_transfers(tenant).unwrap(), before);
+        assert_eq!(before, vec![historical]);
         assert_eq!(
             store
                 .get_workload_placement_by_site(site_id, tenant)
@@ -1668,51 +1356,6 @@ mod tests {
                 .node_id,
             n1
         );
-
-        // Valid move -> atomic cutover to n2
-        let good_move = store
-            .execute_workload_transfer(
-                &WorkloadTransferSpec {
-                    tenant_id: tenant,
-                    site_id,
-                    target_node_id: n2,
-                    mode: "move".to_string(),
-                    target_domain: None,
-                    inject_checksum_mismatch: false,
-                    inject_failure_step: None,
-                },
-                "2026-12-10T00:02:00Z",
-            )
-            .unwrap();
-        assert!(!good_move.rolled_back);
-        assert!(good_move.transfer.checksum_verified);
-        assert!(good_move.transfer.atomic_cutover_completed);
-        assert_eq!(
-            store
-                .get_workload_placement_by_site(site_id, tenant)
-                .unwrap()
-                .unwrap()
-                .node_id,
-            n2
-        );
-
-        // Copy back to n1 -> creates second site & placement
-        let copy_res = store
-            .execute_workload_transfer(
-                &WorkloadTransferSpec {
-                    tenant_id: tenant,
-                    site_id,
-                    target_node_id: n1,
-                    mode: "copy".to_string(),
-                    target_domain: Some("movable-clone.example.test".to_string()),
-                    inject_checksum_mismatch: false,
-                    inject_failure_step: None,
-                },
-                "2026-12-10T00:03:00Z",
-            )
-            .unwrap();
-        assert!(!copy_res.rolled_back);
-        assert_eq!(store.list_websites_for_tenant(tenant).unwrap().len(), 2);
-        assert_eq!(store.list_workload_placements(tenant).unwrap().len(), 2);
+        assert_eq!(store.list_websites_for_tenant(tenant).unwrap().len(), 1);
     }
 }

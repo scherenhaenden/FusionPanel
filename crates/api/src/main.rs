@@ -109,6 +109,7 @@ impl IntoResponse for ErrorResponse {
             "forbidden" => StatusCode::FORBIDDEN,
             "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
             "service_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+            "unsupported_operation" => StatusCode::NOT_IMPLEMENTED,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let mut resp = (status, Json(self)).into_response();
