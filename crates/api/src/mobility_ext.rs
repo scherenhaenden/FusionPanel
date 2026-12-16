@@ -72,9 +72,7 @@ fn conflict(message: &'static str) -> ErrorResponse {
 
 fn map_store_err(err: StoreError) -> ErrorResponse {
     match err {
-        StoreError::NotFound(_) | StoreError::WebsiteNotFound(_) => {
-            not_found("Resource not found")
-        }
+        StoreError::NotFound(_) | StoreError::WebsiteNotFound(_) => not_found("Resource not found"),
         StoreError::Conflict { .. }
         | StoreError::WebsiteConflict
         | StoreError::DatabaseConflict(_) => conflict("Resource conflicts with existing state"),
@@ -580,7 +578,14 @@ mod tests {
             .contains("DATABASE_URL=mysql://atomic_user:strong-password@127.0.0.1:3306/atomic_db"));
 
         // Transactions list shows both committed & rolled_back
-        let (s, txs) = call(&router, "GET", "/v1/mobility/transactions", Some(&admin), None).await;
+        let (s, txs) = call(
+            &router,
+            "GET",
+            "/v1/mobility/transactions",
+            Some(&admin),
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(txs["transactions"].as_array().unwrap().len(), 2);
     }
@@ -648,8 +653,14 @@ mod tests {
         assert_eq!(cp["transfer"]["mode"], "copy");
         assert_eq!(cp["transfer"]["checksum_verified"], true);
 
-        let (s, placements) =
-            call(&router, "GET", "/v1/mobility/placements", Some(&admin), None).await;
+        let (s, placements) = call(
+            &router,
+            "GET",
+            "/v1/mobility/placements",
+            Some(&admin),
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(placements["placements"].as_array().unwrap().len(), 2);
     }
