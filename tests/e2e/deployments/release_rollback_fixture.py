@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 ROOT = pathlib.Path(os.environ["FP_S46_ROOT"])
 RUN = f"p46-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
@@ -54,8 +55,13 @@ def cleanup(env):
             raise RuntimeError("cleanup blocked: unexpected engine")
         names = run(podman_args() + ["ps", "--all", "--format", "{{.Names}}"], env,
                     capture_output=True, text=True).stdout.splitlines()
+        project_file = ROOT / "project-id"
+        project_prefix = None
+        if project_file.exists():
+            project_prefix = "fp-dep-" + uuid.UUID(project_file.read_text()).hex[:8] + "-r"
         for name in names:
-            if not name.startswith("fp-s46-"):
+            if not (name.startswith("fp-s46-") or
+                    (project_prefix and name.startswith(project_prefix) and name[len(project_prefix):].isdigit())):
                 raise RuntimeError("cleanup blocked: unexpected container")
             run(podman_args() + ["rm", "--force", name], env)
         tags = run(podman_args() + ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],

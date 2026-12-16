@@ -5,14 +5,26 @@ import os
 import pathlib
 import subprocess
 import sys
+import uuid
 
 root = pathlib.Path(os.environ["FP_S46_ROOT"])
 prefix = json.loads((root / "docker-prefix.json").read_text())
 refs = json.loads((root / "refs.json").read_text())
 args = sys.argv[1:]
+def owned(name):
+    if name.startswith("fp-s46-"):
+        return True
+    project = os.environ.get("FP_S46_PROJECT")
+    if not project:
+        return False
+    prefix = "fp-dep-" + uuid.UUID(project).hex[:8] + "-r"
+    return name.startswith(prefix) and name[len(prefix):].isdigit()
+
 if not args or args[0] not in ("run", "rm", "stop"):
     raise SystemExit("unsupported fixture command")
 if args[0] == "run":
+    if "--name" not in args or not owned(args[args.index("--name") + 1]):
+        raise SystemExit("unrecognized fixture container")
     if args[-1] not in refs:
         raise SystemExit("unrecognized pinned fixture image")
     image_id = refs[args[-1]]
@@ -24,7 +36,7 @@ if args[0] == "run":
             "--cap-drop", "all", "--security-opt", "no-new-privileges", "--user", "65534:65534",
             *args[1:-1], image_id]
 else:
-    if not args[-1].startswith("fp-s46-"):
+    if not owned(args[-1]):
         raise SystemExit("unrecognized fixture container")
     if args[0] == "rm":
         # Preserve evidence before the real driver removes an unhealthy candidate.

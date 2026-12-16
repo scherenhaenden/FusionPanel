@@ -108,15 +108,6 @@ async fn hosted_attested_release() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let node_id = node["node_id"].as_str().unwrap();
-    let mut agent = Command::new(std::env::var("FP_S46_AGENT_BIN").unwrap())
-        .env("FUSIONPANEL_AGENT_MODE", "http")
-        .env("FUSIONPANEL_API_URL", &base)
-        .env("FUSIONPANEL_NODE_ID", node_id)
-        .env("FUSIONPANEL_NODE_TOKEN", node["token"].as_str().unwrap())
-        .env_remove("FUSIONPANEL_ADMIN_TOKEN")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
     let (status, project) = post(
         &client,
         &format!("{base}/v1/deployments"),
@@ -127,6 +118,17 @@ async fn hosted_attested_release() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let project_id = Uuid::parse_str(project["project"]["id"].as_str().unwrap()).unwrap();
+    std::fs::write(root.join("project-id"), project_id.to_string()).unwrap();
+    let mut agent = Command::new(std::env::var("FP_S46_AGENT_BIN").unwrap())
+        .env("FP_S46_PROJECT", project_id.to_string())
+        .env("FUSIONPANEL_AGENT_MODE", "http")
+        .env("FUSIONPANEL_API_URL", &base)
+        .env("FUSIONPANEL_NODE_ID", node_id)
+        .env("FUSIONPANEL_NODE_TOKEN", node["token"].as_str().unwrap())
+        .env_remove("FUSIONPANEL_ADMIN_TOKEN")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
     let secret = "fixture-webhook-secret";
     let (status, target) = post(&client, &format!("{base}/v1/cicd/targets"), &alice,
         json!({"project_id":project_id,"name":"release-fixture","repo_url":"https://example.invalid/fixture.git",
@@ -227,6 +229,21 @@ async fn hosted_attested_release() {
                 restored = true;
                 break;
             }
+        }
+        let project: Value = client
+            .get(format!("{base}/v1/deployments/{project_id}"))
+            .bearer_auth(&alice)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if matches!(
+            project["project"]["state"].as_str(),
+            Some("failed" | "uncertain")
+        ) {
+            panic!("rollback failed: {}", project["project"]["last_error"]);
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
