@@ -7,7 +7,7 @@ use crate::container_driver::{DockerRunner, SystemDockerRunner};
 use fusionpanel_agent_protocol::compose_v1::{ComposeAction, ComposePayload};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ struct Observed {
     services: BTreeMap<String, bool>,
     network: bool,
     healthy: bool,
+    volumes: BTreeSet<String>,
 }
 
 fn project(p: &ComposePayload) -> String {
@@ -60,17 +61,25 @@ fn definition(p: &ComposePayload) -> Value {
                 })
             })
             .collect();
+        let mounts: Vec<_> = svc.mounts.iter().map(|m| json!({
+            "type": "volume", "source": m.source, "target": m.target, "read_only": m.read_only
+        })).collect();
         services.insert(
             name.clone(),
             json!({
-                "image": svc.image, "ports": ports, "labels": owner,
+                "image": svc.image, "ports": ports, "volumes": mounts, "labels": owner,
                 "read_only": true, "cap_drop": ["ALL"],
                 "security_opt": ["no-new-privileges:true"], "user": "65534:65534",
                 "mem_limit": "256m", "cpus": 0.5, "pids_limit": 128
             }),
         );
     }
-    json!({"services": services, "networks": {"default": {"labels": owner}}})
+    let volumes: BTreeMap<_, _> = p
+        .volume_names()
+        .into_iter()
+        .map(|name| (name, json!({"labels": owner})))
+        .collect();
+    json!({"services": services, "networks": {"default": {"labels": owner}}, "volumes": volumes})
 }
 
 async fn run(runner: &dyn DockerRunner, args: Vec<String>) -> Result<String, String> {
@@ -143,10 +152,43 @@ async fn observe(runner: &dyn DockerRunner, p: &ComposePayload) -> Result<Observ
         ],
     )
     .await?;
-    if !volumes.trim().is_empty() || networks.len() > 1 {
+    if networks.len() > 1 {
         return Err("Unexpected Compose resources require reconciliation".into());
     }
     let expected = labels(p);
+    let allowed_volumes: BTreeSet<_> = p
+        .volume_names()
+        .into_iter()
+        .map(|name| format!("{project}_{name}"))
+        .collect();
+    let mut owned_volumes = BTreeSet::new();
+    for name in volumes.split_whitespace() {
+        if !allowed_volumes.contains(name) || !owned_volumes.insert(name.to_string()) {
+            return Err("Unexpected Compose volume requires reconciliation".into());
+        }
+        let v = inspect(runner, "volume", name).await?;
+        if v["Name"].as_str() != Some(name) || !owned(&v["Labels"], &expected) {
+            return Err("Compose volume ownership mismatch".into());
+        }
+    }
+    if !allowed_volumes.is_empty() {
+        let names = run(
+            runner,
+            vec![
+                "volume".into(),
+                "ls".into(),
+                "--format".into(),
+                "{{.Name}}".into(),
+            ],
+        )
+        .await?;
+        if names
+            .lines()
+            .any(|name| allowed_volumes.contains(name) && !owned_volumes.contains(name))
+        {
+            return Err("Foreign Compose volume name collision".into());
+        }
+    }
     let mut services = BTreeMap::new();
     let mut healthy = true;
     for id in containers {
@@ -162,6 +204,25 @@ async fn observe(runner: &dyn DockerRunner, p: &ComposePayload) -> Result<Observ
             || services.contains_key(name)
         {
             return Err("Compose container ownership or specification mismatch".into());
+        }
+        let mounts = v["Mounts"]
+            .as_array()
+            .ok_or("Missing container mount inspection")?;
+        if mounts.len() != svc.mounts.len() {
+            return Err("Unexpected container mounts".into());
+        }
+        for mount in &svc.mounts {
+            let volume = format!("{project}_{}", mount.source);
+            if !owned_volumes.contains(&volume)
+                || !mounts.iter().any(|m| {
+                    m["Type"].as_str() == Some("volume")
+                        && m["Name"].as_str() == Some(volume.as_str())
+                        && m["Destination"].as_str() == Some(mount.target.as_str())
+                        && m["RW"].as_bool() == Some(!mount.read_only)
+                })
+            {
+                return Err("Compose mount specification mismatch".into());
+            }
         }
         let running = v["State"]["Running"]
             .as_bool()
@@ -206,6 +267,7 @@ async fn observe(runner: &dyn DockerRunner, p: &ComposePayload) -> Result<Observ
         services,
         network: !networks.is_empty(),
         healthy,
+        volumes: owned_volumes,
     })
 }
 
@@ -249,7 +311,9 @@ async fn execute_with_runner(
     .map_err(|_| "Cannot write Compose configuration")?;
     let before = observe(runner, p).await?;
     let empty = before.services.is_empty() && !before.network;
-    let complete = before.services.len() == p.services.len() && before.network;
+    let complete = before.services.len() == p.services.len()
+        && before.network
+        && before.volumes.len() == p.volume_names().len();
     match p.action {
         ComposeAction::Deploy => {
             if !empty && !complete {
@@ -282,7 +346,10 @@ async fn execute_with_runner(
                 .await;
                 if result.is_err() {
                     rollback_new(runner, p, &file).await?;
-                    return Err("Compose deployment failed and was rolled back".into());
+                    return Err(
+                        "Compose deployment failed; containers rolled back and volumes preserved"
+                            .into(),
+                    );
                 }
             }
             let after = observe(runner, p).await;
@@ -313,6 +380,21 @@ async fn execute_with_runner(
             }
             Ok("Compose stack stopped".into())
         }
+        ComposeAction::Purge => {
+            if !empty {
+                return Err("Remove the Compose runtime before purging data".into());
+            }
+            for volume in &before.volumes {
+                run(runner, vec!["volume".into(), "rm".into(), volume.clone()])
+                    .await
+                    .map_err(|_| "Compose volume purge requires reconciliation")?;
+            }
+            let after = observe(runner, p).await?;
+            if !after.volumes.is_empty() || !after.services.is_empty() || after.network {
+                return Err("Compose volume purge requires reconciliation".into());
+            }
+            Ok("Compose volumes purged".into())
+        }
         ComposeAction::Remove => {
             if !empty {
                 compose(runner, p, &file, &["down"]).await?;
@@ -321,7 +403,7 @@ async fn execute_with_runner(
                     return Err("Compose removal requires reconciliation".into());
                 }
             }
-            Ok("Compose stack removed".into())
+            Ok("Compose stack removed; named volumes preserved".into())
         }
     }
 }
@@ -363,6 +445,7 @@ mod tests {
                 ComposeService {
                     image: format!("example/app@sha256:{}", "a".repeat(64)),
                     ports: vec![],
+                    mounts: vec![],
                 },
             )]),
         }

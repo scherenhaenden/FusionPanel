@@ -1,0 +1,50 @@
+name: Sprint 45 managed Compose volumes
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s45-compose-volumes-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  compose-runtime:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s45-compose-volumes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_MIN_STACK: "33554432"
+      CARGO_TARGET_DIR: /tmp/fp-s45-compose-target-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          docker info --format '{{.DockerRootDir}}'
+          docker compose version
+          gcc --version | head -1
+      - name: Build only the API, CLI and agent
+        run: |
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Verify typed validation and restricted rendering
+        run: |
+          cargo test --locked -p fusionpanel-agent-protocol compose_v1::tests
+          cargo test --locked --manifest-path crates/agent/Cargo.toml --lib generated_definition_is_restricted_and_owned
+          cargo test --locked -p fusionpanel-control-store reservations_are_scoped_fenced_and_idempotent
+      - name: Exercise real API, agent, Compose and HTTP
+        run: python3 tests/e2e/containers/compose_runtime.py
+      - name: Remove owned Cargo target
+        if: always()
+        run: |
+          case "$CARGO_TARGET_DIR" in /tmp/fp-s45-compose-target-*) rm -rf -- "$CARGO_TARGET_DIR";; *) exit 1;; esac

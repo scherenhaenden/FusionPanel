@@ -49,6 +49,10 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/containers/compose/stacks/{id}/remove",
             post(remove_compose_runtime),
         )
+        .route(
+            "/v1/containers/compose/stacks/{id}/purge",
+            post(purge_compose_volumes),
+        )
         // CTR-07: Host GPU Inventory & Passthrough
         .route(
             "/v1/containers/gpus",
@@ -262,6 +266,7 @@ async fn queue_compose_operation(
         ComposeAction::Deploy => "deploy",
         ComposeAction::Stop => "stop",
         ComposeAction::Remove => "remove",
+        ComposeAction::Purge => "purge",
     };
     let reservation = state
         .control_store
@@ -377,6 +382,42 @@ async fn remove_compose_runtime(
     Ok((StatusCode::ACCEPTED, result))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PurgeComposeRequest {
+    confirm_stack_id: Uuid,
+}
+
+async fn purge_compose_volumes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+    Json(body): Json<PurgeComposeRequest>,
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
+    let context = website_authorization_context(&state, &headers)
+        .await
+        .map_err(ContainerError::from)?;
+    require_website_permission(&context, Permission::SiteDelete, None)
+        .map_err(ContainerError::from)?;
+    let stack_id = parse_uuid(&id_str, "stack id")?;
+    if body.confirm_stack_id != stack_id {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Confirm the exact stack ID to purge its data",
+        ));
+    }
+    let result = queue_compose_operation(
+        &state,
+        context.tenant_id.to_uuid(),
+        stack_id,
+        fusionpanel_agent_protocol::compose_v1::ComposeAction::Purge,
+        &headers,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, result))
+}
+
 pub(super) async fn record_compose_completion(
     state: &AppState,
     job: &fusionpanel_jobs::Job,
@@ -429,6 +470,29 @@ async fn delete_compose_stack(
             "conflict",
             "Remove the Compose runtime before deleting its definition",
         ));
+    }
+    let stack = store
+        .get_compose_stack_for_tenant(stack_id, tenant_id)
+        .map_err(map_store_error)?
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
+    if stack.state == "removed" {
+        let has_volumes =
+            fusionpanel_agent_protocol::compose_v1::parse_compose_subset(&stack.compose_yaml)
+                .map(|services| services.values().any(|s| !s.mounts.is_empty()))
+                .unwrap_or(true);
+        if has_volumes {
+            return Err(json_error(
+                StatusCode::CONFLICT,
+                "conflict",
+                "Purge retained Compose volumes before deleting the definition",
+            ));
+        }
     }
     store
         .delete_compose_stack(stack_id, tenant_id)

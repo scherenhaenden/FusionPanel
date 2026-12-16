@@ -163,6 +163,7 @@ def main():
             (ctx / "app.c").write_text(r'''
 #include <arpa/inet.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -176,13 +177,25 @@ int main(void) {
     for (;;) {
         int c = accept(s, 0, 0);
         if (c < 0) continue;
-        char buf[1024]; (void)read(c, buf, sizeof(buf));
-        const char *res = "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\ncompose-real-ok";
-        (void)write(c, res, strlen(res)); close(c);
+        char buf[1024] = {0}; (void)read(c, buf, sizeof(buf)-1);
+        char body[64] = "compose-real-ok";
+        if (!strncmp(buf, "GET /data ", 10)) {
+            int count = 0;
+            FILE *f = fopen("/data/count", "r+");
+            if (!f) { close(c); continue; }
+            (void)fscanf(f, "%d", &count);
+            rewind(f); fprintf(f, "%d", ++count); fclose(f);
+            snprintf(body, sizeof(body), "count=%d", count);
+        }
+        char response[256];
+        snprintf(response, sizeof(response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(body), body);
+        (void)write(c, response, strlen(response)); close(c);
     }
 }
 ''')
-            (ctx / "Dockerfile").write_text("FROM scratch\nCOPY app /app\nCMD [\"/app\"]\n")
+            (ctx / "data").mkdir(mode=0o770)
+            (ctx / "data" / "count").write_text("0")
+            (ctx / "Dockerfile").write_text("FROM scratch\nCOPY app /app\nCOPY --chown=65534:65534 data /data\nCMD [\"/app\"]\n")
             command(["gcc", "-static", "-O2", "-o", str(ctx / "app"), str(ctx / "app.c")])
             owned_images.append(local)
             command(["docker", "build", "--tag", local, str(ctx)], timeout=120)
@@ -240,7 +253,71 @@ int main(void) {
                 raise RuntimeError("Owned containers remain after removal")
             if request(base, "DELETE")[0] != 204:
                 raise RuntimeError("Definition deletion failed")
-            print("PASS real API, targeted agent, Docker Compose, HTTP, ownership, idempotency and lifecycle")
+            # Exercise actual non-root writes to a managed named volume.
+            port = free_port()
+            yaml = (f"services:\n  web:\n    image: {image}\n    ports:\n"
+                    f'      - "127.0.0.1:{port}:8080"\n    volumes:\n'
+                    "      - data:/data\nvolumes:\n  data:\n")
+            status, created = request("/v1/containers/compose/stacks", "POST",
+                                      {"name": "data-" + RUN, "node_id": node["node_id"], "compose_yaml": yaml})
+            if status != 201:
+                raise RuntimeError(f"Stateful stack creation returned {status}")
+            stack = created["stack"]["id"]
+            base = f"/v1/containers/compose/stacks/{stack}"
+            confirm = {"confirm_stack_id": stack}
+            if request(base + "/deploy", "POST", key="data-deploy-" + RUN)[0] != 202:
+                raise RuntimeError("Stateful deployment was not queued")
+            wait_state("running")
+            wait_http(port, b"compose-real-ok")
+            def counter(expected):
+                with OPENER.open(f"http://127.0.0.1:{port}/data", timeout=5) as res:
+                    if res.read() != f"count={expected}".encode():
+                        raise RuntimeError("Persistent data counter mismatch")
+            counter(1)
+            filt = "label=fusionpanel.compose.stack=" + stack
+            volumes = command(["docker", "volume", "ls", "-q", "--filter", filt]).split()
+            if len(volumes) != 1:
+                raise RuntimeError("Expected one owned named volume")
+            if request(base + "/purge", "POST", confirm, key="running-purge-" + RUN)[0] != 409:
+                raise RuntimeError("Purge of running stack was not rejected")
+            if request(base + "/stop", "POST", key="data-stop-" + RUN)[0] != 202:
+                raise RuntimeError("Stateful stop was not queued")
+            wait_state("stopped")
+            assert_port_closed(port)
+            if request(base + "/deploy", "POST", key="data-start-" + RUN)[0] != 202:
+                raise RuntimeError("Stateful start was not queued")
+            wait_state("running")
+            wait_http(port, b"compose-real-ok")
+            counter(2)
+            if request(base + "/remove", "POST", key="data-remove-" + RUN)[0] != 202:
+                raise RuntimeError("Stateful remove was not queued")
+            wait_state("removed")
+            assert_port_closed(port)
+            if command(["docker", "volume", "ls", "-q", "--filter", filt]).split() != volumes:
+                raise RuntimeError("Remove did not retain the owned volume")
+            if request(base, "DELETE")[0] != 409:
+                raise RuntimeError("Definition deletion with retained data was not rejected")
+            if request(base + "/deploy", "POST", key="data-redeploy-" + RUN)[0] != 202:
+                raise RuntimeError("Stateful redeploy was not queued")
+            wait_state("running")
+            wait_http(port, b"compose-real-ok")
+            counter(3)
+            if request(base + "/remove", "POST", key="data-remove2-" + RUN)[0] != 202:
+                raise RuntimeError("Second removal was not queued")
+            wait_state("removed")
+            if request(base + "/purge", "POST", {"confirm_stack_id": str(uuid.uuid4())},
+                       key="bad-confirm-" + RUN)[0] != 400:
+                raise RuntimeError("Incorrect purge confirmation was not rejected")
+            if request(base + "/purge", "POST", confirm, key="other-purge-" + RUN, tenant_id=other)[0] != 404:
+                raise RuntimeError("Cross-tenant purge was not rejected")
+            if request(base + "/purge", "POST", confirm, key="data-purge-" + RUN)[0] != 202:
+                raise RuntimeError("Explicit data purge was not queued")
+            wait_state("purged")
+            if command(["docker", "volume", "ls", "-q", "--filter", filt]).strip():
+                raise RuntimeError("Owned volume remains after purge")
+            if request(base, "DELETE")[0] != 204:
+                raise RuntimeError("Purged definition deletion failed")
+            print("PASS real API, targeted agent, Docker Compose, HTTP, ownership, idempotency, lifecycle and persistent volume")
         finally:
             # Remove only resources bearing this run's exact stack identity.
             if stack:
@@ -248,6 +325,7 @@ int main(void) {
                 for kind, listing, removal in [
                     ("containers", ["docker", "ps", "-a", "-q", "--filter", filt], ["docker", "rm", "-f"]),
                     ("networks", ["docker", "network", "ls", "-q", "--filter", filt], ["docker", "network", "rm"]),
+                    ("volumes", ["docker", "volume", "ls", "-q", "--filter", filt], ["docker", "volume", "rm"]),
                 ]:
                     try:
                         items = command(listing).split()
