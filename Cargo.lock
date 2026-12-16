@@ -751,6 +751,7 @@ dependencies = [
  "fusionpanel-jobs",
  "futures-util",
  "hex",
+ "hmac 0.12.1",
  "http-body-util",
  "hyper-util",
  "identity",
