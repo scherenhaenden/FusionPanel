@@ -165,6 +165,30 @@ struct Mail {
     milter_port: u16,
 }
 
+// Prevent inventory aliases from defeating per-site PHP isolation.
+fn validate_php_boundaries(sites: &[Site]) -> Result<(), String> {
+    for (index, site) in sites.iter().enumerate() {
+        for other in &sites[..index] {
+            if (site.php.is_some() || other.php.is_some())
+                && (site.source.starts_with(&other.source)
+                    || other.source.starts_with(&site.source))
+            {
+                return Err("overlapping site roots cannot be used with PHP pools".into());
+            }
+            if let (Some(a), Some(b)) = (&site.php, &other.php) {
+                if a.uid == b.uid
+                    || a.user == b.user
+                    || a.nginx_user == b.user
+                    || b.nginx_user == a.user
+                {
+                    return Err("PHP pools require distinct site identities".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn inventory() -> Result<Inventory, String> {
     let path = PathBuf::from(
         std::env::var_os("FUSIONPANEL_SERVICE_INVENTORY")
@@ -214,6 +238,7 @@ fn inventory() -> Result<Inventory, String> {
     {
         return Err("invalid or duplicate inventory identity".into());
     }
+    validate_php_boundaries(&data.sites)?;
     Ok(data)
 }
 fn site(data: &mut Inventory, tenant: Uuid, site: Uuid) -> Result<Site, String> {
@@ -356,14 +381,14 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
                     dm::sync_mail_relay(&config, &dm::SystemHostCommandRunner).map_err(failed)?;
                 }
                 ServiceOperation::PhpPool { tenant_id, site_id } => {
-                    let p = site(&mut data, tenant_id, site_id)?
-                        .php
-                        .ok_or("PHP pool not configured")?;
+                    let site = site(&mut data, tenant_id, site_id)?;
+                    let p = site.php.ok_or("PHP pool not configured")?;
                     let config = php::PhpPoolTarget {
                         site_id,
                         user: p.user,
                         uid: p.uid,
                         nginx_user: p.nginx_user,
+                        site_root: site.source,
                         pool_directory: p.pool_directory,
                         nginx_include: p.nginx_include,
                         fpm_binary: p.fpm_binary,
@@ -445,6 +470,29 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn php_site(id: u128, uid: u32, user: &str, source: &str) -> Site {
+        serde_json::from_value(json!({
+            "tenant_id": Uuid::from_u128(id), "site_id": Uuid::from_u128(id),
+            "source": source, "restore_root": "/srv/fusionpanel/restores",
+            "php": {"user": user, "uid": uid, "nginx_user": "nginx",
+                "pool_directory": "/etc/php/pool.d", "nginx_include": "/etc/nginx/site.conf",
+                "fpm_binary": "/usr/sbin/php-fpm", "fpm_config": "/etc/php/fpm.conf",
+                "fpm_service": "php8.3-fpm.service"}
+        }))
+        .unwrap()
+    }
+    #[test]
+    fn rejects_shared_php_inventory() {
+        let a = php_site(1, 1001, "sitea", "/srv/fusionpanel/sites/a");
+        let b = php_site(2, 1002, "siteb", "/srv/fusionpanel/sites/b");
+        assert!(validate_php_boundaries(&[a, b]).is_ok());
+        let a = php_site(1, 1001, "sitea", "/srv/fusionpanel/sites/a");
+        let b = php_site(2, 1001, "siteb", "/srv/fusionpanel/sites/b");
+        assert!(validate_php_boundaries(&[a, b]).is_err());
+        let a = php_site(1, 1001, "sitea", "/srv/fusionpanel/sites/a");
+        let b = php_site(2, 1002, "siteb", "/srv/fusionpanel/sites/a/nested");
+        assert!(validate_php_boundaries(&[a, b]).is_err());
+    }
     #[tokio::test]
     async fn rejects_wrong_node_before_loading_inventory() {
         let request = HostServiceRequest {

@@ -19,6 +19,7 @@ pub struct PhpPoolTarget {
     pub user: String,
     pub uid: u32,
     pub nginx_user: String,
+    pub site_root: PathBuf,
     pub pool_directory: PathBuf,
     pub nginx_include: PathBuf,
     pub fpm_binary: PathBuf,
@@ -116,6 +117,42 @@ fn trusted_path(path: &Path, directory: bool) -> Result<(), String> {
     Ok(())
 }
 
+// A tenant may own the site directory, but all parent directories must be
+// protected by root so the tenant cannot replace the configured root itself.
+fn trusted_site_root(path: &Path, uid: u32) -> Result<(), String> {
+    use std::path::Component;
+    let base = Path::new("/srv/fusionpanel/sites");
+    let relative = path
+        .strip_prefix(base)
+        .map_err(|_| "site root outside managed sites")?;
+    if !relative
+        .components()
+        .next()
+        .is_some_and(|c| matches!(c, Component::Normal(_)))
+        || !relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        || !path.to_str().is_some_and(|s| {
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        })
+        || fs::canonicalize(path).map_err(|e| e.to_string())? != path
+    {
+        return Err("site root must be a canonical safe managed directory".into());
+    }
+    let root = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !root.is_dir() || (root.uid() != 0 && root.uid() != uid) || root.mode() & 0o022 != 0 {
+        return Err("site root must be protected and owned by root or the site user".into());
+    }
+    for parent in path.ancestors().skip(1) {
+        let meta = fs::symlink_metadata(parent).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("site root parents must be root-owned and protected".into());
+        }
+    }
+    Ok(())
+}
+
 fn previous_file(path: &Path, marker: &str) -> Result<Option<Vec<u8>>, String> {
     match fs::symlink_metadata(path) {
         Ok(meta)
@@ -174,7 +211,7 @@ fn restore(path: &Path, previous: &Option<Vec<u8>>) -> Result<(), String> {
 
 // Shared by the production operation and the real user-space FPM fixture.
 fn render_php_pool(target: &PhpPoolTarget, socket: &str) -> (String, String) {
-    let pool = format!("{MARKER}[fp-{}]\nuser = {}\ngroup = {}\nlisten = {socket}\nlisten.owner = {}\nlisten.group = {}\nlisten.mode = 0660\npm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 10s\n", target.site_id, target.user, target.user, target.nginx_user, target.nginx_user);
+    let pool = format!("{MARKER}[fp-{}]\nuser = {}\ngroup = {}\nlisten = {socket}\nlisten.owner = {}\nlisten.group = {}\nlisten.mode = 0660\npm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 10s\nphp_admin_value[open_basedir] = {}\n", target.site_id, target.user, target.user, target.nginx_user, target.nginx_user, target.site_root.display());
     let nginx = format!("{NGINX_MARKER}fastcgi_pass unix:{socket};\n");
     (pool, nginx)
 }
@@ -210,6 +247,7 @@ pub fn apply_php_pool(
     {
         return Err("PHP pool user does not match site UID".into());
     }
+    trusted_site_root(&target.site_root, target.uid)?;
     trusted_path(&target.pool_directory, true)?;
     trusted_path(&target.fpm_binary, false)?;
     trusted_path(&target.fpm_config, false)?;
