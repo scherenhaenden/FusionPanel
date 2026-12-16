@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -355,6 +355,44 @@ impl SqliteIdentityStore {
             }
             None => Ok(None),
         }
+    }
+
+    /// Validate and touch a session while holding the SQLite write lock.
+    /// Revocations and user changes from other connections cannot race the touch.
+    pub fn authenticate_session(
+        &self,
+        id: SessionId,
+        now: DateTime<Utc>,
+    ) -> Result<Session, IdentityError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).map_err(
+            |e| IdentityError::Storage {
+                message: format!("Failed to start session validation: {e}"),
+            },
+        )?;
+        let mut session = self
+            .get_session(id)?
+            .ok_or_else(|| IdentityError::Unauthorized {
+                reason: "Session unavailable".to_string(),
+            })?;
+        if self.is_revoked(&session)? {
+            return Err(IdentityError::SessionRevoked {
+                reason: "Session or its owner has been revoked".to_string(),
+            });
+        }
+        if !self
+            .get_user(session.user_id())?
+            .is_some_and(|user| user.status() == UserStatus::Active)
+        {
+            return Err(IdentityError::Unauthorized {
+                reason: "Session user is unavailable".to_string(),
+            });
+        }
+        session.validate_and_touch(now)?;
+        self.update_session_touch(id, now)?;
+        tx.commit().map_err(|e| IdentityError::Storage {
+            message: format!("Failed to commit session validation: {e}"),
+        })?;
+        Ok(session)
     }
 
     pub fn update_session_touch(
