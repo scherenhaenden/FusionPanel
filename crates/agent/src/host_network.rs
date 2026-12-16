@@ -45,33 +45,42 @@ fn root_kind(device: &DedicatedInterface) -> Result<(String, String), String> {
     }
 }
 
-/// Apply an egress HTB rate. A previous managed rate is required to recover
+/// Managed egress rate in bits per second and burst size in bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct EgressLimit {
+    pub rate_bps: u64,
+    pub burst_bytes: u64,
+}
+
+/// Apply an egress HTB limit. A previous managed limit is required to recover
 /// an existing managed qdisc. Foreign root qdiscs are never replaced.
-/// Rates are in kilobits per second.
-pub fn apply_egress(device: &DedicatedInterface, rate_kbit: u32,
-                    previous_managed_rate: Option<u32>) -> Result<(), String> {
-    if rate_kbit == 0 || previous_managed_rate == Some(0) {
-        return Err("rate must be positive".into());
+pub fn apply_egress(device: &DedicatedInterface, limit: EgressLimit,
+                    previous_managed: Option<EgressLimit>) -> Result<(), String> {
+    let valid = |v: EgressLimit| v.rate_bps > 0 && v.burst_bytes > 0;
+    if !valid(limit) || previous_managed.is_some_and(|v| !valid(v)) {
+        return Err("rate and burst must be positive".into());
     }
     let (kind, handle) = root_kind(device)?;
     let managed = kind == "htb" && handle == "7f00:";
-    if !(managed && previous_managed_rate.is_some()
-        || !managed && previous_managed_rate.is_none()
+    if !(managed && previous_managed.is_some()
+        || !managed && previous_managed.is_none()
             && matches!(kind.as_str(), "none" | "noqueue"))
     {
         return Err("refusing to replace an unknown root qdisc".into());
     }
-    let install = |rate: u32| -> Result<(), String> {
-        let rate = format!("{rate}kbit");
+    let install = |limit: EgressLimit| -> Result<(), String> {
+        let rate = format!("{}bit", limit.rate_bps);
+        let burst = limit.burst_bytes.to_string();
         run("tc", &["qdisc", "replace", "dev", &device.0, "root",
             "handle", "7f00:", "htb", "default", "1"])?;
         run("tc", &["class", "replace", "dev", &device.0, "parent", "7f00:",
-            "classid", "7f00:1", "htb", "rate", &rate, "ceil", &rate])?;
+            "classid", "7f00:1", "htb", "rate", &rate, "ceil", &rate,
+            "burst", &burst])?;
         Ok(())
     };
-    if let Err(error) = install(rate_kbit) {
-        let recovery = match previous_managed_rate {
-            Some(rate) => install(rate),
+    if let Err(error) = install(limit) {
+        let recovery = match previous_managed {
+            Some(limit) => install(limit),
             None => run("tc", &["qdisc", "del", "dev", &device.0, "root",
                 "handle", "7f00:"]).map(|_| ()),
         };
@@ -129,7 +138,7 @@ mod tests {
     #[test]
     fn rejects_invalid_rates_before_host_commands() {
         let device = DedicatedInterface::new("fp-veth").unwrap();
-        assert!(apply_egress(&device, 0, None).is_err());
+        assert!(apply_egress(&device, EgressLimit { rate_bps: 0, burst_bytes: 1 }, None).is_err());
         assert!(apply_nginx_rate(Path::new("/unused"), 0).is_err());
     }
 }
