@@ -413,15 +413,17 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         return error_response(request_id, "invalid_request", "Invalid helper request");
     }
 
-fn site_spec_to_managed(spec: SiteSpec) -> ManagedSiteSpec {
-    match spec {
-        SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
-        SiteSpec::ReverseProxy { upstream_url } => ManagedSiteSpec::ReverseProxy { upstream_url },
-        SiteSpec::ManagedRuntime { port, .. } => ManagedSiteSpec::ReverseProxy {
-            upstream_url: format!("http://127.0.0.1:{port}"),
-        },
+    fn site_spec_to_managed(spec: SiteSpec) -> ManagedSiteSpec {
+        match spec {
+            SiteSpec::Static { document_root } => ManagedSiteSpec::Static { document_root },
+            SiteSpec::ReverseProxy { upstream_url } => {
+                ManagedSiteSpec::ReverseProxy { upstream_url }
+            }
+            SiteSpec::ManagedRuntime { port, .. } => ManagedSiteSpec::ReverseProxy {
+                upstream_url: format!("http://127.0.0.1:{port}"),
+            },
+        }
     }
-}
 
     let result = match request.operation {
         Operation::SiteApply(payload) => {

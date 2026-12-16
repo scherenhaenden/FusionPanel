@@ -43,7 +43,10 @@ pub(super) fn routes() -> Router<AppState> {
                 .put(upsert_site_php_pool)
                 .delete(delete_site_php_pool),
         )
-        .route("/v1/websites/{id}/php-pool/render", post(render_site_php_pool))
+        .route(
+            "/v1/websites/{id}/php-pool/render",
+            post(render_site_php_pool),
+        )
         .route(
             "/v1/websites/{id}/php-pool/profiler",
             get(get_site_fpm_profiler),
@@ -372,7 +375,11 @@ async fn create_phpmyadmin_session(
 
     let raw_token = format!("pma_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let token_hash = sha256_hex(&raw_token);
-    let token_hint = format!("{}...{}", &raw_token[..8], &raw_token[raw_token.len() - 4..]);
+    let token_hint = format!(
+        "{}...{}",
+        &raw_token[..8],
+        &raw_token[raw_token.len() - 4..]
+    );
     let now = Utc::now();
     let expires_at = (now + Duration::minutes(i64::from(req.ttl_minutes))).to_rfc3339();
     let session = store
@@ -461,7 +468,10 @@ async fn launch_phpmyadmin_session(
             session.database_id,
             "launch_denied_ip",
             Some(&source_ip.to_string()),
-            &format!("Launch denied: {source_ip} outside {}", session.allowed_cidr),
+            &format!(
+                "Launch denied: {source_ip} outside {}",
+                session.allowed_cidr
+            ),
             &now_rfc,
         );
         return Err(forbidden("Source IP is not in allowed_cidr"));
@@ -495,7 +505,10 @@ async fn launch_phpmyadmin_session(
             session.database_id,
             "launched",
             Some(&source_ip.to_string()),
-            &format!("Launched single-use phpMyAdmin session for {}", session.database_name),
+            &format!(
+                "Launched single-use phpMyAdmin session for {}",
+                session.database_name
+            ),
             &now_rfc,
         )
         .map_err(|_| node_jobs::internal_error())?;
