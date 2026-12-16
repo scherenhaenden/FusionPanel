@@ -176,7 +176,7 @@ impl SqliteReplication {
                 let rows = pg.query(
                     "SELECT row_id,data FROM fp_replica_rows
                      WHERE source_id=$1 AND table_name=$2 AND ($3::bigint IS NULL OR row_id>$3)
-                       AND octet_length(data::text)<=$4 ORDER BY row_id LIMIT 32",
+                       AND octet_length(data::text)<=$4::bigint ORDER BY row_id LIMIT 32",
                     &[&self.source_id, &table.name, &after, &MAX_ROW_BYTES],
                 )?;
                 if rows.is_empty() {
