@@ -60,7 +60,10 @@ profile fusionpanel-app /usr/bin/app {
 fn test_sysctl_hardening_enabled() {
     let mut profile = AppArmorProfile::new("test", "/bin/test");
     profile.set_disable_core_dumps(true);
-    assert_eq!(profile.generate_sysctl_hardening(), Some("fs.suid_dumpable = 0\n".to_string()));
+    assert_eq!(
+        profile.generate_sysctl_hardening(),
+        Some("fs.suid_dumpable = 0\n".to_string())
+    );
 }
 
 #[test]

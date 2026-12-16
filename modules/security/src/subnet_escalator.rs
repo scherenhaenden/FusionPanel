@@ -19,7 +19,9 @@ impl Cidr {
     pub fn contains(&self, other_ip: IpAddr) -> bool {
         match (self.ip, other_ip) {
             (IpAddr::V4(a), IpAddr::V4(b)) => {
-                if self.prefix == 0 { return true; }
+                if self.prefix == 0 {
+                    return true;
+                }
                 if self.prefix >= 32 {
                     return a == b;
                 }
@@ -29,7 +31,9 @@ impl Cidr {
                 (a_u32 & mask) == (b_u32 & mask)
             }
             (IpAddr::V6(a), IpAddr::V6(b)) => {
-                if self.prefix == 0 { return true; }
+                if self.prefix == 0 {
+                    return true;
+                }
                 if self.prefix >= 128 {
                     return a == b;
                 }
@@ -46,7 +50,9 @@ impl Cidr {
         match (self.ip, other.ip) {
             (IpAddr::V4(a), IpAddr::V4(b)) => {
                 let min_prefix = std::cmp::min(self.prefix, other.prefix);
-                if min_prefix == 0 { return true; }
+                if min_prefix == 0 {
+                    return true;
+                }
                 if min_prefix >= 32 {
                     return a == b;
                 }
@@ -57,7 +63,9 @@ impl Cidr {
             }
             (IpAddr::V6(a), IpAddr::V6(b)) => {
                 let min_prefix = std::cmp::min(self.prefix, other.prefix);
-                if min_prefix == 0 { return true; }
+                if min_prefix == 0 {
+                    return true;
+                }
                 if min_prefix >= 128 {
                     return a == b;
                 }
@@ -124,10 +132,7 @@ pub fn get_subnet(ip: IpAddr) -> Cidr {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EscalationResult {
-    Escalated {
-        subnet: Cidr,
-        duration: Duration,
-    },
+    Escalated { subnet: Cidr, duration: Duration },
     NotEscalated,
 }
 
@@ -193,7 +198,9 @@ impl SubnetEscalator {
         // Ensure memory growth is bounded across all subnets
         let mut empty_subnets = Vec::new();
         for (sub, evts) in self.history.iter_mut() {
-            if sub == &subnet { continue; } // Already pruned
+            if sub == &subnet {
+                continue;
+            } // Already pruned
             while let Some(evt) = evts.front() {
                 if evt.timestamp < window_start {
                     evts.pop_front();

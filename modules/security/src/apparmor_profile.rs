@@ -26,7 +26,11 @@ impl AppArmorProfile {
     }
 
     /// Adds fine-grained path permissions (e.g., "r", "w", "l", "px") for a specific file or directory path.
-    pub fn add_path_permission(&mut self, path: impl Into<String>, permissions: impl Into<String>) -> &mut Self {
+    pub fn add_path_permission(
+        &mut self,
+        path: impl Into<String>,
+        permissions: impl Into<String>,
+    ) -> &mut Self {
         self.paths.insert(path.into(), permissions.into());
         self
     }

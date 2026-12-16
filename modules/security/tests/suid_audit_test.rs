@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
+use security::{RiskLevel, SuidFinding, SuidScanner};
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use tempfile::tempdir;
-use security::{RiskLevel, SuidScanner, SuidFinding};
 
 #[test]
 fn test_suid_permission_evaluation() {
@@ -65,14 +65,12 @@ fn test_gtfobins_classification() {
 fn test_baseline_comparison() {
     let scanner = SuidScanner::new();
 
-    let baseline = vec![
-        SuidFinding {
-            path: "/bin/sudo".into(),
-            risk_level: RiskLevel::Standard,
-            is_suid: true,
-            is_sgid: false,
-        },
-    ];
+    let baseline = vec![SuidFinding {
+        path: "/bin/sudo".into(),
+        risk_level: RiskLevel::Standard,
+        is_suid: true,
+        is_sgid: false,
+    }];
 
     let current = vec![
         SuidFinding {

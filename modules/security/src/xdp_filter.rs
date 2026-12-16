@@ -76,11 +76,18 @@ impl XdpFilterPolicy {
 
     pub fn format_bpf_maps(&self) -> String {
         let mut out = String::new();
-        out.push_str(&format!("# XDP BPF Map Configuration for {}\n", self.interface));
+        out.push_str(&format!(
+            "# XDP BPF Map Configuration for {}\n",
+            self.interface
+        ));
         out.push_str(&format!("DEFAULT_ACTION={}\n", self.default_action));
         out.push_str(&format!(
             "SYN_FLOOD_MITIGATION={}\n",
-            if self.syn_flood_mitigation { "ENABLED" } else { "DISABLED" }
+            if self.syn_flood_mitigation {
+                "ENABLED"
+            } else {
+                "DISABLED"
+            }
         ));
 
         out.push_str("\n# ALLOWLIST_MAP (LPM Trie)\n");

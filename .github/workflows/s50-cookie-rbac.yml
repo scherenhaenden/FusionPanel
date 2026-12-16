@@ -31,6 +31,13 @@ jobs:
           df -h / /tmp
           test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 8388608
           cargo test --locked -p fusionpanel-api test_cookie_session_and_persistence_flow
+      - name: Check the remaining catalog formatting and Clippy failures
+        run: |
+          set -euo pipefail
+          for manifest in modules/deployments/Cargo.toml modules/security/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" -- --check
+            cargo clippy --manifest-path "$manifest" -- -D warnings
+          done
       - name: Remove scoped build output
         if: always()
         run: |

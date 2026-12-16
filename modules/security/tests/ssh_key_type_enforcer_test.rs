@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 
-use security::ssh_key_type_enforcer::{
-    KeyClassification, SshKeySecurityAuditor,
-};
+use security::ssh_key_type_enforcer::{KeyClassification, SshKeySecurityAuditor};
 
 fn encode_base64(data: &[u8]) -> String {
     let charset = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -123,9 +121,20 @@ fn test_audit_authorized_keys_warning_and_rejected() {
     let results = auditor.audit_authorized_keys(&content).unwrap();
     assert_eq!(results.len(), 3);
 
-    assert_eq!(results[0].classification, KeyClassification::Warning("RSA key size 2048 is below recommended minimum 3072".to_string()));
-    assert_eq!(results[1].classification, KeyClassification::Rejected("RSA key size 1024 is below allowed minimum 2048".to_string()));
-    assert!(matches!(results[2].classification, KeyClassification::Rejected(_)));
+    assert_eq!(
+        results[0].classification,
+        KeyClassification::Warning(
+            "RSA key size 2048 is below recommended minimum 3072".to_string()
+        )
+    );
+    assert_eq!(
+        results[1].classification,
+        KeyClassification::Rejected("RSA key size 1024 is below allowed minimum 2048".to_string())
+    );
+    assert!(matches!(
+        results[2].classification,
+        KeyClassification::Rejected(_)
+    ));
 }
 
 #[test]

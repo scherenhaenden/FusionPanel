@@ -2,7 +2,6 @@
 
 use std::collections::{HashSet, VecDeque};
 
-
 #[derive(Debug, thiserror::Error)]
 pub enum TotpError {
     #[error("Invalid Base32 secret")]
@@ -179,10 +178,15 @@ impl TotpAuthenticator {
         }
     }
 
-    pub fn verify(&mut self, secret_b32: &str, code: &str, current_time: u64) -> Result<(), TotpError> {
+    pub fn verify(
+        &mut self,
+        secret_b32: &str,
+        code: &str,
+        current_time: u64,
+    ) -> Result<(), TotpError> {
         let secret = decode_base32(secret_b32)?;
         let current_step = current_time / TIMESTEP;
-        
+
         self.prune_old_codes(current_step);
 
         for step in (current_step.saturating_sub(1))..=(current_step + 1) {

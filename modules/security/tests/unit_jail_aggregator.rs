@@ -38,7 +38,10 @@ fn test_aggregator_triggers_ban() {
 
     // Event 4 (different IP, same subnet -> triggers ban)
     let ip3: IpAddr = "10.0.0.3".parse().unwrap();
-    assert_eq!(agg.record_ban(ip3, "ssh", now), Some("10.0.0.0/24".to_string()));
+    assert_eq!(
+        agg.record_ban(ip3, "ssh", now),
+        Some("10.0.0.0/24".to_string())
+    );
 
     // Further events from this subnet should return None (already banned)
     let ip4: IpAddr = "10.0.0.4".parse().unwrap();
@@ -63,7 +66,10 @@ fn test_aggregator_sliding_window() {
 
     // Another event within 60s of `later`
     let ip3: IpAddr = "192.168.5.12".parse().unwrap();
-    assert_eq!(agg.record_ban(ip3, "postfix", later + Duration::from_secs(10)), Some("192.168.5.0/24".to_string()));
+    assert_eq!(
+        agg.record_ban(ip3, "postfix", later + Duration::from_secs(10)),
+        Some("192.168.5.0/24".to_string())
+    );
 }
 
 #[test]
