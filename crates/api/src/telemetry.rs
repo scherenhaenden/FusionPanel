@@ -30,18 +30,12 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/telemetry/history", get(metric_history))
         .route("/v1/telemetry/resources", get(resource_breakdown))
-        .route(
-            "/v1/telemetry/resources/{kind}/{id}",
-            get(resource_history),
-        )
+        .route("/v1/telemetry/resources/{kind}/{id}", get(resource_history))
         .route(
             "/v1/nodes/{id}/resources",
             post(ingest_resource_sample).layer(DefaultBodyLimit::max(4096)),
         )
-        .route(
-            "/v1/telemetry/checks",
-            get(list_checks).post(create_check),
-        )
+        .route("/v1/telemetry/checks", get(list_checks).post(create_check))
         .route("/v1/telemetry/checks/{id}", delete(delete_check))
         .route("/v1/telemetry/checks/{id}/run", post(run_check_now))
         .route("/v1/telemetry/incidents", get(list_incidents))
@@ -50,7 +44,10 @@ pub(super) fn routes() -> Router<AppState> {
             get(list_connectors).post(create_connector),
         )
         .route("/v1/telemetry/connectors/{id}", delete(delete_connector))
-        .route("/v1/telemetry/connectors/deliveries", get(list_connector_deliveries))
+        .route(
+            "/v1/telemetry/connectors/deliveries",
+            get(list_connector_deliveries),
+        )
         .route("/v1/telemetry/diagnostics", get(diagnostics_bundle))
         .route(
             "/v1/telemetry/status-page",
@@ -186,7 +183,9 @@ async fn resource_history(
             2000,
         )
         .map_err(|_| node_jobs::internal_error())?;
-    Ok(Json(json!({ "kind": kind, "id": scope_id, "samples": samples })))
+    Ok(Json(
+        json!({ "kind": kind, "id": scope_id, "samples": samples }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -290,7 +289,9 @@ fn default_cooldown() -> u64 {
 fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
-        && !host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        && !host
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
 }
 
 async fn list_checks(
@@ -330,7 +331,9 @@ async fn create_check(
         || !(100..=30_000).contains(&req.timeout_millis)
         || !(1..=20).contains(&req.failure_threshold)
     {
-        return Err(bad_request("Check interval, timeout, or threshold out of range"));
+        return Err(bad_request(
+            "Check interval, timeout, or threshold out of range",
+        ));
     }
     let tenant_id = context.tenant_id.to_uuid();
     if let Some(cid) = req.recovery_container_id {
@@ -615,14 +618,20 @@ async fn create_connector(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteCreate, None)?;
     if !matches!(req.kind.as_str(), "slack" | "pagerduty" | "webhook") {
-        return Err(bad_request("kind must be 'slack', 'pagerduty', or 'webhook'"));
+        return Err(bad_request(
+            "kind must be 'slack', 'pagerduty', or 'webhook'",
+        ));
     }
     let name = req.name.trim();
     if name.is_empty() || name.len() > 80 {
         return Err(bad_request("Invalid connector name"));
     }
     let url = validate_webhook_url(req.url.trim())?;
-    let secret = req.secret.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let secret = req
+        .secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let connector = state
         .control_store
         .lock()
@@ -765,7 +774,13 @@ async fn update_status_page(
         });
     }
     let page = store
-        .upsert_status_page(tenant_id, &slug, title, req.enabled, &Utc::now().to_rfc3339())
+        .upsert_status_page(
+            tenant_id,
+            &slug,
+            title,
+            req.enabled,
+            &Utc::now().to_rfc3339(),
+        )
         .map_err(|_| node_jobs::internal_error())?;
     Ok(Json(json!({ "status_page": page })))
 }
@@ -1002,7 +1017,8 @@ pub(crate) mod tests {
         assert_eq!(create_resp.status(), StatusCode::ACCEPTED);
         let create_bytes = create_resp.into_body().collect().await.unwrap().to_bytes();
         let create_json: Value = serde_json::from_slice(&create_bytes).unwrap();
-        let container_id = Uuid::parse_str(create_json["container"]["id"].as_str().unwrap()).unwrap();
+        let container_id =
+            Uuid::parse_str(create_json["container"]["id"].as_str().unwrap()).unwrap();
         let node_uuid = Uuid::parse_str(&node_id).unwrap();
         let create_job_id = Uuid::parse_str(create_json["job"]["id"].as_str().unwrap()).unwrap();
         let create_job = state
