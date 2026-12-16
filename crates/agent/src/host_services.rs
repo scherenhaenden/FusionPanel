@@ -289,9 +289,14 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
             let mut s = site(&mut data, tenant_id, site_id)?;
             let r = restic_for(&mut s)?;
             let destination = s.restore_root.join(restore_id.to_string());
-            r.restore_staged(&snapshot_id, &tag(tenant_id, site_id), &s.source, &destination)
-                .await
-                .map_err(failed)?;
+            r.restore_staged(
+                &snapshot_id,
+                &tag(tenant_id, site_id),
+                &s.source,
+                &destination,
+            )
+            .await
+            .map_err(failed)?;
             Ok(json!({"status":"restored", "restore_id": restore_id}))
         }
         operation => tokio::task::spawn_blocking(move || {
