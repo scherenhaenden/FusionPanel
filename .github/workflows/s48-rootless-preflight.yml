@@ -1,4 +1,4 @@
-name: Sprint 48 rootless worker prerequisites
+name: Sprint 48 rootless worker qualification
 on:
   pull_request:
     branches: [sprint-48]
@@ -25,3 +25,41 @@ jobs:
           persist-credentials: false
       - name: Probe unprivileged namespaces and user cgroup delegation
         run: bash tests/e2e/sprint48-rootless/preflight.sh
+  worker:
+    needs: preflight
+    if: github.event.pull_request.head.ref == 'feat/s48-pod-acceptance' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s48-worker-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+      FP_S48_BIN_DIR: /tmp/s48-worker-cargo-${{ github.run_id }}-${{ github.run_attempt }}/debug
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp "$HOME"
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build only the FusionPanel API and CLI
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli --features fusionpanel-api/s48-user-acceptance
+      - name: Qualify real rootless K3s worker
+        run: timeout 35m bash tests/e2e/sprint48-rootless/worker.sh
+      - name: Remove scoped Cargo output
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s48-worker-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          df -h / /tmp
