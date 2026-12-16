@@ -19,6 +19,7 @@ mod metrics;
 mod migrations;
 mod mobility_ext;
 mod node_jobs;
+mod kubernetes;
 mod backup_ext;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -301,6 +302,7 @@ fn app(state: AppState) -> Router {
         .route("/v1/capabilities", get(capabilities_handler))
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
+        .merge(kubernetes::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())

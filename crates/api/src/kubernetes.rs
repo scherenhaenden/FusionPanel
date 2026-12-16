@@ -1,0 +1,649 @@
+//! Optional Kubernetes target using an operator-provisioned, tenant-scoped inventory.
+#![forbid(unsafe_code)]
+use crate::{node_jobs, websites, AppState, ErrorDetail, ErrorResponse};
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post, put},
+    Json, Router,
+};
+use identity::Permission;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path as FsPath, PathBuf},
+    process::Stdio,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::Semaphore,
+};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cluster {
+    cluster_id: Uuid,
+    tenant_id: Uuid,
+    name: String,
+    kubeconfig: PathBuf,
+    context: String,
+    namespace: String,
+    ingress_class: String,
+    cluster_issuer: Option<String>,
+    allowed_images: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deploy {
+    image: String,
+    port: u16,
+    replicas: u32,
+    tls: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scale {
+    replicas: u32,
+}
+
+fn protected(path: &FsPath) -> Result<(), String> {
+    if !path.is_absolute() || std::fs::canonicalize(path).map_err(|e| e.to_string())? != path {
+        return Err("invalid inventory path".into());
+    }
+    for p in path.ancestors() {
+        let m = std::fs::symlink_metadata(p).map_err(|e| e.to_string())?;
+        if m.uid() != 0 || m.mode() & 0o022 != 0 {
+            return Err("untrusted inventory path".into());
+        }
+    }
+    let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !m.is_file() || m.mode() & 0o007 != 0 || m.len() > 1024 * 1024 {
+        return Err("invalid protected file".into());
+    }
+    Ok(())
+}
+fn dns_label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+fn domain(s: &str) -> bool {
+    s.len() <= 253 && s.contains('.') && s.split('.').all(dns_label)
+}
+fn image(s: &str) -> bool {
+    let Some((repo, digest)) = s.split_once("@sha256:") else {
+        return false;
+    };
+    !repo.is_empty()
+        && repo.len() <= 255
+        && !repo.starts_with('-')
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_/:".contains(&b))
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn inventory() -> Result<Vec<Cluster>, String> {
+    let path = PathBuf::from(
+        std::env::var_os("FUSIONPANEL_K8S_INVENTORY")
+            .ok_or("Kubernetes inventory not configured")?,
+    );
+    protected(&path)?;
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let clusters: Vec<Cluster> =
+        serde_json::from_slice(&data).map_err(|_| "invalid Kubernetes inventory")?;
+    if clusters.len() > 256 {
+        return Err("too many clusters".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut namespaces = std::collections::HashSet::new();
+    for c in &clusters {
+        if c.cluster_id.is_nil()
+            || c.tenant_id.is_nil()
+            || !ids.insert((c.tenant_id, c.cluster_id))
+            || !namespaces.insert((c.kubeconfig.clone(), c.context.clone(), c.namespace.clone()))
+            || !identifier(&c.name)
+            || !identifier(&c.context)
+            || !dns_label(&c.namespace)
+            || !dns_label(&c.ingress_class)
+            || c.cluster_issuer.as_ref().is_some_and(|s| !dns_label(s))
+            || c.allowed_images.len() > 256
+            || c.allowed_images.iter().any(|i| !image(i))
+        {
+            return Err("invalid or shared Kubernetes inventory entry".into());
+        }
+        protected(&c.kubeconfig)?;
+    }
+    Ok(clusters)
+}
+fn error() -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "bad_request",
+            message: "Invalid or unavailable Kubernetes target",
+        },
+    }
+}
+fn unavailable() -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "unavailable",
+            message: "Kubernetes operation failed; inspect target state",
+        },
+    }
+}
+fn slots() -> Arc<Semaphore> {
+    static S: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    S.get_or_init(|| Arc::new(Semaphore::new(4))).clone()
+}
+async fn kubectl(c: &Cluster, args: &[&str], input: Option<&Value>) -> Result<String, String> {
+    let _slot = slots()
+        .try_acquire_owned()
+        .map_err(|_| "Kubernetes concurrency limit")?;
+    let mut cmd = Command::new("/usr/bin/kubectl");
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .arg("--kubeconfig")
+        .arg(&c.kubeconfig)
+        .arg("--context")
+        .arg(&c.context)
+        .arg("--namespace")
+        .arg(&c.namespace)
+        .arg("--request-timeout=15s")
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|_| "cannot start kubectl")?;
+    let stdout = child.stdout.take().ok_or("missing kubectl stdout")?;
+    let stdin = child.stdin.take();
+    let payload = input
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(|_| "invalid manifest")?;
+    let work = async {
+        if let (Some(mut stdin), Some(payload)) = (stdin, payload) {
+            if payload.len() > 65536 {
+                return Err("manifest exceeds limit".to_owned());
+            }
+            stdin
+                .write_all(&payload)
+                .await
+                .map_err(|_| "kubectl input failed")?;
+            drop(stdin);
+        }
+        let mut bytes = Vec::new();
+        stdout
+            .take(1_048_577)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| "kubectl output failed")?;
+        if bytes.len() > 1_048_576 {
+            return Err("kubectl output exceeds limit".to_owned());
+        }
+        let status = child.wait().await.map_err(|_| "kubectl wait failed")?;
+        if !status.success() {
+            return Err("kubectl returned an error".to_owned());
+        }
+        String::from_utf8(bytes).map_err(|_| "invalid kubectl output".to_owned())
+    };
+    tokio::time::timeout(Duration::from_secs(60), work)
+        .await
+        .map_err(|_| "kubectl timed out")?
+}
+async fn validate_context(c: &Cluster) -> Result<(), String> {
+    let raw = kubectl(c, &["config", "view", "--minify", "-o", "json"], None).await?;
+    let config: Value = serde_json::from_str(&raw).map_err(|_| "invalid kubeconfig")?;
+    let clusters = config["clusters"].as_array().ok_or("invalid kubeconfig")?;
+    let users = config["users"].as_array().ok_or("invalid kubeconfig")?;
+    if clusters.len() != 1 || users.len() != 1 {
+        return Err("ambiguous kubeconfig".into());
+    }
+    let cluster = &clusters[0]["cluster"];
+    let server = cluster["server"].as_str().ok_or("missing API server")?;
+    let url = reqwest::Url::parse(server).map_err(|_| "invalid API server")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || cluster["insecure-skip-tls-verify"] == true
+        || !cluster["proxy-url"].is_null()
+        || !cluster["tls-server-name"].is_null()
+        || !cluster["certificate-authority"].is_null()
+    {
+        return Err("unsafe Kubernetes TLS configuration".into());
+    }
+    if config["current-context"].as_str() != Some(c.context.as_str()) {
+        return Err("unexpected Kubernetes context".into());
+    }
+    let user = &users[0]["user"];
+    for field in [
+        "exec",
+        "auth-provider",
+        "tokenFile",
+        "client-certificate",
+        "client-key",
+        "username",
+        "password",
+    ] {
+        if !user[field].is_null() {
+            return Err("unsafe Kubernetes credential configuration".into());
+        }
+    }
+    let token = user["token"].as_str().is_some_and(|s| !s.is_empty());
+    let cert = user["client-certificate-data"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty())
+        && user["client-key-data"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+    if !token && !cert {
+        return Err("missing Kubernetes credentials".into());
+    }
+    Ok(())
+}
+fn labels(tenant: Uuid, site: Uuid) -> Value {
+    json!({"app.kubernetes.io/managed-by":"fusionpanel", "fusionpanel.io/tenant":tenant.to_string(),
+        "fusionpanel.io/site":site.to_string()})
+}
+fn name(site: Uuid) -> String {
+    format!("fp-{site}")
+}
+fn owned(obj: &Value, tenant: Uuid, site: Uuid) -> bool {
+    let expected = labels(tenant, site);
+    let actual = &obj["metadata"]["labels"];
+    expected
+        .as_object()
+        .unwrap()
+        .iter()
+        .all(|(k, v)| actual.get(k) == Some(v))
+        && obj["metadata"]["resourceVersion"].as_str().is_some()
+        && obj["metadata"]["uid"].as_str().is_some()
+}
+async fn existing(
+    c: &Cluster,
+    kind: &str,
+    n: &str,
+    tenant: Uuid,
+    site: Uuid,
+) -> Result<Option<Value>, String> {
+    let raw = kubectl(
+        c,
+        &["get", kind, n, "--ignore-not-found", "-o", "json"],
+        None,
+    )
+    .await?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let obj: Value = serde_json::from_str(&raw).map_err(|_| "invalid Kubernetes object")?;
+    if !owned(&obj, tenant, site) {
+        return Err("refusing foreign Kubernetes object".into());
+    }
+    Ok(Some(obj))
+}
+async fn upsert(
+    c: &Cluster,
+    kind: &str,
+    desired: Value,
+    tenant: Uuid,
+    site: Uuid,
+) -> Result<(), String> {
+    let n = name(site);
+    if let Some(old) = existing(c, kind, &n, tenant, site).await? {
+        let mut patch = json!({"metadata":{"resourceVersion":old["metadata"]["resourceVersion"]},
+            "spec":desired["spec"]});
+        if !desired["metadata"]["annotations"].is_null() {
+            patch["metadata"]["annotations"] = desired["metadata"]["annotations"].clone();
+        }
+        let patch = patch.to_string();
+        kubectl(c, &["patch", kind, &n, "--type=merge", "-p", &patch], None).await?;
+    } else {
+        kubectl(c, &["create", "-f", "-"], Some(&desired)).await?;
+    }
+    Ok(())
+}
+fn manifests(
+    c: &Cluster,
+    tenant: Uuid,
+    site: Uuid,
+    host: &str,
+    d: &Deploy,
+) -> Result<Vec<(&'static str, Value)>, String> {
+    if !domain(host)
+        || !image(&d.image)
+        || !c.allowed_images.contains(&d.image)
+        || d.port < 1024
+        || d.replicas > 10
+        || d.tls && c.cluster_issuer.is_none()
+    {
+        return Err("invalid deployment configuration".into());
+    }
+    let n = name(site);
+    let l = labels(tenant, site);
+    let meta = json!({"name":n, "namespace":c.namespace, "labels":l});
+    let deployment = json!({"apiVersion":"apps/v1","kind":"Deployment","metadata":meta,
+        "spec":{"replicas":d.replicas,"selector":{"matchLabels":l},"template":{
+            "metadata":{"labels":l},"spec":{"securityContext":{"runAsNonRoot":true,
+                "seccompProfile":{"type":"RuntimeDefault"}},
+                "containers":[{"name":"web","image":d.image,"ports":[{"containerPort":d.port}],
+                    "securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,
+                        "capabilities":{"drop":["ALL"]}},
+                    "resources":{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"cpu":"1","memory":"512Mi"}},
+                    "volumeMounts":[{"name":"tmp","mountPath":"/tmp"}]}],
+                "volumes":[{"name":"tmp","emptyDir":{"sizeLimit":"64Mi"}}]}}}});
+    let service = json!({"apiVersion":"v1","kind":"Service","metadata":meta,
+        "spec":{"selector":l,"ports":[{"port":80,"targetPort":d.port,"protocol":"TCP"}]}});
+    let annotations = if d.tls {
+        json!({"cert-manager.io/cluster-issuer":c.cluster_issuer})
+    } else {
+        json!({"cert-manager.io/cluster-issuer":null})
+    };
+    let mut ingress_meta = meta;
+    ingress_meta["annotations"] = annotations;
+    let tls = if d.tls {
+        json!([{"hosts":[host],"secretName":format!("{n}-tls")}])
+    } else {
+        Value::Null
+    };
+    let ingress = json!({"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":ingress_meta,
+        "spec":{"ingressClassName":c.ingress_class,"tls":tls,"rules":[{"host":host,"http":{"paths":[{
+            "path":"/","pathType":"Prefix","backend":{"service":{"name":n,"port":{"number":80}}}}]}}]}});
+    Ok(vec![
+        ("deployment", deployment),
+        ("service", service),
+        ("ingress", ingress),
+    ])
+}
+
+#[derive(Serialize)]
+struct ClusterView {
+    cluster_id: Uuid,
+    name: String,
+    namespace: String,
+    tls_available: bool,
+}
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/kubernetes/clusters", get(list))
+        .route(
+            "/v1/kubernetes/clusters/{cluster}/sites/{site}",
+            get(status).put(deploy).delete(remove),
+        )
+        .route(
+            "/v1/kubernetes/clusters/{cluster}/sites/{site}/scale",
+            post(scale),
+        )
+        .route(
+            "/v1/kubernetes/clusters/{cluster}/sites/{site}/logs",
+            get(logs),
+        )
+        .route(
+            "/v1/kubernetes/clusters/{cluster}/sites/{site}/metrics",
+            get(metrics),
+        )
+}
+async fn list(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let ctx = websites::website_authorization_context(&app, &headers).await?;
+    websites::require_website_permission(&ctx, Permission::SiteRead, None)?;
+    let clusters = inventory().map_err(|_| unavailable())?;
+    let items: Vec<_> = clusters
+        .into_iter()
+        .filter(|c| c.tenant_id == ctx.tenant_id.to_uuid())
+        .map(|c| ClusterView {
+            cluster_id: c.cluster_id,
+            name: c.name,
+            namespace: c.namespace,
+            tls_available: c.cluster_issuer.is_some(),
+        })
+        .collect();
+    Ok(Json(json!({"clusters":items})))
+}
+async fn target(
+    app: &AppState,
+    headers: &HeaderMap,
+    cluster: Uuid,
+    site: Uuid,
+    write: bool,
+) -> Result<(Cluster, Uuid, String), ErrorResponse> {
+    let ctx = websites::website_authorization_context(app, headers).await?;
+    let tenant = ctx.tenant_id.to_uuid();
+    websites::require_website_permission(
+        &ctx,
+        if write {
+            Permission::SiteUpdate
+        } else {
+            Permission::SiteRead
+        },
+        Some(site),
+    )?;
+    let record = app
+        .control_store
+        .lock()
+        .await
+        .get_website_for_tenant(site, tenant)
+        .map_err(|_| error())?;
+    let c = inventory()
+        .map_err(|_| unavailable())?
+        .into_iter()
+        .find(|c| c.tenant_id == tenant && c.cluster_id == cluster)
+        .ok_or_else(error)?;
+    validate_context(&c).await.map_err(|_| unavailable())?;
+    Ok((c, tenant, record.domain))
+}
+async fn deploy(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<Deploy>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let (c, tenant, host) = target(&app, &headers, cluster, site, true).await?;
+    let objects = manifests(&c, tenant, site, &host, &body).map_err(|_| error())?;
+    for (kind, obj) in objects {
+        upsert(&c, kind, obj, tenant, site)
+            .await
+            .map_err(|_| unavailable())?;
+    }
+    let n = name(site);
+    if body.replicas > 0 {
+        kubectl(
+            &c,
+            &[
+                "rollout",
+                "status",
+                &format!("deployment/{n}"),
+                "--timeout=45s",
+            ],
+            None,
+        )
+        .await
+        .map_err(|_| unavailable())?;
+    }
+    if body.tls {
+        let cert = format!("certificate/{n}-tls");
+        kubectl(
+            &c,
+            &["wait", "--for=condition=Ready", &cert, "--timeout=45s"],
+            None,
+        )
+        .await
+        .map_err(|_| unavailable())?;
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({"site_id":site,"deployment":n,"replicas":body.replicas})),
+    ))
+}
+async fn scale(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<Scale>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if body.replicas > 10 {
+        return Err(error());
+    }
+    let (c, tenant, _) = target(&app, &headers, cluster, site, true).await?;
+    let n = name(site);
+    let old = existing(&c, "deployment", &n, tenant, site)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(error)?;
+    let patch = json!({"metadata":{"resourceVersion":old["metadata"]["resourceVersion"]},"spec":{"replicas":body.replicas}}).to_string();
+    kubectl(
+        &c,
+        &["patch", "deployment", &n, "--type=merge", "-p", &patch],
+        None,
+    )
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(Json(
+        json!({"site_id":site,"requested_replicas":body.replicas}),
+    ))
+}
+async fn status(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let (c, tenant, _) = target(&app, &headers, cluster, site, false).await?;
+    let n = name(site);
+    let mut objects = Vec::new();
+    for kind in ["deployment", "service", "ingress"] {
+        if let Some(obj) = existing(&c, kind, &n, tenant, site)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            objects.push(json!({"kind":kind,"status":obj["status"],"spec":obj["spec"]}));
+        }
+    }
+    Ok(Json(json!({"site_id":site,"objects":objects})))
+}
+async fn remove(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let (c, tenant, _) = target(&app, &headers, cluster, site, true).await?;
+    let n = name(site);
+    for (kind, base) in [
+        ("ingress", "/apis/networking.k8s.io/v1"),
+        ("service", "/api/v1"),
+        ("deployment", "/apis/apps/v1"),
+    ] {
+        if let Some(obj) = existing(&c, kind, &n, tenant, site)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            let resource = match kind {
+                "ingress" => "ingresses",
+                "service" => "services",
+                _ => "deployments",
+            };
+            let uri = format!("{base}/namespaces/{}/{resource}/{n}", c.namespace);
+            let options = json!({"apiVersion":"v1","kind":"DeleteOptions","preconditions":{
+                "uid":obj["metadata"]["uid"],"resourceVersion":obj["metadata"]["resourceVersion"]}});
+            kubectl(&c, &["delete", "--raw", &uri, "-f", "-"], Some(&options))
+                .await
+                .map_err(|_| unavailable())?;
+        }
+    }
+    Ok(Json(json!({"site_id":site,"status":"deletion_requested"})))
+}
+async fn logs(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let (c, tenant, _) = target(&app, &headers, cluster, site, false).await?;
+    let n = name(site);
+    existing(&c, "deployment", &n, tenant, site)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(error)?;
+    let text = kubectl(
+        &c,
+        &[
+            "logs",
+            &format!("deployment/{n}"),
+            "--all-containers=true",
+            "--tail=200",
+            "--limit-bytes=65536",
+        ],
+        None,
+    )
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(Json(json!({"site_id":site,"logs":text})))
+}
+async fn metrics(
+    State(app): State<AppState>,
+    Path((cluster, site)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let (c, tenant, _) = target(&app, &headers, cluster, site, false).await?;
+    existing(&c, "deployment", &name(site), tenant, site)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(error)?;
+    let uri = format!("/apis/metrics.k8s.io/v1beta1/namespaces/{}/pods?labelSelector=fusionpanel.io%2Fsite%3D{site}",c.namespace);
+    let raw = kubectl(&c, &["get", "--raw", &uri], None)
+        .await
+        .map_err(|_| unavailable())?;
+    let value: Value = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+    Ok(Json(json!({"site_id":site,"metrics":value})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unpinned_images_and_invalid_domains() {
+        assert!(!image("nginx:latest"));
+        assert!(!image(
+            "bad;command@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+        assert!(image(&format!(
+            "registry.example/app@sha256:{}",
+            "a".repeat(64)
+        )));
+        assert!(!domain("bad.example;foo"));
+    }
+    #[test]
+    fn refuses_foreign_objects() {
+        let tenant = Uuid::new_v4();
+        let site = Uuid::new_v4();
+        let obj =
+            json!({"metadata":{"labels":labels(tenant,site),"uid":"abc","resourceVersion":"1"}});
+        assert!(owned(&obj, tenant, site));
+        assert!(!owned(&obj, Uuid::new_v4(), site));
+    }
+}
