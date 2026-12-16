@@ -1,0 +1,59 @@
+name: Sprint 49 OCI registry qualification
+on:
+  pull_request:
+    branches: [sprint-49]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s49-oci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  registry:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s49-oci-registry')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s49-oci-${{ github.run_id }}-${{ github.run_attempt }}
+      OWNER: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check resources and run focused Rust tests
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 8388608
+          cargo fmt --all -- --check
+          cargo test --locked -p fusionpanel-plugin-runtime --lib -- --test-threads=1
+      - name: Qualify real registry over isolated loopback TLS
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          name="fp-s49-oci-$OWNER"
+          docker run -d --name "$name" --label "fp.s49.oci=$OWNER" \
+            --memory=256m --cpus=1 --security-opt=no-new-privileges \
+            -p 127.0.0.1::5000 registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+          port=$(docker port "$name" 5000/tcp | awk -F: '{print $NF}')
+          [[ "$port" =~ ^[0-9]+$ ]]
+          export FP_S49_OCI_REGISTRY_PORT="$port"
+          python3 tests/qualification/sprint49/oci-registry.py
+      - name: Remove only this run's resources
+        if: always()
+        run: |
+          set -euo pipefail
+          name="fp-s49-oci-$OWNER"
+          owner=$(docker inspect -f '{{ index .Config.Labels "fp.s49.oci" }}' "$name" 2>/dev/null || true)
+          if [[ "$owner" = "$OWNER" ]]; then docker rm -f -v "$name"; fi
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s49-oci-$OWNER" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
