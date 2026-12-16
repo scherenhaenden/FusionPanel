@@ -14,7 +14,13 @@ for _ in $(seq 1 30); do
     if valid; then ready=1; break; fi
     sleep 1
 done
-test "$ready" = 1 || { echo "DNSSEC chain did not validate" >&2; exit 1; }
+test "$ready" = 1 || {
+    echo "DNSSEC chain did not validate" >&2
+    query >&2 || true
+    dig @127.0.0.1 -p 5354 test. DNSKEY +dnssec >&2 || true
+    dig @127.0.0.1 -p 5354 example.test. DS +dnssec >&2 || true
+    exit 1
+}
 sed 's/192.0.2.10/192.0.2.99/' "$base/child.original" > "$base/child.signed"
 if dnssec-verify -o example.test. "$base/child.signed" >/dev/null 2>&1; then
     echo "Tampered zone passed DNSSEC verification" >&2; exit 1
