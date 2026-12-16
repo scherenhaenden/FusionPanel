@@ -1,0 +1,50 @@
+name: Sprint 47 PostgreSQL billing HTTP routes
+on:
+  pull_request:
+    branches: [sprint-47]
+    paths:
+      - 'crates/api/**'
+      - 'crates/billing-postgres/**'
+      - 'Cargo.lock'
+      - '.github/workflows/s47-billing-api-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s47-billing-api-postgres-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  billing-http:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/s47-billing-api-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture -d fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hosted runner
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exercise authenticated billing and reseller routes against PostgreSQL
+        env:
+          FUSIONPANEL_BILLING_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: cargo test --locked -p fusionpanel-api billing_postgres_http_cycle -- --ignored

@@ -7,6 +7,7 @@ mod audit_mfa;
 mod backup_ext;
 mod backups;
 mod billing;
+mod billing_backend;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
@@ -66,6 +67,7 @@ use tower_cookies::CookieManagerLayer;
 
 #[derive(Clone)]
 struct AppState {
+    billing_backend: billing_backend::BillingBackend,
     admin_token: Arc<String>,
     identity_store: Arc<Mutex<SqliteIdentityStore>>,
     control_store: Arc<Mutex<ControlStore>>,
@@ -360,6 +362,34 @@ fn resolve_frontend_dir() -> Option<PathBuf> {
     None
 }
 
+// Select the billing authority before opening any legacy stores. A fenced
+// SQLite database can never be used as the billing authority again.
+fn billing_backend_for_startup(
+    db_path: &Path,
+) -> Result<billing_backend::BillingBackend, Box<dyn std::error::Error + Send + Sync>> {
+    use billing_backend::BillingBackend;
+    let fenced = if db_path.try_exists()? {
+        billing_backend::legacy_is_fenced(db_path)?
+    } else {
+        false
+    };
+    match env::var("FUSIONPANEL_BILLING_BACKEND").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("sqlite") if !fenced => Ok(BillingBackend::Sqlite),
+        Ok("postgres") if fenced => {
+            let connection = env::var("FUSIONPANEL_BILLING_POSTGRES_URL")?;
+            let ca = match env::var("FUSIONPANEL_BILLING_CA_FILE") {
+                Ok(path) => Some(std::fs::read(path)?),
+                Err(env::VarError::NotPresent) => None,
+                Err(e) => return Err(e.into()),
+            };
+            Ok(BillingBackend::postgres(&connection, ca.as_deref(), 4)?)
+        }
+        _ => {
+            Err(std::io::Error::other("invalid billing authority or missing cutover fence").into())
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let admin_token = match env::var("FUSIONPANEL_ADMIN_TOKEN") {
@@ -376,6 +406,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path =
         env::var("FUSIONPANEL_DATABASE_URL").unwrap_or_else(|_| "./fusionpanel.db".to_string());
 
+    let billing_db_path = PathBuf::from(&db_path);
+    let billing_backend =
+        tokio::task::spawn_blocking(move || billing_backend_for_startup(&billing_db_path))
+            .await
+            .map_err(|_| std::io::Error::other("billing startup task failed"))?
+            .map_err(|_| {
+                std::io::Error::other("billing configuration or cutover validation failed")
+            })?;
+
     // Ensure core control-store schema migrations are applied on the shared SQLite file
     let control_store = ControlStore::new(Path::new(&db_path))?;
     let jobs_store = fusionpanel_jobs::JobStore::new(Path::new(&db_path))?;
@@ -386,6 +425,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let frontend_dir = resolve_frontend_dir();
 
     let state = AppState {
+        billing_backend,
         admin_token: Arc::new(admin_token),
         identity_store: Arc::new(Mutex::new(identity_store)),
         control_store: Arc::new(Mutex::new(control_store)),
@@ -473,6 +513,7 @@ mod tests {
     fn test_app() -> Router {
         let store = SqliteIdentityStore::in_memory().unwrap();
         app(AppState {
+            billing_backend: billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
@@ -624,6 +665,7 @@ mod tests {
         let make_app = || {
             let store = SqliteIdentityStore::open(db_str).unwrap();
             app(AppState {
+                billing_backend: billing_backend::BillingBackend::Sqlite,
                 admin_token: Arc::new("test-secret-token".to_string()),
                 identity_store: Arc::new(Mutex::new(store)),
                 control_store: Arc::new(Mutex::new(ControlStore::new(&db_path).unwrap())),
@@ -774,6 +816,7 @@ mod tests {
 
         let store = SqliteIdentityStore::in_memory().unwrap();
         let router = app(AppState {
+            billing_backend: billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),

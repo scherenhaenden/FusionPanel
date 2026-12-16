@@ -130,6 +130,14 @@ impl BillingPostgres {
         Self { client }
     }
 
+    pub fn into_client(self) -> Client {
+        self.client
+    }
+
+    pub fn validate_active(&mut self) -> Result<(), Error> {
+        ensure_active(&mut self.client)
+    }
+
     /// Explicit, transactional initial schema installation. No migrations run
     /// implicitly on connection. Execute using a migration role.
     pub fn initialize_schema(&mut self) -> Result<(), Error> {
