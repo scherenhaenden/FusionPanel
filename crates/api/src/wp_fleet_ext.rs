@@ -12,9 +12,7 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use fusionpanel_control_store::{
-    StoreError, UpsertWpExtensionSpec, WpExtensionKind,
-};
+use fusionpanel_control_store::{StoreError, UpsertWpExtensionSpec, WpExtensionKind};
 use identity::Permission;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -521,11 +519,7 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    async fn create_active_wp(
-        state: &crate::AppState,
-        tenant_id: Uuid,
-        domain: &str,
-    ) -> Uuid {
+    async fn create_active_wp(state: &crate::AppState, tenant_id: Uuid, domain: &str) -> Uuid {
         let instance_id = Uuid::new_v4();
         let job_id = Uuid::new_v4();
         let store = state.control_store.lock().await;
@@ -688,7 +682,10 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         let clone_id = clone_res["clone"]["id"].as_str().unwrap();
-        assert_eq!(clone_res["clone"]["staging_domain"], "staging.shop.example.test");
+        assert_eq!(
+            clone_res["clone"]["staging_domain"],
+            "staging.shop.example.test"
+        );
 
         let (s, push_res) = call(
             &router,
@@ -733,7 +730,10 @@ mod tests {
         assert_eq!(repair_res["repair"]["status"], "repaired");
         assert_eq!(repair_res["repair"]["verified"], true);
         assert_eq!(
-            repair_res["repair"]["repaired_files"].as_array().unwrap().len(),
+            repair_res["repair"]["repaired_files"]
+                .as_array()
+                .unwrap()
+                .len(),
             2
         );
 
@@ -790,7 +790,10 @@ mod tests {
         assert_eq!(fleet_a["fleet"]["hardened_sites_count"], 1);
         assert_eq!(fleet_a["fleet"]["isolated_extensions_count"], 1);
         assert_eq!(fleet_a["fleet"]["staging_clones_count"], 1);
-        assert_eq!(fleet_a["fleet"]["sites"][0]["domain"], "newshop.example.test");
+        assert_eq!(
+            fleet_a["fleet"]["sites"][0]["domain"],
+            "newshop.example.test"
+        );
 
         // Tenant B sees empty fleet and cannot access Tenant A's WP instance
         let (s, fleet_b) = call(&router, "GET", "/v1/wordpress/fleet", Some(&admin_b), None).await;

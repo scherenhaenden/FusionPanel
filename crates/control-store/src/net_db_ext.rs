@@ -213,7 +213,11 @@ impl ControlStore {
         Ok(())
     }
 
-    pub fn list_dnssec_keys(&self, tenant_id: Uuid, zone_id: Uuid) -> Result<Vec<DnssecKeyRecord>, StoreError> {
+    pub fn list_dnssec_keys(
+        &self,
+        tenant_id: Uuid,
+        zone_id: Uuid,
+    ) -> Result<Vec<DnssecKeyRecord>, StoreError> {
         self.ensure_net_db_ext_tables()?;
         let mut stmt = self.conn.prepare(
             "SELECT id, tenant_id, zone_id, algorithm, key_tag, ds_record, dnskey_record, state, created_at, rotated_at
@@ -241,6 +245,10 @@ impl ControlStore {
         Ok(rows)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn sign_dns_zone(
         &self,
         tenant_id: Uuid,
@@ -281,6 +289,10 @@ impl ControlStore {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn rollover_dnssec_key(
         &self,
         tenant_id: Uuid,
@@ -296,7 +308,15 @@ impl ControlStore {
             "UPDATE dnssec_keys SET state = 'retired', rotated_at = ?3 WHERE tenant_id = ?1 AND zone_id = ?2 AND state = 'active'",
             params![tenant_id.to_string(), zone_id.to_string(), now_rfc],
         )?;
-        self.sign_dns_zone(tenant_id, zone_id, algorithm, new_key_tag, new_ds, new_dnskey, now_rfc)
+        self.sign_dns_zone(
+            tenant_id,
+            zone_id,
+            algorithm,
+            new_key_tag,
+            new_ds,
+            new_dnskey,
+            now_rfc,
+        )
     }
 
     pub fn list_dns_templates(&self, tenant_id: Uuid) -> Result<Vec<DnsZoneTemplate>, StoreError> {
@@ -325,7 +345,11 @@ impl ControlStore {
         Ok(rows)
     }
 
-    pub fn get_dns_template(&self, id: Uuid, tenant_id: Uuid) -> Result<Option<DnsZoneTemplate>, StoreError> {
+    pub fn get_dns_template(
+        &self,
+        id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<DnsZoneTemplate>, StoreError> {
         self.ensure_net_db_ext_tables()?;
         self.conn
             .query_row(
