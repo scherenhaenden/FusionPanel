@@ -187,7 +187,7 @@ async fn deploy_preview(
         "--pull",
         "never",
     ]);
-    let started = async {
+    let started: Result<(), String> = async {
         host::run("docker", &up, Duration::from_secs(180)).await?;
         let mut ps = args.clone();
         ps.extend(["ps", "--all", "--quiet", &preview.service]);
