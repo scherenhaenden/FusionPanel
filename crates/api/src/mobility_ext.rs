@@ -77,6 +77,12 @@ fn map_store_err(err: StoreError) -> ErrorResponse {
         | StoreError::WebsiteConflict
         | StoreError::DatabaseConflict(_) => conflict("Resource conflicts with existing state"),
         StoreError::Parse(_) => bad_request("Invalid input"),
+        StoreError::UnsupportedOperation(_) => ErrorResponse {
+            error: ErrorDetail {
+                code: "unsupported_operation",
+                message: "Workload transfer requires a verified transport and cutover adapter",
+            },
+        },
         _ => node_jobs::internal_error(),
     }
 }
@@ -591,69 +597,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn e2e_multinode_site_db_move_and_copy() {
+    async fn workload_transfer_requires_runtime_and_preserves_placement() {
         let state = test_state();
         let tenant = Uuid::new_v4();
         let admin = session(&state, tenant, Role::tenant_admin()).await;
         let router = app(state.clone());
-
-        let n1 = register_node(&router, "s33-src-node").await;
-        let n2 = register_node(&router, "s33-dst-node").await;
-
-        let (s, prov) = call(
+        let source = register_node(&router, "s49-source").await;
+        let target = register_node(&router, "s49-target").await;
+        let (status, provision) = call(
             &router,
             "POST",
             "/v1/mobility/atomic-provision",
             Some(&admin),
             Some(json!({
-                "domain": "mobile.example.test",
-                "node_id": n1,
-                "db_engine": "postgresql",
-                "db_name": "mobile_db",
-                "db_user": "mobile_usr"
+                "domain": "mobile.example.test", "node_id": source,
+                "db_engine": "postgresql", "db_name": "mobile_db", "db_user": "mobile_usr"
             })),
         )
         .await;
-        assert_eq!(s, StatusCode::CREATED);
-        let site_id = prov["site"]["id"].as_str().unwrap();
-
-        // 1. Live move from n1 -> n2
-        let (s, mv) = call(
-            &router,
-            "POST",
-            "/v1/mobility/transfers",
-            Some(&admin),
-            Some(json!({
-                "site_id": site_id,
-                "target_node_id": n2,
-                "mode": "move"
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::CREATED);
-        assert_eq!(mv["transfer"]["mode"], "move");
-        assert_eq!(mv["transfer"]["checksum_verified"], true);
-        assert_eq!(mv["transfer"]["atomic_cutover_completed"], true);
-
-        // 2. Copy from n2 -> n1
-        let (s, cp) = call(
-            &router,
-            "POST",
-            "/v1/mobility/transfers",
-            Some(&admin),
-            Some(json!({
-                "site_id": site_id,
-                "target_node_id": n1,
-                "mode": "copy",
-                "target_domain": "mobile-copy.example.test"
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::CREATED);
-        assert_eq!(cp["transfer"]["mode"], "copy");
-        assert_eq!(cp["transfer"]["checksum_verified"], true);
-
-        let (s, placements) = call(
+        assert_eq!(status, StatusCode::CREATED);
+        let site_id = provision["site"]["id"].as_str().unwrap();
+        for mode in ["move", "copy"] {
+            let (status, response) = call(
+                &router,
+                "POST",
+                "/v1/mobility/transfers",
+                Some(&admin),
+                Some(json!({
+                    "site_id": site_id, "target_node_id": target, "mode": mode,
+                    "target_domain": "mobile-copy.example.test"
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+            assert_eq!(response["error"]["code"], "unsupported_operation");
+        }
+        let (status, transfers) =
+            call(&router, "GET", "/v1/mobility/transfers", Some(&admin), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(transfers["transfers"].as_array().unwrap().is_empty());
+        let (status, placements) = call(
             &router,
             "GET",
             "/v1/mobility/placements",
@@ -661,7 +644,8 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(s, StatusCode::OK);
-        assert_eq!(placements["placements"].as_array().unwrap().len(), 2);
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(placements["placements"].as_array().unwrap().len(), 1);
+        assert_eq!(placements["placements"][0]["node_id"], source);
     }
 }
