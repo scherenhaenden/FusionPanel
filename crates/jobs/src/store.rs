@@ -13,6 +13,16 @@ const MAX_LOG_TEXT_BYTES: usize = 4096;
 const MAX_JOB_LOG_BYTES: usize = 1024 * 1024;
 pub const JOB_LEASE_TIMEOUT_SECONDS: i64 = 300;
 
+fn check_claim_epoch(expected: Option<u64>, actual: u64) -> Result<(), JobStoreError> {
+    if expected.is_some_and(|epoch| epoch != actual) || (expected.is_none() && actual > 1) {
+        return Err(JobStoreError::StaleClaimEpoch {
+            expected: expected.unwrap_or(0),
+            actual,
+        });
+    }
+    Ok(())
+}
+
 pub struct JobStore {
     conn: Connection,
 }
@@ -430,14 +440,7 @@ impl JobStore {
             .optional()?
             .ok_or_else(|| JobStoreError::NotFound(id.clone()))?;
         let actual_epoch = u64::try_from(record.2).unwrap_or(0);
-        if let Some(exp) = expected_epoch {
-            if actual_epoch != exp {
-                return Err(JobStoreError::StaleClaimEpoch {
-                    expected: exp,
-                    actual: actual_epoch,
-                });
-            }
-        }
+        check_claim_epoch(expected_epoch, actual_epoch)?;
         if record.1.as_deref() != Some(worker_id) {
             return Err(JobStoreError::WrongWorker);
         }
@@ -510,6 +513,19 @@ impl JobStore {
         stream: &str,
         text: &str,
     ) -> Result<(), JobStoreError> {
+        self.append_log_fenced(id, worker_id, None, stream, text)
+    }
+
+    /// Check the claim and append under the same write transaction. Logs renew
+    /// the lease, so an obsolete claim must not be allowed to append them.
+    pub fn append_log_fenced(
+        &mut self,
+        id: &JobId,
+        worker_id: &str,
+        expected_epoch: Option<u64>,
+        stream: &str,
+        text: &str,
+    ) -> Result<(), JobStoreError> {
         if !matches!(stream, "stdout" | "stderr" | "system") {
             return Err(JobStoreError::InvalidLogStream);
         }
@@ -525,15 +541,22 @@ impl JobStore {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let record = tx
             .query_row(
-                "SELECT state, worker_id FROM jobs WHERE id = ?1",
+                "SELECT state, worker_id, claim_epoch FROM jobs WHERE id = ?1",
                 [id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or_else(|| JobStoreError::NotFound(id.clone()))?;
         if record.0 != JobState::Running.as_str() || record.1.as_deref() != Some(worker_id) {
             return Err(JobStoreError::WrongWorker);
         }
+        check_claim_epoch(expected_epoch, u64::try_from(record.2).unwrap_or(0))?;
         let existing_bytes: i64 = tx.query_row(
             "SELECT COALESCE(SUM(length(CAST(text AS BLOB))), 0) FROM job_logs WHERE job_id = ?1",
             [id],
@@ -718,6 +741,46 @@ mod lease_tests {
         let id = store.create("legacy", &json!({})).unwrap();
         assert_eq!(store.get_target_node(&id).unwrap(), None);
         assert!(store.create_targeted("agent", &json!({}), " ").is_err());
+    }
+
+    #[test]
+    fn same_node_reclaim_fences_completion_and_lease_renewing_logs() {
+        let mut store = JobStore::in_memory().unwrap();
+        let id = store
+            .create("agent_operation", &json!({"operation":"system.info"}))
+            .unwrap();
+        let now = Utc::now();
+        assert_eq!(store.claim_at("node", now).unwrap().unwrap().claim_epoch, 1);
+        store
+            .append_log(&id, "node", "system", "legacy first claim")
+            .unwrap();
+        let later = now + Duration::seconds(JOB_LEASE_TIMEOUT_SECONDS + 2);
+        // The first log renewed the lease at wall-clock time.
+        assert_eq!(
+            store
+                .claim_at("node", later + Duration::seconds(5))
+                .unwrap()
+                .unwrap()
+                .claim_epoch,
+            2
+        );
+        for epoch in [None, Some(1)] {
+            assert!(matches!(
+                store.append_log_fenced(&id, "node", epoch, "system", "stale"),
+                Err(JobStoreError::StaleClaimEpoch { actual: 2, .. })
+            ));
+            assert!(matches!(
+                store.transition_for_worker_fenced(&id, "node", epoch, JobState::Succeeded, None),
+                Err(JobStoreError::StaleClaimEpoch { actual: 2, .. })
+            ));
+        }
+        assert_eq!(store.list_logs(&id).unwrap().len(), 1);
+        store
+            .append_log_fenced(&id, "node", Some(2), "system", "current")
+            .unwrap();
+        store
+            .transition_for_worker_fenced(&id, "node", Some(2), JobState::Succeeded, None)
+            .unwrap();
     }
 
     #[test]

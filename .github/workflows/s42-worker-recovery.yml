@@ -1,0 +1,54 @@
+name: S42 worker recovery
+on:
+  pull_request:
+    branches: [sprint-42]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s42-worker-recovery-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s42-worker-recovery-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s42-recovery-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp "$RUNNER_TEMP"
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Build and verify focused fencing tests
+        run: |
+          set -euo pipefail
+          timeout 30m cargo build --locked -p fusionpanel-api
+          timeout 10m cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+          timeout 5m cargo test --locked -p fusionpanel-jobs same_node_reclaim_fences_completion_and_lease_renewing_logs
+      - name: Interrupt worker and recover via real HTTP agent
+        run: |
+          set -euo pipefail
+          export FP_API_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-api"
+          export FP_AGENT_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-agent"
+          timeout 2m python3 tests/e2e/foundation/worker_recovery.py
+      - name: Remove task-owned build target
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s42-recovery-cargo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" && ! -L "$CARGO_TARGET_DIR" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          df -h / /tmp
