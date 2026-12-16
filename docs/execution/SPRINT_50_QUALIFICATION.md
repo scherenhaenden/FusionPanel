@@ -73,3 +73,21 @@ seeded in the fixture. The test does not qualify separate hosts, PostgreSQL
 application failover or automatic routing. Writes committed after the
 snapshot are absent from the restored database, as expected for this recovery
 point.
+
+## Audit and scale checkpoint (2026-12-16)
+
+The coordinator audited the six tracked Cargo lockfiles at
+`7836ae53f98fbae40d9c047ff6ff7b6287617765` using the project-pinned
+cargo-audit 0.23.0. The audit exited successfully with no vulnerability findings.
+The unmaintained chrono advisory RUSTSEC-2026-0543 remains a maintenance warning
+without an available upgrade. Lockfile-only npm audits for the frontend and
+browser test packages reported zero vulnerabilities. These are local audit
+results and depend on the advisory database at execution time.
+
+The [bounded scale run](https://github.com/scherenhaenden/FusionPanel/actions/runs/49819234621)
+succeeded at `07cd1e7c1ddaf0e2ef3a0d074942069b5567cc42`. It measured one
+SQLite ControlStore process with 10, 100 and 500 tenants, 20 resources per
+tenant, and three warm list rounds. It checked persisted records and tenant
+scope. It does not measure concurrent API traffic, distributed scale or
+production capacity. The subsequent `f258e84` and `7836ae5` commits added
+recovery fixtures and documentation, without rerunning that benchmark.
