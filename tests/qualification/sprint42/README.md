@@ -1,9 +1,8 @@
 # Restic S3 qualification
 
-The hosted workflow starts one disposable MinIO container with dropped
-capabilities, a read-only root filesystem and bounded temporary storage.
-An ephemeral loopback TLS proxy preserves S3 request signatures and presents
-a fixture CA. The driver receives that CA through the protected
+The hosted workflow downloads the pinned official MinIO release and verifies
+its SHA-256 before starting an unprivileged loopback-only process in a
+temporary directory. MinIO serves native TLS with an ephemeral fixture CA. The driver receives that CA through the protected
 `s3_ca_file` inventory credential field. Production endpoints still require
 HTTPS, and the optional CA must be a protected, canonical root-owned file.
 
