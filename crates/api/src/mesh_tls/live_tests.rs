@@ -93,3 +93,54 @@ async fn serve_two_identity_fixture() {
         .await
         .unwrap();
 }
+
+/// Start the production router, PostgreSQL maintenance and mTLS listener in
+/// separate processes. Certificate bytes come only from the isolated fixture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the isolated PostgreSQL failover fixture"]
+async fn serve_failover_fixture() {
+    let dir = PathBuf::from(std::env::var_os("FP_S46_FAILOVER_DIR").unwrap());
+    let replica = std::env::var("FP_S46_FAILOVER_REPLICA").unwrap();
+    assert!(matches!(replica.as_str(), "a" | "b"));
+    let db = dir.join("api.sqlite");
+    let (state, resources) = tokio::task::spawn_blocking(move || {
+        let mut store = fusionpanel_control_store::ControlStore::new(&db).unwrap();
+        crate::node_jobs::configure_nodes(&mut store).unwrap();
+        let resources = crate::resource_api::PostgresResources::from_env()
+            .unwrap()
+            .unwrap();
+        let state = crate::AppState {
+            admin_token: Arc::new("fixture-admin-token".into()),
+            identity_store: crate::identity_backend::configured(&db).unwrap(),
+            control_store: Arc::new(tokio::sync::Mutex::new(store)),
+            jobs_store: Arc::new(tokio::sync::Mutex::new(
+                crate::jobs_backend::ApiJobs::new(&db).unwrap(),
+            )),
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+            frontend_dir: None,
+        };
+        (state, resources)
+    })
+    .await
+    .unwrap();
+    resources.spawn_maintenance();
+    let app = crate::app(state).layer(axum::Extension(resources));
+    let read = |name| std::fs::read(dir.join(name)).unwrap();
+    let config = load_bytes(
+        &read("ca.pem"),
+        &read("server.pem"),
+        &read("server.key"),
+        &read("enrollments.json"),
+    )
+    .unwrap();
+    let address = |kind| std::fs::read_to_string(dir.join(format!("{replica}-{kind}"))).unwrap();
+    let operator = TcpListener::bind(address("operator").trim()).await.unwrap();
+    let mesh = TcpListener::bind(address("mesh").trim()).await.unwrap();
+    let operator_app = app.clone();
+    tokio::spawn(async move { axum::serve(operator, operator_app).await.unwrap() });
+    std::fs::write(dir.join(format!("{replica}-ready")), b"ready").unwrap();
+    serve_configured(mesh, app, std::future::pending(), config)
+        .await
+        .unwrap();
+}
