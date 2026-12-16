@@ -17,7 +17,7 @@ fn query(
     password: &str,
     sql: &str,
 ) -> (bool, String) {
-    let command = match engine {
+    let mut command = match engine {
         DatabaseEngineKind::Postgresql => {
             let mut command = Command::new("psql");
             command
