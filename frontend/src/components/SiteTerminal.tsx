@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Terminal } from 'xterm-split';
+import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 export const SiteTerminal: React.FC<{ siteId: string }> = ({ siteId }) => {
