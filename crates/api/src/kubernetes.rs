@@ -306,6 +306,16 @@ async fn existing(
     }
     Ok(Some(obj))
 }
+// Preserve the observed resource version so concurrent changes fail with a
+// conflict instead of overwriting another reconciliation.
+fn guarded_patch(old: &Value, desired: &Value) -> Value {
+    let mut patch = json!({"metadata":{"resourceVersion":old["metadata"]["resourceVersion"]},
+        "spec":desired["spec"]});
+    if !desired["metadata"]["annotations"].is_null() {
+        patch["metadata"]["annotations"] = desired["metadata"]["annotations"].clone();
+    }
+    patch
+}
 async fn upsert(
     c: &Cluster,
     kind: &str,
@@ -315,12 +325,7 @@ async fn upsert(
 ) -> Result<(), String> {
     let n = name(site);
     if let Some(old) = existing(c, kind, &n, tenant, site).await? {
-        let mut patch = json!({"metadata":{"resourceVersion":old["metadata"]["resourceVersion"]},
-            "spec":desired["spec"]});
-        if !desired["metadata"]["annotations"].is_null() {
-            patch["metadata"]["annotations"] = desired["metadata"]["annotations"].clone();
-        }
-        let patch = patch.to_string();
+        let patch = guarded_patch(&old, &desired).to_string();
         kubectl(c, &["patch", kind, &n, "--type=merge", "-p", &patch], None).await?;
     } else {
         kubectl(c, &["create", "-f", "-"], Some(&desired)).await?;
@@ -645,5 +650,90 @@ mod tests {
             json!({"metadata":{"labels":labels(tenant,site),"uid":"abc","resourceVersion":"1"}});
         assert!(owned(&obj, tenant, site));
         assert!(!owned(&obj, Uuid::new_v4(), site));
+    }
+    fn test_cluster() -> Cluster {
+        Cluster {
+            cluster_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            name: "test".into(),
+            kubeconfig: PathBuf::from("/etc/fusionpanel/test-config"),
+            context: "test".into(),
+            namespace: "tenant-test".into(),
+            ingress_class: "nginx".into(),
+            cluster_issuer: Some("test-issuer".into()),
+            allowed_images: vec![format!("registry.example/app@sha256:{}", "a".repeat(64))],
+        }
+    }
+
+    fn deployment(c: &Cluster) -> Deploy {
+        Deploy {
+            image: c.allowed_images[0].clone(),
+            port: 8080,
+            replicas: 2,
+            tls: true,
+        }
+    }
+
+    #[test]
+    fn reconciliation_patch_carries_observed_version_and_clears_tls_annotation() {
+        let c = test_cluster();
+        let tenant = c.tenant_id;
+        let site = Uuid::new_v4();
+        let mut d = deployment(&c);
+        d.tls = false;
+        let objects = manifests(&c, tenant, site, "site.example", &d).unwrap();
+        let ingress = &objects
+            .iter()
+            .find(|(kind, _)| *kind == "ingress")
+            .unwrap()
+            .1;
+        let old = json!({"metadata":{"uid":"existing", "resourceVersion":"42"}});
+        let patch = guarded_patch(&old, ingress);
+        assert_eq!(patch["metadata"]["resourceVersion"], "42");
+        assert!(patch["metadata"]["annotations"]
+            .get("cert-manager.io/cluster-issuer")
+            .unwrap()
+            .is_null());
+        assert!(patch["spec"]["tls"].is_null());
+    }
+
+    #[test]
+    fn deployment_rejects_outside_inventory_and_invalid_limits() {
+        let mut c = test_cluster();
+        let site = Uuid::new_v4();
+        let mut d = deployment(&c);
+        assert!(manifests(&c, c.tenant_id, site, "site.example", &d).is_ok());
+        d.replicas = 11;
+        assert!(manifests(&c, c.tenant_id, site, "site.example", &d).is_err());
+        d.replicas = 2;
+        d.port = 80;
+        assert!(manifests(&c, c.tenant_id, site, "site.example", &d).is_err());
+        d.port = 8080;
+        d.image = format!("other.example/app@sha256:{}", "b".repeat(64));
+        assert!(manifests(&c, c.tenant_id, site, "site.example", &d).is_err());
+        d.image = c.allowed_images[0].clone();
+        c.cluster_issuer = None;
+        assert!(manifests(&c, c.tenant_id, site, "site.example", &d).is_err());
+    }
+
+    #[test]
+    fn generated_workload_is_restricted_and_selectors_match() {
+        let c = test_cluster();
+        let site = Uuid::new_v4();
+        let objects = manifests(&c, c.tenant_id, site, "site.example", &deployment(&c)).unwrap();
+        let deployment = &objects[0].1;
+        let service = &objects[1].1;
+        assert_eq!(
+            deployment["spec"]["selector"]["matchLabels"],
+            service["spec"]["selector"]
+        );
+        assert_eq!(
+            deployment["spec"]["template"]["metadata"]["labels"],
+            service["spec"]["selector"]
+        );
+        let security = &deployment["spec"]["template"]["spec"]["containers"][0]["securityContext"];
+        assert_eq!(security["allowPrivilegeEscalation"], false);
+        assert_eq!(security["readOnlyRootFilesystem"], true);
+        assert_eq!(security["capabilities"]["drop"], json!(["ALL"]));
     }
 }
