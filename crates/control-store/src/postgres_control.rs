@@ -138,6 +138,56 @@ impl PostgresControlStore {
         }
         Ok(())
     }
+    /// Read a resource only within the specified tenant.
+    pub fn get_tenant_resource(&mut self, tenant: Uuid, id: Uuid) -> Result<ResourceRecord> {
+        let mut tx = self.client.transaction()?;
+        Self::active(&mut tx, self.source)?;
+        let row = tx
+            .query_opt(
+                "SELECT resource_id,tenant_id,ownership_mode,revision,desired_state,observed_state
+             FROM fp_control_resources WHERE source_id=$1 AND tenant_id=$2 AND resource_id=$3",
+                &[&self.source, &tenant, &id],
+            )?
+            .ok_or(StoreError::NotFound(id))?;
+        let record = resource_row(row)?;
+        tx.commit()?;
+        Ok(record)
+    }
+
+    /// Compare and update the desired state under a tenant-scoped row lock.
+    pub fn update_tenant_desired_state(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        expected: u64,
+        desired: Value,
+    ) -> Result<u64> {
+        let mut tx = self.client.transaction()?;
+        Self::active(&mut tx, self.source)?;
+        let row = tx
+            .query_opt(
+                "SELECT revision FROM fp_control_resources
+             WHERE source_id=$1 AND tenant_id=$2 AND resource_id=$3 FOR UPDATE",
+                &[&self.source, &tenant, &id],
+            )?
+            .ok_or(StoreError::NotFound(id))?;
+        let revision: i64 = row.try_get(0)?;
+        let actual = u64::try_from(revision).map_err(|_| invalid("invalid resource revision"))?;
+        if actual != expected {
+            return Err(StoreError::Conflict { expected, actual }.into());
+        }
+        let next = revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("resource revision overflow"))?;
+        tx.execute(
+            "UPDATE fp_control_resources SET revision=$4,desired_state=$5
+             WHERE source_id=$1 AND tenant_id=$2 AND resource_id=$3",
+            &[&self.source, &tenant, &id, &next, &desired],
+        )?;
+        tx.commit()?;
+        Ok(next as u64)
+    }
+
     /// Acquire an expired lease. Each new acquisition advances the fencing token.
     /// Protected writes must check the token in the same transaction as the write.
     pub fn acquire_leader(
