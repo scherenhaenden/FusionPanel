@@ -7,7 +7,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use identity::{password::PasswordManager, session::Session, types::TenantId, SqliteIdentityStore};
+use identity::{
+    password::PasswordManager, session::Session, types::TenantId, SqliteIdentityStore, UserStatus,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -71,7 +73,9 @@ async fn login_handler(
         }
     };
 
-    if PasswordManager::verify_password(&payload.password, user.password_hash()).is_err() {
+    if PasswordManager::verify_password(&payload.password, user.password_hash()).is_err()
+        || user.status() != UserStatus::Active
+    {
         println!(
             "AUDIT EVENT: Failed password verification for username: {}",
             payload.username
@@ -81,7 +85,11 @@ async fn login_handler(
         });
     }
 
-    let role_bindings = store.get_user_role_bindings(user.id()).unwrap_or_default();
+    let role_bindings = store
+        .get_user_role_bindings(user.id())
+        .map_err(|_| ErrorResponse {
+            error: "Internal error reading roles".into(),
+        })?;
     let tenant_id = role_bindings
         .iter()
         .find_map(|b| match &b.scope {
@@ -97,6 +105,12 @@ async fn login_handler(
     let session = Session::new(user.id(), tenant_id, 86400, 3600).map_err(|_| ErrorResponse {
         error: "Internal error creating session".into(),
     })?;
+
+    if store.is_revoked(&session).unwrap_or(true) {
+        return Err(ErrorResponse {
+            error: "Invalid credentials".into(),
+        });
+    }
 
     if store.save_session(&session).is_err() {
         return Err(ErrorResponse {
@@ -137,12 +151,11 @@ async fn refresh_handler(
 
     let store = state.store.lock().await;
 
-    let now = chrono::Utc::now();
-    if store.update_session_touch(session_id, now).is_err() {
-        return Err(ErrorResponse {
+    store
+        .authenticate_session(session_id, chrono::Utc::now())
+        .map_err(|_| ErrorResponse {
             error: "Session expired or revoked".into(),
-        });
-    }
+        })?;
 
     Ok(StatusCode::OK)
 }
@@ -156,7 +169,11 @@ async fn logout_handler(
     if let Some(session_id_str) = session_id_str {
         if let Ok(session_id) = session_id_str.parse() {
             let store = state.store.lock().await;
-            let _ = store.revoke_session(session_id, "User requested logout");
+            store
+                .revoke_session(session_id, "User requested logout")
+                .map_err(|_| ErrorResponse {
+                    error: "Could not revoke session".into(),
+                })?;
         }
     }
 
@@ -194,37 +211,17 @@ async fn me_handler(
     };
 
     let store = state.store.lock().await;
-    let mut session = store
-        .get_session(session_id)
+    let session = store
+        .authenticate_session(session_id, chrono::Utc::now())
         .map_err(|_| ErrorResponse {
-            error: "Internal error reading session".into(),
-        })?
-        .ok_or_else(|| ErrorResponse {
-            error: "Session not found".into(),
-        })?;
-
-    if store.is_revoked(&session).unwrap_or(true) {
-        return Err(ErrorResponse {
-            error: "Session revoked".into(),
-        });
-    }
-
-    let now = chrono::Utc::now();
-    if session.validate_and_touch(now).is_err() {
-        return Err(ErrorResponse {
-            error: "Session expired".into(),
-        });
-    }
-
-    if store.update_session_touch(session_id, now).is_err() {
-        return Err(ErrorResponse {
             error: "Session expired or revoked".into(),
-        });
-    }
+        })?;
 
     let bindings = store
         .get_user_role_bindings(session.user_id())
-        .unwrap_or_default();
+        .map_err(|_| ErrorResponse {
+            error: "Internal error reading roles".into(),
+        })?;
     let roles = bindings
         .into_iter()
         .map(|b| format!("{:?}", b.role.role_type))
