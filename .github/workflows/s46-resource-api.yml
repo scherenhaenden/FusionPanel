@@ -31,8 +31,6 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_TARGET_DIR: /tmp/fp-s46-api-${{ github.run_id }}
-      FP_S46_SERVICE_PORT: ${{ job.services.postgres.ports[5432] }}
-      FP_S46_SERVICE_PASSWORD: fixture-only-password
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +41,9 @@ jobs:
           df -h / /tmp
           test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 8388608
       - name: Build and exercise real API replicas
+        env:
+          FP_S46_SERVICE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FP_S46_SERVICE_PASSWORD: fixture-only-password
         run: |
           cargo build --locked -p fusionpanel-api -p fusionpanel-cli --bin fusionpanel-api --bin fusionpanel-control-replica
           python3 tests/qualification/sprint46/resource-api.py "$CARGO_TARGET_DIR/debug"
