@@ -293,6 +293,17 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
+        "transfer.stage" | "transfer.recover"
+    ) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "bad_request",
+                message: "Use the mobility staging API for transfer operations",
+            },
+        });
+    }
+    if matches!(
+        body.operation.as_str(),
         "site.apply" | "site.delete" | "tls.apply" | "tls.delete"
     ) {
         return Err(ErrorResponse {
