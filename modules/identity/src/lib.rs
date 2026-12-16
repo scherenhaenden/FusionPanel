@@ -2,6 +2,7 @@
 
 //! Identity and permissions module for FusionPanel (S08).
 
+pub mod backend;
 pub mod capabilities;
 pub mod error;
 pub mod password;
@@ -11,6 +12,7 @@ pub mod session;
 pub mod storage;
 pub mod types;
 
+pub use backend::IdentityBackend;
 pub use capabilities::{get_owned_capabilities, CapabilityInfo, CapabilityStatus};
 pub use error::IdentityError;
 pub use password::PasswordManager;

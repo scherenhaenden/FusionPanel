@@ -48,5 +48,12 @@ PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp_recov
 export FP_S46_IDENTITY_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_IDENTITY_RECOVERY_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp_recovery"
 export FP_S46_IDENTITY_PG_CA="$scratch/ca.der" FP_S46_IDENTITY_PG_WRONG_CA="$scratch/wrong.der"
-cargo test --locked -p identity --test postgres_identity_live -- --ignored --test-threads=1
-cargo test --locked -p identity --lib postgres_identity_recovers_after_fence -- --ignored --test-threads=1
+if [[ ${FP_S46_IDENTITY_API_TEST:-0} == 1 ]]; then
+  PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp_api
+  export FUSIONPANEL_IDENTITY_POSTGRES_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp_api"
+  export FUSIONPANEL_IDENTITY_POSTGRES_CA_DER="$scratch/ca.der"
+  cargo test --locked -p fusionpanel-api --bin fusionpanel-api postgres_identity_api_auth -- --ignored --test-threads=1
+else
+  cargo test --locked -p identity --test postgres_identity_live -- --ignored --test-threads=1
+  cargo test --locked -p identity --lib postgres_identity_recovers_after_fence -- --ignored --test-threads=1
+fi

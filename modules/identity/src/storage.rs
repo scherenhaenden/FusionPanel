@@ -24,6 +24,15 @@ impl SqliteIdentityStore {
         Ok(store)
     }
 
+    /// Detect a previous PostgreSQL cutover even if configuration was removed.
+    /// A partial or damaged fence also prevents selecting SQLite for writes.
+    pub fn has_postgres_fence(&self) -> Result<bool, IdentityError> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_fp_identity_fence' OR substr(name,1,13)='_fp_identity_')",
+            [], |row| row.get(0),
+        ).map_err(|_| IdentityError::Storage { message: "Cannot inspect identity fence".into() })
+    }
+
     /// Creates an in-memory SQLite database for ephemeral testing.
     pub fn in_memory() -> Result<Self, IdentityError> {
         let conn = Connection::open_in_memory().map_err(|e| IdentityError::Storage {
