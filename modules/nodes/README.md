@@ -62,7 +62,7 @@ FUSIONPANEL_NODES_E2E_DRIVER=/absolute/path/to/driver \
 
 The driver receives `FUSIONPANEL_NODES_TEST_SCENARIO=enroll-two-revoke-one-reject-requests` and must print `RESULT=PASS;scenario=enroll-two-revoke-one-reject-requests` only after asserting the actual user-visible and service-side outcomes.
 
-Without those drivers, the respective test exits non-zero with `RESULT=BLOCKED` and names the missing driver and runtime requirement. The lanes currently remain BLOCKED: this package has no integrated node agent, authenticated API, signed transport fixture, or disposable two-node runtime. A blocked result is not a pass. A passing driver run still needs recorded commit, service/tool versions, fixture identity, sanitized evidence, exit status, and cleanup results before the capability ledger can advance.
+Without those drivers, the respective test exits non-zero with `RESULT=BLOCKED`. The hosted Sprint 50 workflow supplies a real API fixture and signed-heartbeat driver. Set `FUSIONPANEL_NODES_API_BINARY` to the absolute API executable path for that driver. The integrated worker signs heartbeats, and the API checks the node credential, timestamp and persisted one-use nonce. Other node API operations retain bearer authentication. General signed RPC and signed job operations remain unqualified. A passing heartbeat fixture does not establish those capabilities. Record the exact commit, tool versions and cleanup evidence before advancing the capability ledger.
 
 ## Unsupported behavior
 

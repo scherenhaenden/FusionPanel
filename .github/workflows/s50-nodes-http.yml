@@ -4,7 +4,12 @@ on:
   pull_request:
     branches: [sprint-50]
     paths:
-      - 'tests/qualification/sprint50/nodes_http.py'
+      - 'tests/qualification/sprint50/**'
+      - 'modules/nodes/tests/common/blocked_driver.rs'
+      - 'crates/agent-protocol/src/node_auth.rs'
+      - 'crates/api/src/node_jobs.rs'
+      - 'crates/control-store/src/lib.rs'
+      - 'crates/agent/src/worker.rs'
       - '.github/workflows/s50-nodes-http.yml'
 permissions:
   contents: read
@@ -16,9 +21,10 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'test/s50-nodes-http')
+       (github.event.pull_request.head.ref == 'test/s50-nodes-http' ||
+        github.event.pull_request.head.ref == 'feat/s50-signed-node-heartbeat'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
@@ -41,6 +47,24 @@ jobs:
         run: cargo build --locked -p fusionpanel-api
       - name: Exercise loopback node identity and revocation
         run: python3 tests/qualification/sprint50/nodes_http.py "$CARGO_TARGET_DIR/debug/fusionpanel-api"
+      - name: Build real node worker
+        run: cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Exercise signed heartbeat from the real worker
+        run: |
+          FUSIONPANEL_NODES_AGENT_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-agent" \
+            python3 tests/qualification/sprint50/nodes_http.py "$CARGO_TARGET_DIR/debug/fusionpanel-api"
+      - name: Test nonce persistence and revocation
+        run: cargo test --locked -p fusionpanel-control-store --lib signed_heartbeat_nonce_is_single_use_and_revocation_is_atomic
+      - name: Test heartbeat signature bindings
+        run: cargo test --locked -p fusionpanel-agent-protocol --lib node_auth
+      - name: Exercise standalone signed transport and revocation gates
+        env:
+          FUSIONPANEL_NODES_INTEGRATION_DRIVER: ${{ github.workspace }}/tests/qualification/sprint50/nodes_signed_driver.py
+          FUSIONPANEL_NODES_E2E_DRIVER: ${{ github.workspace }}/tests/qualification/sprint50/nodes_signed_driver.py
+        run: |
+          set -euo pipefail
+          export FUSIONPANEL_NODES_API_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-api"
+          cargo test --locked --manifest-path modules/nodes/Cargo.toml --test integration --test e2e -- --nocapture
       - name: Remove only this run's build directory
         if: always()
         run: |

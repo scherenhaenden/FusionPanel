@@ -1074,6 +1074,20 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 20)?;
         }
 
+        if user_version < 21 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS node_heartbeat_nonces (
+                    node_id TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (node_id, nonce)
+                );
+                CREATE INDEX IF NOT EXISTS idx_node_heartbeat_nonce_expiry
+                ON node_heartbeat_nonces (expires_at);",
+            )?;
+            tx.pragma_update(None, "user_version", 21)?;
+        }
+
         tx.commit()?;
         Ok(())
     }
@@ -1204,6 +1218,53 @@ impl ControlStore {
             [node_id.to_string()],
             |row| row.get(0),
         )?)
+    }
+
+    /// Atomically checks the current credential and consumes a signed heartbeat nonce.
+    /// The caller verifies the HMAC before invoking this method.
+    pub fn accept_signed_heartbeat(
+        &mut self,
+        node_id: Uuid,
+        token_hash: &str,
+        nonce: Uuid,
+        now_seconds: i64,
+        now: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM node_heartbeat_nonces WHERE expires_at < ?1",
+            [now_seconds],
+        )?;
+        let count: u32 = tx.query_row(
+            "SELECT COUNT(*) FROM node_heartbeat_nonces WHERE node_id = ?1",
+            [node_id.to_string()],
+            |row| row.get(0),
+        )?;
+        if count >= 256 {
+            return Ok(false);
+        }
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO node_heartbeat_nonces (node_id, nonce, expires_at)
+             SELECT node_id, ?3, ?4 FROM nodes
+             WHERE node_id = ?1 AND token_hash = ?2 AND revoked = 0",
+            params![
+                node_id.to_string(),
+                token_hash,
+                nonce.to_string(),
+                now_seconds.saturating_add(120)
+            ],
+        )?;
+        if inserted != 1 {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE nodes SET last_heartbeat = ?2 WHERE node_id = ?1 AND revoked = 0",
+            params![node_id.to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn touch_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
@@ -1560,6 +1621,24 @@ impl ControlStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signed_heartbeat_nonce_is_single_use_and_revocation_is_atomic() {
+        let directory = TempDir::new();
+        let path = directory.path().join("signed.db");
+        let node = uuid::Uuid::new_v4();
+        let nonce = uuid::Uuid::new_v4();
+        {
+            let mut store = super::ControlStore::new(&path).unwrap();
+            store.register_node(node, "signed-test", "hash", "2026-01-01T00:00:00Z").unwrap();
+            assert!(store.accept_signed_heartbeat(node, "hash", nonce, 1000, "now").unwrap());
+        }
+        let mut store = super::ControlStore::new(&path).unwrap();
+        assert!(!store.accept_signed_heartbeat(node, "hash", nonce, 1001, "now").unwrap());
+        assert!(!store.accept_signed_heartbeat(node, "wrong", uuid::Uuid::new_v4(), 1001, "now").unwrap());
+        store.revoke_node(node, "now").unwrap();
+        assert!(!store.accept_signed_heartbeat(node, "hash", uuid::Uuid::new_v4(), 1002, "now").unwrap());
+    }
+
     use super::*;
     use serde_json::json;
     use std::fs;
@@ -1788,7 +1867,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 20);
+            assert_eq!(user_version, 21);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1848,7 +1927,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 20);
+        assert_eq!(user_version, 21);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
