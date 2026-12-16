@@ -1,0 +1,62 @@
+name: Sprint 42 local Restic acceptance
+
+on:
+  pull_request:
+    branches: [sprint-42]
+    paths:
+      - 'crates/agent/src/restic_driver.rs'
+      - 'crates/agent/src/restic_driver/**'
+      - 'crates/agent/src/host_services.rs'
+      - '.github/workflows/s42-restic-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s42-restic-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  local-restic:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s42-restic-acceptance')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: /tmp/s42-restic-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check disposable build space
+        run: |
+          set -euo pipefail
+          df -h / /tmp "$RUNNER_TEMP"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          test "$available" -ge 10485760
+      - name: Extract Ubuntu Restic package without installation
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          mkdir -m 700 "$RUNNER_TEMP/s42-restic-package"
+          cd "$RUNNER_TEMP/s42-restic-package"
+          apt-get download restic
+          files=(restic_*.deb)
+          test "${#files[@]}" -eq 1
+          dpkg-deb -x "${files[0]}" extracted
+          extracted/usr/bin/restic version
+          echo "FP_TEST_RESTIC=$PWD/extracted/usr/bin/restic" >> "$GITHUB_ENV"
+      - name: Test actual local backup and isolated restore
+        run: >-
+          timeout 24m cargo test --locked --manifest-path crates/agent/Cargo.toml
+          --lib restic_driver::live_tests::local_restic_backup_restore_and_tenant_isolation
+          -- --ignored --exact --test-threads=1
+      - name: Remove only fixture artifacts
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/s42-restic-package" "$CARGO_TARGET_DIR"
+          df -h "$RUNNER_TEMP"
