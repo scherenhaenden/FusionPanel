@@ -192,7 +192,9 @@ async fn delete_reseller(
         .reseller_has_children(tenant_id, id)
         .map_err(|_| node_jobs::internal_error())?
     {
-        return Err(conflict("Cannot delete reseller with active child resellers"));
+        return Err(conflict(
+            "Cannot delete reseller with active child resellers",
+        ));
     }
     let deleted = store
         .delete_reseller(tenant_id, id)
@@ -319,7 +321,9 @@ async fn update_whitelabel(
         return Err(bad_request("brand_name is required"));
     }
     if !is_valid_hex_color(req.primary_color.trim()) {
-        return Err(bad_request("primary_color must be a valid hex color (#RGB or #RRGGBB)"));
+        return Err(bad_request(
+            "primary_color must be a valid hex color (#RGB or #RRGGBB)",
+        ));
     }
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -416,7 +420,12 @@ struct ExecSshCommandRequest {
     command: String,
 }
 
-fn simulate_jailed_output(cmd: &str, jail_root: &str, target_user: &str, target_host: &str) -> String {
+fn simulate_jailed_output(
+    cmd: &str,
+    jail_root: &str,
+    target_user: &str,
+    target_host: &str,
+) -> String {
     let parts: Vec<&str> = cmd.split_whitespace().collect();
     match parts.first().copied().unwrap_or("") {
         "pwd" => jail_root.to_string(),
@@ -1166,7 +1175,12 @@ mod tests {
         assert!(exec_ok["output"].as_str().unwrap().contains("load average"));
 
         // Dangerous/chaining commands must be blocked and audited
-        for bad_cmd in ["rm -rf /", "ls; cat /etc/passwd", "bash -c id", "cat ../../etc/shadow"] {
+        for bad_cmd in [
+            "rm -rf /",
+            "ls; cat /etc/passwd",
+            "bash -c id",
+            "cat ../../etc/shadow",
+        ] {
             let (s, _) = call(
                 &router,
                 "POST",
