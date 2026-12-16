@@ -19,7 +19,7 @@ let child;
 let log;
 try {
   const boot = JSON.parse(execFileSync(cli, ['--json', 'bootstrap', 'operator', '--database-url', db,
-    '--username', 'fixture-admin', '--password', randomBytes(24).toString('hex')], { encoding: 'utf8' }));
+    '--username', 'fixture-admin'], { encoding: 'utf8' }));
   const probe = createServer();
   await new Promise((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
   const port = probe.address().port;
@@ -49,8 +49,9 @@ try {
   const body = JSON.stringify({ after: '0123456789abcdef0123456789abcdef01234567',
     ref: 'refs/heads/main', pr_number: 42, create_preview: true });
   const url = base + '/v1/cicd/webhooks/' + target.id;
-  const post = signature => fetch(url, { method: 'POST', body,
-    headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature } });
+  const traceparent = '00-12345678901234567890123456789012-1234567890123456-01';
+  const post = (signature, trace = traceparent) => fetch(url, { method: 'POST', body,
+    headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature, traceparent: trace } });
   const signature = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
   assert.equal((await post('sha256=' + '0'.repeat(64))).status, 401);
   assert.equal((await post(signature)).status, 409);
@@ -59,11 +60,12 @@ try {
   const node = await registration.json();
   assert.equal((await send('/v1/nodes/' + node.node_id + '/tenant', { tenant_id: boot.tenant_id })).status, 200);
   assert.equal((await send('/v1/cicd/targets/' + target.id + '/webhook-binding', { node_id: node.node_id })).status, 200);
+  assert.equal((await post(signature, 'invalid')).status, 400);
   const signed = await post(signature);
   assert.equal(signed.status, 202);
   const result = await signed.json();
   assert.equal(result.execution_mode, 'host');
-  const duplicate = await post(signature);
+  const duplicate = await post(signature, '00-abcdefabcdefabcdefabcdefabcdefab-abcdefabcdefabcd-01');
   assert.equal(duplicate.status, 200);
   assert.equal((await duplicate.json()).job_id, result.job_id);
   const status = await fetch(base + '/v1/cicd/targets/' + target.id + '/executions/' + result.job_id, { headers: admin });
@@ -73,6 +75,7 @@ try {
   const job = (await claim.json()).job;
   assert.equal(job.id, result.job_id);
   assert.equal(job.payload.payload.action.kind, 'build_preview');
+  assert.equal(job.payload.payload.traceparent, traceparent);
   assert.equal(job.payload.payload.action.preview_id, result.request_id);
   // A node reports failure, so no preview may be created. This is a control-plane
   // boundary test and does not qualify the external builder or a running preview.

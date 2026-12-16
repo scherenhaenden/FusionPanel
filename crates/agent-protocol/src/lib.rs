@@ -106,6 +106,9 @@ pub struct BuildHostPayload {
     pub node_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_system: Option<String>,
+    /// Optional W3C context forwarded from the authenticated dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traceparent: Option<String>,
     pub action: BuildHostAction,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -119,8 +122,30 @@ pub enum BuildHostAction {
     ComposeWake,
     GpuProbe,
 }
+fn valid_traceparent(s: &str) -> bool {
+    let parts: Vec<_> = s.split('-').collect();
+    let hex = |v: &str, n: usize| {
+        v.len() == n
+            && v.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    parts.len() == 4
+        && parts[0] == "00"
+        && hex(parts[1], 32)
+        && hex(parts[2], 16)
+        && hex(parts[3], 2)
+        && parts[1].bytes().any(|b| b != b'0')
+        && parts[2].bytes().any(|b| b != b'0')
+}
 impl BuildHostPayload {
     pub fn validate(&self) -> Result<(), ValidationError> {
+        if self
+            .traceparent
+            .as_ref()
+            .is_some_and(|s| !valid_traceparent(s))
+        {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
         if self
             .build_system
             .as_deref()
@@ -3610,6 +3635,7 @@ mod build_host_validation_tests {
             project_id: Uuid::new_v4(),
             node_id: Uuid::new_v4(),
             build_system: None,
+            traceparent: None,
             action: BuildHostAction::Build {
                 revision: "a".repeat(40),
             },
