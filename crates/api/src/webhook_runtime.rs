@@ -307,7 +307,7 @@ pub(super) async fn record_completion(
     let Operation::BuildHost(payload) = request.operation else {
         return Ok(());
     };
-    let mut store = state.control_store.lock().await;
+    let store = state.control_store.lock().await;
     let resource = match store.get_tenant_resource(payload.tenant_id, request.request_id) {
         Ok(r) if r.desired_state["kind"] == "webhook_intent" => r,
         Ok(_) | Err(StoreError::NotFound(_)) => return Ok(()),
