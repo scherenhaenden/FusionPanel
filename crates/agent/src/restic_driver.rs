@@ -3,7 +3,8 @@
 //! Restic repository operations. Repositories must already be initialized.
 //! Credentials are supplied by the caller and never included in command errors.
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -60,10 +61,49 @@ fn remote_path(value: &str) -> bool {
             .split('/')
             .all(|part| part.is_empty() || component(part))
 }
+fn https_endpoint(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let authority = parts.next().unwrap_or("");
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    component(host)
+        && !host.contains("..")
+        && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n != 0))
+        && parts.all(component)
+}
+
+fn site_path(path: &Path) -> bool {
+    let base = Path::new("/srv/fusionpanel/sites");
+    path.strip_prefix(base).is_ok_and(|relative| {
+        let mut components = relative.components();
+        matches!(components.next(), Some(Component::Normal(_)))
+            && components.all(|c| matches!(c, Component::Normal(_)))
+    }) && !path.as_os_str().is_empty()
+}
+
+fn protected_directory(path: &Path) -> bool {
+    path.is_absolute()
+        && std::fs::canonicalize(path).is_ok_and(|p| p == path)
+        && path.is_dir()
+        && path.ancestors().all(|p| {
+            std::fs::symlink_metadata(p)
+                .is_ok_and(|m| m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0)
+        })
+}
+
+fn destination_absent(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 impl Repository {
     fn location(&self) -> Result<String, String> {
         match self {
-            Self::Local(path) if path.is_absolute() && path.to_str().is_some() => {
+            Self::Local(path) if protected_directory(path) && path.to_str().is_some() => {
                 Ok(path.to_string_lossy().into_owned())
             }
             Self::Sftp { user, host, path }
@@ -84,11 +124,7 @@ impl Repository {
                 endpoint,
                 bucket,
                 path,
-            } if component(bucket)
-                && remote_path(path)
-                && endpoint.starts_with("https://")
-                && endpoint[8..].split('/').all(component) =>
-            {
+            } if component(bucket) && remote_path(path) && https_endpoint(endpoint) => {
                 Ok(format!("s3:{endpoint}/{bucket}/{path}"))
             }
             _ => Err("invalid Restic repository location".into()),
@@ -126,6 +162,7 @@ impl Restic {
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("RESTIC_PASSWORD", &self.credentials.password)
+            .arg("--no-cache")
             .arg("--repo")
             .arg(location)
             .args(args)
@@ -148,6 +185,11 @@ impl Restic {
             if let Some(value) = value {
                 command.env(key, value);
             }
+        }
+        // SSH uses the account's configured home. Supply HOME only when
+        // the root-managed directory is protected.
+        if protected_directory(Path::new("/root")) {
+            command.env("HOME", "/root");
         }
         if let Some(path) = &self.credentials.google_credentials_file {
             command.env("GOOGLE_APPLICATION_CREDENTIALS", path);
@@ -187,8 +229,17 @@ impl Restic {
 
     /// Back up a directory and verify the resulting snapshot exists.
     pub async fn backup(&self, source: &Path, tag: &str) -> Result<Snapshot, String> {
-        if !source.is_absolute() || !source.is_dir() || !component(tag) {
+        if !site_path(source)
+            || !source.is_dir()
+            || !std::fs::canonicalize(source).is_ok_and(|p| p == source)
+            || !component(tag)
+        {
             return Err("invalid backup source or tag".into());
+        }
+        if let Repository::Local(repository) = &self.repository {
+            if source.starts_with(repository) || repository.starts_with(source) {
+                return Err("local repository must be separate from backup source".into());
+            }
         }
         let source = source.to_str().ok_or("non-UTF8 backup source")?;
         let output = self
@@ -214,20 +265,61 @@ impl Restic {
         Ok(Snapshot { id })
     }
 
-    /// Restore into a new independent directory. Existing destinations are
-    /// rejected. The caller must own the destination parent exclusively.
-    pub async fn restore_staged(&self, id: &str, destination: &Path) -> Result<(), String> {
-        if !snapshot_id(id) || !destination.is_absolute() || destination.exists() {
-            return Err("invalid snapshot or restore destination already exists".into());
-        }
+    /// Restore a tagged snapshot into a new independent directory. The caller
+    /// supplies the authorized tenant/site tag from trusted inventory.
+    pub async fn restore_staged(
+        &self,
+        id: &str,
+        expected_tag: &str,
+        destination: &Path,
+    ) -> Result<(), String> {
         let parent = destination.parent().ok_or("missing destination parent")?;
+        if !snapshot_id(id)
+            || !component(expected_tag)
+            || !protected_directory(parent)
+            || !destination_absent(destination)
+            || destination.file_name().is_none()
+            || destination.starts_with("/srv/fusionpanel/sites")
+        {
+            return Err("invalid snapshot, tag, or protected restore destination".into());
+        }
+        if let Repository::Local(repository) = &self.repository {
+            if destination.starts_with(repository) || repository.starts_with(destination) {
+                return Err("restore destination must be separate from repository".into());
+            }
+        }
+        let output = self.run(&["snapshots", "--json", id]).await?;
+        let snapshots: Value =
+            serde_json::from_slice(&output).map_err(|_| "invalid snapshots response")?;
+        let snapshot = snapshots
+            .as_array()
+            .and_then(|a| {
+                a.iter().find(|s| {
+                    s["id"].as_str() == Some(id)
+                        && s["tags"].as_array().is_some_and(|tags| {
+                            tags.iter().any(|tag| tag.as_str() == Some(expected_tag))
+                        })
+                })
+            })
+            .ok_or("snapshot missing or not authorized for this tag")?;
+        let paths = snapshot["paths"]
+            .as_array()
+            .ok_or("snapshot paths missing")?;
+        if paths.len() != 1 {
+            return Err("expected exactly one snapshot source".into());
+        }
+        let source = paths[0].as_str().ok_or("invalid snapshot source")?;
+        if !site_path(Path::new(source)) || !source.split('/').skip(1).all(component) {
+            return Err("snapshot source is outside the site inventory".into());
+        }
+        let selection = format!("{id}:{source}");
         let stage =
             tempfile::TempDir::new_in(parent).map_err(|e| format!("create restore stage: {e}"))?;
         let tree = stage.path().join("tree");
         let target = tree.to_str().ok_or("non-UTF8 restore path")?;
-        self.run(&["restore", "--verify", "--target", target, id])
+        self.run(&["restore", "--verify", "--target", target, &selection])
             .await?;
-        if !tree.is_dir() || destination.exists() {
+        if !tree.is_dir() || !destination_absent(destination) {
             return Err("restore stage missing or destination already exists".into());
         }
         std::fs::rename(&tree, destination).map_err(|e| format!("publish restore stage: {e}"))?;
@@ -260,6 +352,11 @@ mod tests {
         }
         .location()
         .is_err());
+        assert!(https_endpoint("https://storage.example:9000"));
+        assert!(!https_endpoint("https://user@storage.example"));
+        assert!(!site_path(Path::new("/")));
+        assert!(!site_path(Path::new("/srv/fusionpanel/sites/../other")));
+        assert!(site_path(Path::new("/srv/fusionpanel/sites/example.test")));
         assert!(snapshot_id(&"a".repeat(64)));
         assert!(!snapshot_id("latest"));
     }
