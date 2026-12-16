@@ -41,6 +41,7 @@ pub(super) fn routes() -> Router<AppState> {
             get(list_transfers).post(execute_transfer),
         )
         .route("/v1/mobility/staging/{site_id}", post(stage_workload))
+        .route("/v1/mobility/relay/{site_id}", post(relay_workload))
         .route("/v1/mobility/atomic-provision", post(atomic_provision))
         .route("/v1/mobility/transactions", get(list_transactions))
 }
@@ -164,6 +165,23 @@ struct StageWorkloadRequest {
     recovery_id: Option<Uuid>,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum RelayPhase {
+    Export,
+    Import,
+    Recover,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RelayWorkloadRequest {
+    transfer_id: Uuid,
+    target_node_id: Uuid,
+    phase: RelayPhase,
+    export_job_id: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExecuteTransferRequest {
@@ -271,6 +289,122 @@ async fn list_transfers(
         .list_workload_transfers(context.tenant_id.to_uuid())
         .map_err(map_store_err)?;
     Ok(Json(json!({ "transfers": transfers })))
+}
+
+/// Relay snapshots through operator-configured storage. The source export must
+/// finish before an import or recovery can be queued on the target.
+async fn relay_workload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(site_id): Path<Uuid>,
+    Json(body): Json<RelayWorkloadRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    let tenant = context.tenant_id.to_uuid();
+    let source = {
+        let store = state.control_store.lock().await;
+        store
+            .get_website_for_tenant(site_id, tenant)
+            .map_err(map_store_err)?;
+        let placement = store
+            .get_workload_placement_by_site(site_id, tenant)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Site placement not found"))?;
+        let nodes = store.list_nodes().map_err(map_store_err)?;
+        for node in [placement.node_id, body.target_node_id] {
+            if store.get_node_tenant(node).map_err(map_store_err)? != Some(Some(tenant))
+                || !nodes
+                    .iter()
+                    .any(|n| n.node_id == node && n.eligible && !n.revoked)
+            {
+                return Err(not_found("Node not available to tenant"));
+            }
+        }
+        placement.node_id
+    };
+    let payload = TransferStagePayload {
+        transfer_id: body.transfer_id,
+        tenant_id: tenant,
+        site_id,
+        source_node_id: source,
+        target_node_id: body.target_node_id,
+    };
+    payload
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    let (operation, phase, target) = match body.phase {
+        RelayPhase::Export => {
+            if body.export_job_id.is_some() {
+                return Err(bad_request("Export cannot reference a job"));
+            }
+            (
+                Operation::TransferRelayExport(payload.clone()),
+                "export",
+                source,
+            )
+        }
+        RelayPhase::Import | RelayPhase::Recover => {
+            let export_id = body
+                .export_job_id
+                .as_deref()
+                .ok_or_else(|| bad_request("Export job required"))?;
+            let jobs = state.jobs_store.lock().await;
+            let job = jobs.get(export_id).map_err(node_jobs::map_job_error)?;
+            let target = jobs
+                .get_target_node(&job.id)
+                .map_err(node_jobs::map_job_error)?;
+            let request: Request =
+                serde_json::from_value(job.payload).map_err(|_| conflict("Invalid export job"))?;
+            if job.kind != "agent_operation"
+                || job.state != fusionpanel_jobs::JobState::Succeeded
+                || target.as_deref() != Some(source.to_string().as_str())
+                || !matches!(request.operation, Operation::TransferRelayExport(ref p) if p == &payload)
+            {
+                return Err(conflict("Export job does not match the completed transfer"));
+            }
+            match body.phase {
+                RelayPhase::Import => (
+                    Operation::TransferRelayImport(payload.clone()),
+                    "import",
+                    body.target_node_id,
+                ),
+                _ => (
+                    Operation::TransferRelayRecover(payload.clone()),
+                    "recover",
+                    body.target_node_id,
+                ),
+            }
+        }
+    };
+    let request = Request {
+        version: 1,
+        request_id: Uuid::new_v4(),
+        operation,
+    };
+    request
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    let value = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
+    let fingerprint = json!({"phase":phase,"identity":payload});
+    let key = format!("relay:{tenant}:{site_id}:{}:{phase}", body.transfer_id);
+    let (job_id, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent(
+            "agent_operation",
+            &value,
+            &key,
+            &fingerprint,
+            &target.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"transfer_id":body.transfer_id,
+        "job_id":job_id,"phase":phase,"cutover":false})),
+    ))
 }
 
 /// Stage a content-only snapshot. This never changes placement or activates
@@ -752,6 +886,77 @@ mod tests {
         assert_eq!(placements["placements"].as_array().unwrap().len(), 1);
         assert_eq!(placements["placements"][0]["node_id"], source);
     }
+    #[tokio::test]
+    async fn relay_requires_owned_nodes_and_matching_completed_export() {
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let admin = session(&state, tenant, Role::tenant_admin()).await;
+        let foreign = session(&state, Uuid::new_v4(), Role::tenant_admin()).await;
+        let router = app(state.clone());
+        let source = register_node(&router, "relay-source").await;
+        let target = register_node(&router, "relay-target").await;
+        {
+            let store = state.control_store.lock().await;
+            assert!(store
+                .assign_unowned_node_tenant(source.parse().unwrap(), tenant)
+                .unwrap());
+            assert!(store
+                .assign_unowned_node_tenant(target.parse().unwrap(), tenant)
+                .unwrap());
+        }
+        let (status, provision) = call(
+            &router,
+            "POST",
+            "/v1/mobility/atomic-provision",
+            Some(&admin),
+            Some(json!({"domain":"relay.example.test","node_id":source,
+            "db_engine":"postgresql","db_name":"relay_db","db_user":"relay_usr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let site = provision["site"]["id"].as_str().unwrap();
+        let path = format!("/v1/mobility/relay/{site}");
+        let transfer = Uuid::new_v4();
+        let export = json!({"transfer_id":transfer,"target_node_id":target,"phase":"export"});
+        let (status, _) = call(&router, "POST", &path, Some(&foreign), Some(export.clone())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, first) =
+            call(&router, "POST", &path, Some(&admin), Some(export.clone())).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let (status, replay) = call(&router, "POST", &path, Some(&admin), Some(export)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(first["job_id"], replay["job_id"]);
+        let job = first["job_id"].as_str().unwrap().to_string();
+        let import = json!({"transfer_id":transfer,"target_node_id":target,"phase":"import","export_job_id":job});
+        let (status, _) = call(&router, "POST", &path, Some(&admin), Some(import.clone())).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        {
+            let mut jobs = state.jobs_store.lock().await;
+            assert_eq!(
+                jobs.get_target_node(&job).unwrap().as_deref(),
+                Some(source.as_str())
+            );
+            jobs.transition(&job, fusionpanel_jobs::JobState::Running, None)
+                .unwrap();
+            jobs.transition(&job, fusionpanel_jobs::JobState::Succeeded, None)
+                .unwrap();
+        }
+        let mut wrong = import.clone();
+        wrong["transfer_id"] = json!(Uuid::new_v4());
+        let (status, _) = call(&router, "POST", &path, Some(&admin), Some(wrong)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, result) = call(&router, "POST", &path, Some(&admin), Some(import)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(result["cutover"], false);
+        let jobs = state.jobs_store.lock().await;
+        assert_eq!(
+            jobs.get_target_node(result["job_id"].as_str().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some(target.as_str())
+        );
+    }
+
     #[tokio::test]
     async fn staging_is_tenant_scoped_targeted_and_idempotent() {
         let state = test_state();

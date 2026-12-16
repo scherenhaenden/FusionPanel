@@ -90,6 +90,12 @@ pub enum Operation {
     TransferStage(TransferStagePayload),
     #[serde(rename = "transfer.recover")]
     TransferRecover(TransferStagePayload),
+    #[serde(rename = "transfer.relay.export")]
+    TransferRelayExport(TransferStagePayload),
+    #[serde(rename = "transfer.relay.import")]
+    TransferRelayImport(TransferStagePayload),
+    #[serde(rename = "transfer.relay.recover")]
+    TransferRelayRecover(TransferStagePayload),
     #[serde(rename = "migration.stage")]
     MigrationStage(MigrationStagePayload),
     #[serde(rename = "migration.cutover")]
@@ -1278,9 +1284,11 @@ impl Request {
             Operation::SecurityPolicyApply(payload) => payload.validate(),
             Operation::SecurityPolicyRollback(payload) => payload.validate(),
             Operation::SecretRotate(payload) => payload.validate(),
-            Operation::TransferStage(payload) | Operation::TransferRecover(payload) => {
-                payload.validate()
-            }
+            Operation::TransferStage(payload)
+            | Operation::TransferRecover(payload)
+            | Operation::TransferRelayExport(payload)
+            | Operation::TransferRelayImport(payload)
+            | Operation::TransferRelayRecover(payload) => payload.validate(),
             Operation::MigrationStage(payload) => payload.validate(),
             Operation::MigrationCutover(payload) => payload.validate(),
             Operation::MigrationRollback(payload) => payload.validate(),

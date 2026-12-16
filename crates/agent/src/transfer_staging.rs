@@ -62,6 +62,8 @@ pub struct StagedSnapshot {
 
 type Result<T> = std::result::Result<T, String>;
 
+pub mod relay;
+
 fn protected(path: &Path, owner: u32) -> Result<()> {
     if !path.is_absolute() || fs::canonicalize(path).map_err(|e| e.to_string())? != path {
         return Err("path must be absolute and canonical".into());

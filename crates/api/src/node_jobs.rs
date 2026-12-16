@@ -293,7 +293,11 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
-        "transfer.stage" | "transfer.recover"
+        "transfer.stage"
+            | "transfer.recover"
+            | "transfer.relay.export"
+            | "transfer.relay.import"
+            | "transfer.relay.recover"
     ) {
         return Err(ErrorResponse {
             error: ErrorDetail {
