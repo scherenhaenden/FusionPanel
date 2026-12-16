@@ -191,11 +191,7 @@ pub fn parse_traceparent(raw: &str) -> Option<(String, String, String)> {
     if trace_id.bytes().all(|b| b == b'0') || span_id.bytes().all(|b| b == b'0') {
         return None;
     }
-    Some((
-        trace_id.to_string(),
-        span_id.to_string(),
-        flags.to_string(),
-    ))
+    Some((trace_id.to_string(), span_id.to_string(), flags.to_string()))
 }
 
 pub fn new_trace_id() -> String {
@@ -239,8 +235,7 @@ fn map_otel_span(r: &rusqlite::Row<'_>) -> rusqlite::Result<OtelSpanRecord> {
     let id_raw: String = r.get(0)?;
     let job_id_raw: Option<String> = r.get(10)?;
     let attrs_raw: String = r.get(11)?;
-    let attributes: BTreeMap<String, String> =
-        serde_json::from_str(&attrs_raw).unwrap_or_default();
+    let attributes: BTreeMap<String, String> = serde_json::from_str(&attrs_raw).unwrap_or_default();
     Ok(OtelSpanRecord {
         id: parse_uuid_str(&id_raw)?,
         trace_id: r.get(1)?,
@@ -916,7 +911,10 @@ mod tests {
             .unwrap();
         assert!(view.enabled);
         assert!(view.scrape_token_configured);
-        assert_eq!(view.scrape_token_redacted.as_deref(), Some("***redacted***"));
+        assert_eq!(
+            view.scrape_token_redacted.as_deref(),
+            Some("***redacted***")
+        );
 
         let auth = store.get_prometheus_federation_auth().unwrap();
         assert_eq!(
@@ -936,14 +934,19 @@ mod tests {
                     sample_rate: 0.5,
                     enabled: true,
                     service_name: Some("fp-api".to_string()),
-                    headers: BTreeMap::from([("Authorization".to_string(), "Bearer secret".to_string())]),
+                    headers: BTreeMap::from([(
+                        "Authorization".to_string(),
+                        "Bearer secret".to_string(),
+                    )]),
                 },
                 "2026-12-10T00:00:00Z",
             )
             .unwrap();
         assert_eq!(cfg.header_count, 1);
         assert_eq!(
-            cfg.headers_redacted.get("Authorization").map(String::as_str),
+            cfg.headers_redacted
+                .get("Authorization")
+                .map(String::as_str),
             Some("***redacted***")
         );
 
@@ -952,6 +955,8 @@ mod tests {
         assert_eq!(tid, "4bf92f3577b34da6a3ce929d0e0e4736");
         assert_eq!(sid, "00f067aa0ba902b7");
         assert_eq!(flags, "01");
-        assert!(parse_traceparent("00-00000000000000000000000000000000-00f067aa0ba902b7-01").is_none());
+        assert!(
+            parse_traceparent("00-00000000000000000000000000000000-00f067aa0ba902b7-01").is_none()
+        );
     }
 }
