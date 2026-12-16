@@ -1,0 +1,38 @@
+name: Sprint 43 rootless Podman preflight
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s43-podman-preflight-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s43-podman-preflight'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 2097152
+      - name: Probe real rootless Podman in isolated storage
+        run: |
+          set -euo pipefail
+          export FP_S43_PODMAN_DIR="/tmp/f43-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 700 "$FP_S43_PODMAN_DIR"
+          timeout 6m bash tests/qualification/sprint43/podman-preflight.sh
+      - name: Remove task-owned scratch
+        if: always()
+        run: |
+          base="/tmp/f43-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "$base" == /tmp/f43-"${GITHUB_RUN_ID}"-"${GITHUB_RUN_ATTEMPT}" ]]; then rm -rf -- "$base"; fi
+          df -h / /tmp "$RUNNER_TEMP"
