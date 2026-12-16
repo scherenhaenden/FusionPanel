@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod node_auth;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

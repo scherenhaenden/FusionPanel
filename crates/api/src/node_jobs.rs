@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     routing::{get, post},
@@ -105,6 +106,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes", get(list_nodes))
         .route("/v1/nodes/register", post(register_node))
         .route("/v1/nodes/{id}/heartbeat", post(heartbeat_node))
+        .route(
+            "/v1/nodes/{id}/signed-heartbeat",
+            post(signed_heartbeat_node),
+        )
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
@@ -176,6 +181,62 @@ async fn heartbeat_node(
     let node_id = parse_uuid(&id)?;
     let token = bearer_token(&headers).ok_or_else(unauthorized)?;
     authenticate_node(&state, node_id, token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Signed heartbeats use the node token as an HMAC key. The token must also
+/// match the current non-revoked credential. Other routes retain their existing
+/// bearer authentication contract.
+async fn signed_heartbeat_node(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ErrorResponse> {
+    if !body.is_empty() {
+        return Err(bad_request());
+    }
+    let node_id = parse_uuid(&id)?;
+    let token = bearer_token(&headers).ok_or_else(unauthorized)?;
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let timestamp_text = header("x-node-timestamp").ok_or_else(unauthorized)?;
+    let timestamp: i64 = timestamp_text.parse().map_err(|_| unauthorized())?;
+    let nonce_text = header("x-node-nonce").ok_or_else(unauthorized)?;
+    let nonce = Uuid::parse_str(nonce_text).map_err(|_| unauthorized())?;
+    let signature = header("x-node-signature").ok_or_else(unauthorized)?;
+    let now = Utc::now();
+    if timestamp.to_string() != timestamp_text
+        || nonce.to_string() != nonce_text
+        || nonce.get_version_num() != 4
+        || now.timestamp().abs_diff(timestamp) > 60
+    {
+        return Err(unauthorized());
+    }
+    let presented = hash_token(token);
+    let mut store = state.control_store.lock().await;
+    let stored = store
+        .node_token_hash(node_id)
+        .map_err(|_| internal_error())?
+        .ok_or_else(unauthorized)?;
+    if !bool::from(presented.as_bytes().ct_eq(stored.as_bytes()))
+        || !fusionpanel_agent_protocol::node_auth::verify_heartbeat(
+            token, node_id, timestamp, nonce, signature,
+        )
+    {
+        return Err(unauthorized());
+    }
+    let accepted = store
+        .accept_signed_heartbeat(
+            node_id,
+            &presented,
+            nonce,
+            now.timestamp(),
+            &now.to_rfc3339(),
+        )
+        .map_err(|_| internal_error())?;
+    if !accepted {
+        return Err(unauthorized());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

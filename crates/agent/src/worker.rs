@@ -196,10 +196,28 @@ impl ApiClient {
     }
 
     async fn heartbeat(&self, node: &NodeCredentials) -> Result<(), WorkerError> {
-        let path = format!("v1/nodes/{}/heartbeat", node.node_id);
+        let node_id =
+            Uuid::parse_str(&node.node_id).map_err(|_| WorkerError::InvalidConfiguration)?;
+        let timestamp = chrono::Utc::now().timestamp();
+        let nonce = Uuid::new_v4();
+        let signature = fusionpanel_agent_protocol::node_auth::sign_heartbeat(
+            &node.token,
+            node_id,
+            timestamp,
+            nonce,
+        )
+        .ok_or(WorkerError::InvalidConfiguration)?;
+        let path = format!("v1/nodes/{node_id}/signed-heartbeat");
         let response = self
-            .send_json(Method::POST, &path, &node.token, &EmptyRequest {})
-            .await?;
+            .client
+            .post(self.endpoint(&path)?)
+            .bearer_auth(&node.token)
+            .header("x-node-timestamp", timestamp.to_string())
+            .header("x-node-nonce", nonce.to_string())
+            .header("x-node-signature", signature)
+            .send()
+            .await
+            .map_err(|_| WorkerError::Transport)?;
         ensure_success(&response)
     }
 
@@ -337,9 +355,6 @@ struct RegisterResponse {
     node_id: String,
     token: String,
 }
-
-#[derive(Serialize)]
-struct EmptyRequest {}
 
 #[derive(Serialize)]
 struct ClaimRequest<'a> {

@@ -1,0 +1,74 @@
+name: Sprint 50 node HTTP identity acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'tests/qualification/sprint50/**'
+      - 'modules/nodes/tests/common/blocked_driver.rs'
+      - 'crates/agent-protocol/src/node_auth.rs'
+      - 'crates/api/src/node_jobs.rs'
+      - 'crates/control-store/src/lib.rs'
+      - 'crates/agent/src/worker.rs'
+      - '.github/workflows/s50-nodes-http.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s50-nodes-http-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  http-identity:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.pull_request.head.ref == 'test/s50-nodes-http' ||
+        github.event.pull_request.head.ref == 'feat/s50-signed-node-heartbeat'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s50-nodes-http-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build real API
+        run: cargo build --locked -p fusionpanel-api
+      - name: Exercise loopback node identity and revocation
+        run: python3 tests/qualification/sprint50/nodes_http.py "$CARGO_TARGET_DIR/debug/fusionpanel-api"
+      - name: Build real node worker
+        run: cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Exercise signed heartbeat from the real worker
+        run: |
+          FUSIONPANEL_NODES_AGENT_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-agent" \
+            python3 tests/qualification/sprint50/nodes_http.py "$CARGO_TARGET_DIR/debug/fusionpanel-api"
+      - name: Test nonce persistence and revocation
+        run: cargo test --locked -p fusionpanel-control-store --lib signed_heartbeat_nonce_is_single_use_and_revocation_is_atomic
+      - name: Test heartbeat signature bindings
+        run: cargo test --locked -p fusionpanel-agent-protocol --lib node_auth
+      - name: Exercise standalone signed transport and revocation gates
+        env:
+          FUSIONPANEL_NODES_INTEGRATION_DRIVER: ${{ github.workspace }}/tests/qualification/sprint50/nodes_signed_driver.py
+          FUSIONPANEL_NODES_E2E_DRIVER: ${{ github.workspace }}/tests/qualification/sprint50/nodes_signed_driver.py
+        run: |
+          set -euo pipefail
+          export FUSIONPANEL_NODES_API_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-api"
+          cargo test --locked --manifest-path modules/nodes/Cargo.toml --test integration --test e2e -- --nocapture
+      - name: Remove only this run's build directory
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s50-nodes-http-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          df -h /tmp
