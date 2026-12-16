@@ -15,7 +15,7 @@ docker pull wordpress:php8.3-apache
 docker pull busybox:1.36
 docker pull mariadb:10.11
 base=$(docker image inspect --format '{{index .RepoDigests 0}}' wordpress:php8.3-apache)
-docker build --build-arg "WORDPRESS_BASE=$base" --build-arg "RUNTIME_GID=$(id -g)" -t "$image" "$root/tests/e2e/wordpress/s47"
+docker build --build-arg "WORDPRESS_BASE=$base" --build-arg "RUNTIME_GID=$(id -g)" --build-arg "RUNTIME_UID=$(id -u)" -t "$image" "$root/tests/e2e/wordpress/s47"
 docker run -d --name "$db" --network bridge \
   -e MARIADB_ROOT_PASSWORD=FixtureRootPass123! -e MARIADB_DATABASE=wpdb \
   -e MARIADB_USER=wpuser -e MARIADB_PASSWORD=FixtureDatabasePass123! mariadb:10.11 >/dev/null
