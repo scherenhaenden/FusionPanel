@@ -39,6 +39,17 @@ if ! rootless=$(timeout 30 podman --root "$scratch/podman-root" --runroot "$scra
   else
     echo 'BLOCKED: rootless Podman info failed or timed out'
   fi
+  # The info command does not authenticate to registries. Print only a
+  # bounded diagnostic, with filesystem paths and URLs removed.
+  python3 - "$scratch/podman.err" <<'PYDIAG'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(errors="replace")[:2000]
+text = re.sub(r"https?://[^\s]+", "<url>", text)
+text = re.sub(r"/[^\s'"\\]+", "<path>", text)
+for line in text.splitlines()[:3]:
+    print("Podman diagnostic:", "".join(c for c in line if c.isprintable())[:300])
+PYDIAG
   exit 2
 fi
 [[ "$rootless" == true ]] || { echo 'BLOCKED: Podman is not rootless'; exit 2; }
