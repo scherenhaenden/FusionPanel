@@ -114,7 +114,7 @@ impl WordPressRuntimeRunner for DockerWordPressRunner {
 
     fn check_health(&self, host_port: u16, _expected_version: &str) -> Result<(), String> {
         let url = format!("http://127.0.0.1:{host_port}/");
-        for _ in 0..15 {
+        for _ in 0..120 {
             if let Ok(out) = std::process::Command::new("curl")
                 .args(["-fsS", "-m", "2", &url])
                 .output()
@@ -176,6 +176,24 @@ fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("open {}: {e}", tmp.display()))?;
+    // Grant access only to an explicitly configured runtime group whose
+    // ownership was arranged by the operator. Default permissions stay 0600.
+    if let Some(raw_gid) = std::env::var_os("FUSIONPANEL_WORDPRESS_RUNTIME_GID") {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let gid: u32 = raw_gid
+            .to_string_lossy()
+            .parse()
+            .map_err(|_| "invalid WordPress runtime group".to_string())?;
+        let actual_gid = file.metadata().map_err(|e| e.to_string())?.gid();
+        if actual_gid != gid {
+            let _ = fs::remove_file(&tmp);
+            return Err(
+                "WordPress config group does not match the configured runtime group".into(),
+            );
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o640))
+            .map_err(|e| format!("set config group permissions: {e}"))?;
+    }
     file.write_all(content.as_bytes())
         .map_err(|e| format!("write {}: {e}", tmp.display()))?;
     file.sync_all()
@@ -354,20 +372,31 @@ pub fn update_wordpress_with_runner(
         let mut rolled_manifest = prev_manifest.clone();
         rolled_manifest.last_restore_point_id = Some(payload.restore_point_id);
         let _ = save_manifest(&root, &rolled_manifest);
-        let _ = runner.start_runtime(
-            &payload.container_name,
-            &prev_manifest.container_image,
-            payload.host_port,
-            &root,
-            &env_vars,
-        );
+        let restored = runner
+            .start_runtime(
+                &payload.container_name,
+                &prev_manifest.container_image,
+                payload.host_port,
+                &root,
+                &env_vars,
+            )
+            .and_then(|_| runner.check_health(payload.host_port, &prev_manifest.runtime_version));
+        let rollback_ok = restored.is_ok();
         return Err((
             WordPressDriverError::new(
-                "wordpress_update_rolled_back",
-                format!(
-                    "update failed and rolled back to {}: {err}",
-                    prev_manifest.runtime_version
-                ),
+                if rollback_ok {
+                    "wordpress_update_rolled_back"
+                } else {
+                    "wordpress_rollback_failed"
+                },
+                if rollback_ok {
+                    format!(
+                        "update failed and rolled back to {}: {err}",
+                        prev_manifest.runtime_version
+                    )
+                } else {
+                    format!("update failed and previous runtime could not be restored: {err}")
+                },
             ),
             Box::new(WordPressOperationResult {
                 instance_id: payload.instance_id,
@@ -376,7 +405,7 @@ pub fn update_wordpress_with_runner(
                 host_port: payload.host_port,
                 restore_point_id: Some(payload.restore_point_id),
                 wp_admin_url: Some(format!("https://{}/wp-admin/", payload.domain)),
-                rolled_back: true,
+                rolled_back: rollback_ok,
             }),
         ));
     }
