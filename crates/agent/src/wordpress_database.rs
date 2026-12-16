@@ -231,7 +231,7 @@ impl RestoreConfig {
             .map_err(|_| "cannot sync snapshot")?;
         File::open(dir)
             .and_then(|f| f.sync_all())
-            .map_err(|_| "cannot sync snapshot directory")
+            .map_err(|_| "cannot sync snapshot directory".to_string())
     }
 
     pub fn restore(&self, dir: &Path) -> Result<(), String> {
