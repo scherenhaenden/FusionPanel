@@ -87,7 +87,7 @@ timeout 25m "$qemu" -machine pc,accel=tcg -smp 2 -m 2048 -bios "$bios" \
   -L "$base/root/usr/share/qemu" -drive "file=$base/overlay.qcow2,if=virtio,format=qcow2" \
   -drive "file=$base/seed.iso,if=ide,media=cdrom,readonly=on,index=0" \
   -drive "file=$base/package.iso,if=ide,media=cdrom,readonly=on,index=1" \
-  -nic none -display none -serial "file:$base/serial.log" -monitor none -no-reboot
+  -nic none -vga none -display none -serial "file:$base/serial.log" -monitor none -no-reboot
 status=$?
 set -e
 if ! grep -q '^FP_S45_VM_PASS' "$base/serial.log"; then
