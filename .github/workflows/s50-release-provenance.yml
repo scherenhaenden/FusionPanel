@@ -1,0 +1,81 @@
+name: Sprint 50 release provenance dry-run
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'scripts/release/provenance-dry-run.py'
+      - '.github/workflows/s50-release-provenance.yml'
+      - 'docs/execution/SPRINT_50_RELEASE_PROVENANCE.md'
+permissions:
+  contents: read
+concurrency:
+  group: s50-release-provenance-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  dry-run:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'test/s50-release-provenance')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Rehearse signing and verification without publishing
+        env:
+          SOURCE_REF: ${{ github.event.pull_request.head.ref && format('refs/heads/{0}', github.event.pull_request.head.ref) || github.ref }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/s50-provenance.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          commit=$(git rev-parse HEAD)
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          run_url="$repo/actions/runs/$GITHUB_RUN_ID"
+          ref="$SOURCE_REF"
+          artifact="$scratch/fusionpanel-source.tar.gz"
+          git archive --format=tar.gz --prefix=fusionpanel/ HEAD > "$artifact"
+          openssl genpkey -algorithm ED25519 -out "$scratch/key.pem"
+          openssl pkey -in "$scratch/key.pem" -pubout -out "$scratch/public.pem"
+          args=(--artifact "$artifact" --commit "$commit" --repository "$repo" --ref "$ref" --run-url "$run_url")
+          python3 scripts/release/provenance-dry-run.py sign --key "$scratch/key.pem" \
+            --output "$scratch/envelope.json" "${args[@]}"
+          python3 scripts/release/provenance-dry-run.py verify --key "$scratch/public.pem" \
+            --envelope "$scratch/envelope.json" "${args[@]}"
+          mkdir "$scratch/tampered"
+          cp "$artifact" "$scratch/tampered/fusionpanel-source.tar.gz"
+          printf 'tampered' >> "$scratch/tampered/fusionpanel-source.tar.gz"
+          if python3 scripts/release/provenance-dry-run.py verify --key "$scratch/public.pem" \
+            --envelope "$scratch/envelope.json" --artifact "$scratch/tampered/fusionpanel-source.tar.gz" \
+            --commit "$commit" --repository "$repo" --ref "$ref" --run-url "$run_url"; then
+            echo 'Tampered artifact was accepted' >&2
+            exit 1
+          fi
+          python3 - "$scratch/envelope.json" "$scratch/altered.json" <<'PYTEST'
+          import base64, json, sys
+          from pathlib import Path
+          envelope = json.loads(Path(sys.argv[1]).read_text())
+          payload = bytearray(base64.b64decode(envelope["payload"]))
+          payload[0] ^= 1
+          envelope["payload"] = base64.b64encode(payload).decode()
+          Path(sys.argv[2]).write_text(json.dumps(envelope))
+          PYTEST
+          if python3 scripts/release/provenance-dry-run.py verify --key "$scratch/public.pem" \
+            --envelope "$scratch/altered.json" "${args[@]}"; then
+            echo 'Altered statement was accepted' >&2
+            exit 1
+          fi
+          openssl genpkey -algorithm ED25519 -out "$scratch/other.pem"
+          openssl pkey -in "$scratch/other.pem" -pubout -out "$scratch/other-public.pem"
+          if python3 scripts/release/provenance-dry-run.py verify --key "$scratch/other-public.pem" \
+            --envelope "$scratch/envelope.json" "${args[@]}"; then
+            echo 'Untrusted key was accepted' >&2
+            exit 1
+          fi
