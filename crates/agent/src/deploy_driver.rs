@@ -60,6 +60,8 @@ struct LocalProjectState {
     active_digest: Option<String>,
     retained_container_name: Option<String>,
     in_flight_container_name: Option<String>,
+    #[serde(default)]
+    route_uncertain: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -185,6 +187,14 @@ impl RouteSwitcher for FileRouteSwitcher {
                             "route reload failed and previous route could not be restored",
                         ));
                     }
+                    // A failed command may still have changed the live proxy.
+                    // Confirm the restored configuration was actually reloaded.
+                    let restored_reload = Command::new(parts[0]).args(&parts[1..]).output().await;
+                    if !matches!(restored_reload, Ok(ref output) if output.status.success()) {
+                        return Err(DeployError::uncertain(
+                            "route reload and recovery reload failed; live route requires reconciliation",
+                        ));
+                    }
                     return Err(DeployError::new(
                         "route reload failed; previous route restored",
                     ));
@@ -232,6 +242,11 @@ pub async fn execute_promote_with_deps(
     switcher: &dyn RouteSwitcher,
 ) -> Result<DeploymentOperationResult, DeployError> {
     let mut state = load_state(&cfg.state_dir, payload.project_id)?;
+    if state.route_uncertain {
+        return Err(DeployError::uncertain(
+            "live route requires reconciliation before another deployment",
+        ));
+    }
 
     // Duplicate job idempotency check
     if state.active_revision_id == Some(payload.revision_id) {
@@ -302,6 +317,17 @@ pub async fn execute_promote_with_deps(
             .switch_route(domain, candidate_port, state.active_host_port)
             .await
         {
+            if err.uncertain {
+                // Both revisions may still receive traffic. Preserve both until
+                // an operator reconciles the live route and durable state.
+                state.route_uncertain = true;
+                if save_state(&cfg.state_dir, payload.project_id, &state).is_err() {
+                    return Err(DeployError::uncertain(
+                        "live route and deployment state require reconciliation",
+                    ));
+                }
+                return Err(err);
+            }
             let _ = remove_container_force(runner, &payload.container_name).await;
             state.in_flight_container_name = None;
             let _ = save_state(&cfg.state_dir, payload.project_id, &state);
@@ -478,14 +504,26 @@ fn save_state(dir: &Path, project_id: Uuid, state: &LocalProjectState) -> Result
     fs::create_dir_all(dir)
         .map_err(|e| DeployError::new(format!("failed to create deploy state dir: {e}")))?;
     let path = dir.join(format!("{project_id}.json"));
-    let tmp = dir.join(format!("{project_id}.json.tmp"));
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = dir.join(format!(".{project_id}-{}.tmp", Uuid::new_v4()));
     let encoded = serde_json::to_vec_pretty(state)
         .map_err(|e| DeployError::new(format!("failed to encode deploy state: {e}")))?;
-    fs::write(&tmp, encoded)
-        .map_err(|e| DeployError::new(format!("failed to write deploy state: {e}")))?;
-    fs::rename(&tmp, &path)
-        .map_err(|e| DeployError::new(format!("failed to commit deploy state: {e}")))?;
-    Ok(())
+    let result = (|| -> Result<(), std::io::Error> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(|e| DeployError::new(format!("failed to commit deploy state: {e}")))
 }
 
 #[cfg(test)]
@@ -571,6 +609,20 @@ mod tests {
         }
     }
 
+    struct UncertainSwitch;
+
+    #[async_trait]
+    impl RouteSwitcher for UncertainSwitch {
+        async fn switch_route(
+            &self,
+            _domain: &str,
+            _host_port: u16,
+            _previous_port: Option<u16>,
+        ) -> Result<(), DeployError> {
+            Err(DeployError::uncertain("proxy state unknown"))
+        }
+    }
+
     fn sample_promote(project_id: Uuid, rev: u64) -> DeploymentPromotePayload {
         DeploymentPromotePayload {
             project_id,
@@ -604,6 +656,87 @@ mod tests {
             health_attempts: 2,
             health_interval_ms: 10,
         }
+    }
+
+    #[tokio::test]
+    async fn uncertain_route_preserves_candidate_and_blocks_replay() {
+        let dir = TempDir::new().unwrap();
+        let cfg = test_cfg(&dir);
+        let project_id = Uuid::new_v4();
+        let docker = MockDocker::new();
+        let rev1 = sample_promote(project_id, 1);
+        let rev2 = sample_promote(project_id, 2);
+        let health = MockHealth { fail: false };
+        execute_promote_with_deps(
+            "node-1",
+            &rev1,
+            &cfg,
+            &docker,
+            &health,
+            &MockSwitch::new(false),
+        )
+        .await
+        .unwrap();
+        let error =
+            execute_promote_with_deps("node-1", &rev2, &cfg, &docker, &health, &UncertainSwitch)
+                .await
+                .unwrap_err();
+        assert!(error.uncertain);
+        let state = load_state(&cfg.state_dir, project_id).unwrap();
+        assert!(state.route_uncertain);
+        assert_eq!(state.active_revision_id, Some(rev1.revision_id));
+        assert_eq!(
+            state.in_flight_container_name.as_deref(),
+            Some(rev2.container_name.as_str())
+        );
+        let count = docker.commands.lock().unwrap().len();
+        let replay = execute_promote_with_deps(
+            "node-1",
+            &rev2,
+            &cfg,
+            &docker,
+            &health,
+            &MockSwitch::new(false),
+        )
+        .await
+        .unwrap_err();
+        assert!(replay.uncertain);
+        assert_eq!(docker.commands.lock().unwrap().len(), count);
+        let commands = docker.commands.lock().unwrap();
+        for name in [&rev1.container_name, &rev2.container_name] {
+            // Each revision is cleared once before staging. Neither is
+            // removed after the uncertain switch or during replay.
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|args| args.first().is_some_and(|arg| arg == "rm")
+                        && args.last() == Some(name))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_recovery_reload_is_uncertain() {
+        let dir = TempDir::new().unwrap();
+        let routes = dir.path().join("routes");
+        fs::create_dir_all(&routes).unwrap();
+        let route = routes.join("app.example.test.upstream");
+        fs::write(&route, "server 127.0.0.1:1234;\n").unwrap();
+        let switcher = FileRouteSwitcher {
+            routes_dir: routes,
+            reload_cmd: Some("/bin/false".into()),
+        };
+        let error = switcher
+            .switch_route("app.example.test", 5678, Some(1234))
+            .await
+            .unwrap_err();
+        assert!(error.uncertain);
+        assert_eq!(
+            fs::read_to_string(route).unwrap(),
+            "server 127.0.0.1:1234;\n"
+        );
     }
 
     #[tokio::test]
