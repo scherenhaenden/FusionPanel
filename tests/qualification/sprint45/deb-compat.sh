@@ -40,7 +40,7 @@ for image in "${images[@]}"; do
     owned_images+=("$image")
     docker pull "$image"
   fi
-  docker image inspect --format '{{.Id}} {{join .RepoDigests " "}}' "$image"
+  docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
   df -h "$RUNNER_TEMP"
   test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 5242880
 done
