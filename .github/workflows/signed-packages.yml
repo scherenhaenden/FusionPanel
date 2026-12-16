@@ -1,0 +1,183 @@
+name: Qualify signed packages
+
+# Manual only. No repository or release is published by this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version matching workspace Cargo.toml
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config libssl-dev python3 dpkg-dev
+      - uses: actions/checkout@v4
+      - name: Validate source and requested version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 - <<'PY'
+          import os, re, tomllib
+          v = os.environ["REQUESTED_VERSION"]
+          with open("Cargo.toml", "rb") as f:
+              source = tomllib.load(f)["workspace"]["package"]["version"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", v) or v != source:
+              raise SystemExit("Stable version must match workspace version")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build locked Debian package
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          CARGO_BUILD_JOBS: "2"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/fusionpanel-target
+          FUSIONPANEL_BUILD_DEB: "1"
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export FUSIONPANEL_DEB_VERSION="$REQUESTED_VERSION"
+          bash packaging/build-package.sh "$REQUESTED_VERSION" "$RUNNER_TEMP/packages"
+          mkdir "$RUNNER_TEMP/deb"
+          cp "$RUNNER_TEMP/packages/"*.deb "$RUNNER_TEMP/deb/"
+          test "$(find "$RUNNER_TEMP/deb" -name '*.deb' | wc -l)" -eq 1
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ runner.temp }}/deb/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-deb
+          path: ${{ runner.temp }}/deb/*.deb
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    # Configure required reviewers and restrict this environment to master.
+    environment: package-signing
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-deb
+          path: packages
+      - name: Install signing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.4.3
+      - name: Verify package identity
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          deb=$(find packages -maxdepth 1 -name '*.deb')
+          test -f "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = fusionpanel
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          test "$(dpkg-deb -f "$deb" Version)" = "$REQUESTED_VERSION"
+          test "$(dpkg-deb -f "$deb" X-FusionPanel-Source-Commit)" = "$GITHUB_SHA"
+      - name: Create signed APT repository
+        env:
+          APT_PRIVATE_KEY: ${{ secrets.APT_PRIVATE_KEY }}
+          FUSIONPANEL_APT_KEY_PASSPHRASE: ${{ secrets.APT_KEY_PASSPHRASE }}
+          APT_FINGERPRINT: ${{ vars.APT_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          test -n "$APT_PRIVATE_KEY" && test -n "$APT_FINGERPRINT"
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$APT_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback \
+            --passphrase-fd 3 --import 3<<< "${FUSIONPANEL_APT_KEY_PASSPHRASE:-}"
+          deb=$(find packages -maxdepth 1 -name '*.deb')
+          bash packaging/build-apt-repo.sh "$deb" "$RUNNER_TEMP/apt" stable "$APT_FINGERPRINT"
+          tar -C "$RUNNER_TEMP" -czf fusionpanel-apt.tar.gz apt
+      - name: Sign artifacts using workflow OIDC
+        run: |
+          set -euo pipefail
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/signed-packages.yml@refs/heads/master"
+          for file in packages/*.deb fusionpanel-apt.tar.gz; do
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" \
+              --certificate-identity "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-packages
+          path: |
+            packages/*.deb
+            packages/*.sigstore.json
+            fusionpanel-apt.tar.gz
+            fusionpanel-apt.tar.gz.sigstore.json
+          if-no-files-found: error
+
+  install:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:24.04"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install verification tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates gnupg gpgv tar gzip
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-packages
+          path: /tmp/artifacts
+      - name: Install through signed local APT repository
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -eu
+          tar -xzf /tmp/artifacts/fusionpanel-apt.tar.gz -C /tmp
+          gpgv --keyring /tmp/apt/fusionpanel-archive-keyring.gpg /tmp/apt/dists/stable/InRelease
+          install -m 0644 /tmp/apt/fusionpanel-archive-keyring.gpg /usr/share/keyrings/fusionpanel-test.gpg
+          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/fusionpanel-test.gpg] file:/tmp/apt stable main' > /etc/apt/sources.list.d/fusionpanel-test.list
+          # Never start services in these disposable containers.
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod 0755 /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends "fusionpanel=$REQUESTED_VERSION"
+          test "$(dpkg-query -W -f='${Version}' fusionpanel)" = "$REQUESTED_VERSION"
+          for binary in fusionpanel-api fusionpanel-agent fusionpanel-cli fusionpanel-nginx-helper; do
+            test -x "/usr/bin/$binary"
+          done
+          test -f /lib/systemd/system/fusionpanel.service || test -f /usr/lib/systemd/system/fusionpanel.service
+          echo "Package install verified. systemd boot, reboot and rollback require a disposable VM."
