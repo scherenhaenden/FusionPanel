@@ -190,12 +190,23 @@ pub fn sign_bind_zone(
     config: &BindSigningConfig,
     runner: &dyn HostCommandRunner,
 ) -> Result<(), String> {
+    sign_bind_zone_checked(config, runner, trusted_existing)
+}
+
+// The production entry point always uses root-owned path validation. The
+// private validator parameter allows user-space integration tests to exercise
+// the same signing and rollback logic inside a temporary directory.
+fn sign_bind_zone_checked(
+    config: &BindSigningConfig,
+    runner: &dyn HostCommandRunner,
+    validate: impl Fn(&Path, bool) -> Result<(), String>,
+) -> Result<(), String> {
     if !valid_domain(&config.domain) || config.unsigned_zone == config.signed_zone {
         return Err("invalid zone identity or paths".into());
     }
-    trusted_existing(&config.unsigned_zone, false)?;
-    trusted_existing(&config.key_dir, true)?;
-    trusted_existing(&config.signed_zone, false)?;
+    validate(&config.unsigned_zone, false)?;
+    validate(&config.key_dir, true)?;
+    validate(&config.signed_zone, false)?;
     let parent = config
         .signed_zone
         .parent()
@@ -692,3 +703,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod bind_live_tests;
