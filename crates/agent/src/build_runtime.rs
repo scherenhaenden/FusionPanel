@@ -228,6 +228,12 @@ async fn deploy_preview(
 
 async fn remove_preview(preview: &PreviewInput) -> Result<Value, String> {
     validate_preview(preview)?;
+    let uid = host::run("id", &["-u"], Duration::from_secs(5))
+        .await?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "cannot determine build account")?;
+    host::require_rootless_build_daemon(uid).await?;
     let base = preview
         .compose_file
         .to_str()
