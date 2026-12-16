@@ -36,6 +36,8 @@ cleanup() {
     if test "$rc" -ne 0; then
         echo "DNSSEC fixture diagnostics" >&2
         docker logs --tail 35 "$signed" 2>&1 || true
+        echo "Mail service diagnostics" >&2
+        docker exec "$mail" sh -c 'grep -Ei "warning|fatal|error|TLS|SSL" /var/log/mail.log | tail -40 || true' >&2 || true
     fi
     for name in "$mail" "$dns" "$signed"; do
         if test "$(docker container inspect --format '{{index .Config.Labels "fusionpanel.s50.fixture"}}' "$name" 2>/dev/null || true)" = "$id"; then
