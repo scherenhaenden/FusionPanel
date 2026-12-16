@@ -180,6 +180,10 @@ def main():
     print("FP_S48_K3S_DEPLOY_SCALE_LOGS_PASS", flush=True)
     stage = "deletion"
     api("POST", endpoint + "/scale", {"replicas": 0})
+    def scaled_down():
+        pods = json.loads(kubectl("-n", "tenant-s48", "get", "pods", "-o", "json"))
+        return not pods["items"]
+    wait_for(scaled_down, 180, "workload scale down")
     api("DELETE", endpoint)
     def removed():
         return not api("GET", endpoint)["objects"]
