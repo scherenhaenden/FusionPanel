@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -93,6 +93,28 @@ try {
     try { return ctl('get', '--raw=/readyz') === 'ok'; } catch { return false; }
   }, 'Kubernetes API readiness', 90000);
   ctl('create', 'namespace', 'tenant-s48');
+  if (process.env.FP_S48_TLS === '1') {
+    if (!process.env.FP_S48_CERT_MANAGER || !process.env.FP_S48_CERT_CRDS)
+      throw new Error('Real cert-manager binary and CRDs required');
+    ctl('create', '-f', process.env.FP_S48_CERT_CRDS);
+    ctl('wait', '--for=condition=Established', '--timeout=20s', '-f', process.env.FP_S48_CERT_CRDS);
+    const metricsPort = await freePort(), healthPort = await freePort(), profilerPort = await freePort();
+    const controller = start(process.env.FP_S48_CERT_MANAGER, [
+      '--kubeconfig=' + file('kubeconfig'), '--leader-elect=false',
+      '--cluster-resource-namespace=tenant-s48', '--metrics-listen-address=127.0.0.1:' + metricsPort,
+      '--internal-healthz-listen-address=127.0.0.1:' + healthPort, '--profiler-address=127.0.0.1:' + profilerPort,
+    ], { env: { PATH: '/usr/bin:/bin', HOME: dir } });
+    writeFileSync(file('issuer.json'), JSON.stringify({ apiVersion: 'cert-manager.io/v1',
+      kind: 'ClusterIssuer', metadata: { name: 's48-selfsigned' }, spec: { selfSigned: {} } }));
+    ctl('create', '-f', file('issuer.json'));
+    await waitFor(() => {
+      if (controller.exitCode !== null) throw new Error('cert-manager controller exited');
+      try {
+        const issuer = JSON.parse(ctl('get', 'clusterissuer', 's48-selfsigned', '-o', 'json'));
+        return issuer.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True');
+      } catch { return false; }
+    }, 'cert-manager issuer readiness', 60000);
+  }
   const binDir = process.env.FP_S48_BIN_DIR || 'target/debug';
   const password = randomBytes(24).toString('hex');
   const bootstrap = JSON.parse(run(path.join(binDir, 'fusionpanel-cli'), ['--json', 'bootstrap', 'operator',
@@ -112,7 +134,7 @@ try {
     catch { return false; }
   }, 'FusionPanel readiness');
   const api = async (method, endpoint, body, expected = 200, extra = {}) => {
-    const response = await fetch(url + endpoint, { method, signal: AbortSignal.timeout(60000),
+    const response = await fetch(url + endpoint, { method, signal: AbortSignal.timeout(100000),
       headers: { authorization: 'Bearer ' + admin, 'x-fusionpanel-tenant-id': bootstrap.tenant_id,
         'content-type': 'application/json', ...extra },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -125,10 +147,37 @@ try {
   const cluster = randomUUID(), image = 'registry.example/app@sha256:' + 'a'.repeat(64);
   writeFileSync(file('inventory.json'), JSON.stringify([{
     cluster_id: cluster, tenant_id: bootstrap.tenant_id, name: 'fixture', kubeconfig: file('kubeconfig'),
-    context: 'fixture', namespace: 'tenant-s48', ingress_class: 'nginx', cluster_issuer: null, allowed_images: [image],
+    context: 'fixture', namespace: 'tenant-s48', ingress_class: 'nginx',
+    cluster_issuer: process.env.FP_S48_TLS === '1' ? 's48-selfsigned' : null, allowed_images: [image],
   }]));
   const endpoint = '/v1/kubernetes/clusters/' + cluster + '/sites/' + site.id;
-  if (process.env.FP_S48_BROWSER === '1') {
+  if (process.env.FP_S48_TLS === '1') {
+    const spec = { image, port: 8080, replicas: 0, tls: true };
+    await api('PUT', endpoint, spec);
+    await api('PUT', endpoint, spec);
+    const name = 'fp-' + site.id, secretName = name + '-tls';
+    const ingress = JSON.parse(ctl('get', 'ingress', name, '-o', 'json'));
+    const cert = JSON.parse(ctl('get', 'certificate', secretName, '-o', 'json'));
+    const secret = JSON.parse(ctl('get', 'secret', secretName, '-o', 'json'));
+    if (ingress.metadata.annotations?.['cert-manager.io/cluster-issuer'] !== 's48-selfsigned' ||
+        ingress.spec.tls?.[0]?.secretName !== secretName ||
+        cert.spec.issuerRef?.name !== 's48-selfsigned' || cert.spec.secretName !== secretName ||
+        !cert.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True') ||
+        secret.type !== 'kubernetes.io/tls' || !secret.data?.['tls.key'])
+      throw new Error('TLS reconciliation did not produce the expected resources');
+    const certificate = new X509Certificate(Buffer.from(secret.data['tls.crt'], 'base64'));
+    if (!certificate.checkHost('s48.example.test')) throw new Error('Issued certificate has wrong hostname');
+    // No kubelet or metrics-server is present. The product must report the missing API.
+    let metricsApiAvailable = false;
+    try { ctl('get', '--raw', '/apis/metrics.k8s.io/v1beta1'); metricsApiAvailable = true; } catch {}
+    if (metricsApiAvailable) throw new Error('Unexpected metrics API in isolated fixture');
+    const unavailable = await api('GET', endpoint + '/metrics', undefined, 500);
+    if (unavailable.error?.code !== 'unavailable') throw new Error('Expected explicit metrics unavailable error');
+    await api('DELETE', endpoint);
+    const status = await api('GET', endpoint);
+    if (status.objects.length !== 0) throw new Error('Resources remain after deletion');
+    console.log('Real cert-manager issued the site TLS secret and reconciled repeated deploy. Pod metrics unavailable without kubelet and metrics-server.');
+  } else if (process.env.FP_S48_BROWSER === '1') {
     const browser = start('node', [
       'tests/e2e/browser/node_modules/@playwright/test/cli.js', 'test',
       '--config=tests/e2e/browser/playwright.config.js',
