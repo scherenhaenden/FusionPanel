@@ -121,7 +121,11 @@ async fn webhook_handler(
     }
 
     let now = chrono::Utc::now();
-    if state.replay_guard.check_and_record(delivery_id, None, now).is_err() {
+    if state
+        .replay_guard
+        .check_and_record(delivery_id, None, now)
+        .is_err()
+    {
         return error_response("conflict", "replay detected", StatusCode::CONFLICT);
     }
 
@@ -616,13 +620,11 @@ pub async fn health_failure_deployment(
                 );
                 r
             }
-            Err(e) => {
-                error_response(
-                    "operation_failed",
-                    &e.to_string(),
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                )
-            }
+            Err(e) => error_response(
+                "operation_failed",
+                &e.to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
         }
     } else {
         let _ = state_struct.record.transition_to(
