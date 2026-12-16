@@ -365,6 +365,7 @@ pub struct CatalogEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CatalogFeed {
+    #[serde(rename = "github", alias = "git_hub")]
     GitHub {
         owner: String,
         repository: String,

@@ -153,7 +153,7 @@ def main():
                         "commit": os.environ["FP_S49_CATALOG_COMMIT"],
                         "path": "tests/qualification/sprint49/catalog.json"}
                 status, catalog = request(f"/v1/catalog/{catalog_id}/sync", {"feed": feed})
-                assert status == 200 and catalog["entries"][0]["id"] == "fixture-app", "Git catalog sync failed"
+                assert status == 200 and catalog["entries"][0]["id"] == "fixture-app", f"Git catalog sync failed: {status} {catalog}"
                 status, updated = request(f"/v1/catalog/{catalog_id}/sync",
                                           {"feed": feed, "expected_revision": catalog["revision"]})
                 assert status == 200 and updated["revision"] == catalog["revision"] + 1, "catalog refresh failed"
