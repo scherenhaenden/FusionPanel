@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
-pub(crate) async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+fn configured_command(program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -20,12 +20,7 @@ pub(crate) async fn run(program: &str, args: &[&str], timeout: Duration) -> Resu
         .env("LC_ALL", "C")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .env("GIT_TERMINAL_PROMPT", "0");
     // Build helpers must use the dedicated user's rootless Docker socket.
     // The privileged agent retains the system Docker configuration for Compose.
     if let Ok(metadata) = std::fs::metadata("/proc/self") {
@@ -37,6 +32,17 @@ pub(crate) async fn run(program: &str, args: &[&str], timeout: Duration) -> Resu
                 .env("DOCKER_HOST", format!("unix://{runtime}/docker.sock"));
         }
     }
+    command
+}
+
+pub(crate) async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut command = configured_command(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     let mut child = command
         .spawn()
         .map_err(|_| format!("cannot start {program}"))?;
@@ -157,6 +163,13 @@ pub struct BuiltImage {
 /// Builds untrusted project code only under a non-root account. The caller must
 /// additionally isolate this account and its container runtime from production.
 pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String> {
+    build_git_image_with_logs(config, None).await
+}
+
+pub async fn build_git_image_with_logs(
+    config: &BuildConfig,
+    logs: Option<crate::build_logs::BuildLogSender>,
+) -> Result<BuiltImage, String> {
     if config.project_id.is_nil()
         || !revision_valid(&config.revision)
         || !git_url_valid(&config.git_url)
@@ -190,6 +203,11 @@ pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String>
             return Err("invalid builder image".into());
         }
     }
+    crate::build_logs::emit(
+        logs.as_ref(),
+        crate::build_logs::BuildLogStream::System,
+        "Checking out pinned Git revision",
+    );
     let stage =
         tempfile::TempDir::new_in(&config.scratch).map_err(|_| "cannot create build stage")?;
     let path = stage.path().to_str().ok_or("invalid build stage path")?;
@@ -237,19 +255,23 @@ pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String>
         return Err("Git revision mismatch".into());
     }
     let tag = format!("fusionpanel-{}:{}", config.project_id, Uuid::new_v4());
-    let build = match &config.flavor {
-        BuildFlavor::Nixpacks => run("nixpacks", &["build", path, "--name", &tag], timeout).await,
-        BuildFlavor::Buildpacks { builder } => {
-            run(
-                "pack",
-                &["build", &tag, "--path", path, "--builder", builder],
-                timeout,
-            )
-            .await
-        }
+    crate::build_logs::emit(
+        logs.as_ref(),
+        crate::build_logs::BuildLogStream::System,
+        "Git revision verified; starting image build",
+    );
+    let (program, args): (&str, Vec<&str>) = match &config.flavor {
+        BuildFlavor::Nixpacks => ("nixpacks", vec!["build", path, "--name", &tag]),
+        BuildFlavor::Buildpacks { builder } => (
+            "pack",
+            vec!["build", &tag, "--path", path, "--builder", builder],
+        ),
     };
+    let mut command = configured_command(program);
+    command.args(args);
+    let build = crate::build_logs::run_streamed(command, program, timeout, logs.clone()).await;
     let result = match build {
-        Ok(_) => {
+        Ok(()) => {
             run(
                 "docker",
                 &["image", "inspect", "--format", "{{.Id}}", &tag],
@@ -260,10 +282,17 @@ pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String>
         Err(error) => Err(error),
     };
     match result {
-        Ok(id) if image_id(id.trim()) => Ok(BuiltImage {
-            tag,
-            id: id.trim().to_owned(),
-        }),
+        Ok(id) if image_id(id.trim()) => {
+            crate::build_logs::emit(
+                logs.as_ref(),
+                crate::build_logs::BuildLogStream::System,
+                "Image built and verified",
+            );
+            Ok(BuiltImage {
+                tag,
+                id: id.trim().to_owned(),
+            })
+        }
         _ => {
             // The generated tag belongs exclusively to this attempt.
             let cleanup = run("docker", &["image", "rm", &tag], Duration::from_secs(30)).await;

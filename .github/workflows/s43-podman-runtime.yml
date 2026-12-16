@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   qualify:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s43-podman-runtime'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/s43-podman-runtime' || github.event.pull_request.head.ref == 'feat/s43-build-log-stream')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -35,7 +35,9 @@ jobs:
           for tool in podman git cc openssl python3; do command -v "$tool"; done
           podman --version
       - name: Compile focused test
-        run: timeout 35m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib --no-run
+        run: timeout 35m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib --bin fusionpanel-build --no-run
+      - name: Check bounded log streaming
+        run: timeout 2m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib build_logs::tests
       - name: Exercise real HTTPS Git and rootless preview
         run: |
           set -euo pipefail

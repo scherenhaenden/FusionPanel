@@ -62,10 +62,14 @@ fn private_dir(path: &Path, uid: u32) -> Result<(), String> {
 
 struct Engine {
     base: PathBuf,
+    logs: Option<crate::build_logs::BuildLogSender>,
 }
 
 impl Engine {
-    async fn open(scratch: &Path) -> Result<Self, String> {
+    async fn open(
+        scratch: &Path,
+        logs: Option<crate::build_logs::BuildLogSender>,
+    ) -> Result<Self, String> {
         let uid = crate::build_compose_host::run("id", &["-u"], Duration::from_secs(5))
             .await?
             .trim()
@@ -107,7 +111,7 @@ impl Engine {
         if !m.is_file() || m.uid() != uid || m.mode() & 0o022 != 0 {
             return Err("untrusted Podman configuration".into());
         }
-        let engine = Self { base };
+        let engine = Self { base, logs };
         let info: Value =
             serde_json::from_str(&engine.podman(&["info", "--format", "json"], 30).await?)
                 .map_err(|_| "invalid Podman information")?;
@@ -146,6 +150,17 @@ impl Engine {
         }
         // The hosted fixture may expose Git diagnostics for its loopback
         // server. Production commands always discard stderr.
+        if program == "podman" && args.contains(&"build") {
+            c.args(args);
+            crate::build_logs::run_streamed(
+                c,
+                program,
+                Duration::from_secs(timeout),
+                self.logs.clone(),
+            )
+            .await?;
+            return Ok(String::new());
+        }
         let diagnostics = cfg!(test) && ca.is_some();
         c.args(args)
             .stdin(Stdio::null())
@@ -300,10 +315,21 @@ async fn owned_container(engine: &Engine, project: Uuid, preview: Uuid) -> Resul
 /// Build a pinned Git revision using an isolated, rootless Podman store.
 /// Preview settings are supplied exclusively by protected operator inventory.
 pub async fn build(config: &Config<'_>) -> Result<Value, String> {
-    build_inner(config, None).await
+    build_with_logs(config, None).await
 }
 
-async fn build_inner(config: &Config<'_>, ca: Option<&Path>) -> Result<Value, String> {
+pub async fn build_with_logs(
+    config: &Config<'_>,
+    logs: Option<crate::build_logs::BuildLogSender>,
+) -> Result<Value, String> {
+    build_inner(config, None, logs).await
+}
+
+async fn build_inner(
+    config: &Config<'_>,
+    ca: Option<&Path>,
+    logs: Option<crate::build_logs::BuildLogSender>,
+) -> Result<Value, String> {
     if config.project_id.is_nil()
         || !valid_url(config.git_url)
         || !valid_revision(config.revision)
@@ -313,7 +339,12 @@ async fn build_inner(config: &Config<'_>, ca: Option<&Path>) -> Result<Value, St
     {
         return Err("invalid Podman build configuration".into());
     }
-    let engine = Engine::open(config.scratch).await?;
+    crate::build_logs::emit(
+        logs.as_ref(),
+        crate::build_logs::BuildLogStream::System,
+        "Checking out pinned Git revision",
+    );
+    let engine = Engine::open(config.scratch, logs.clone()).await?;
     let stage = tempfile::Builder::new()
         .prefix("checkout-")
         .tempdir_in(&engine.base)
@@ -329,6 +360,11 @@ async fn build_inner(config: &Config<'_>, ca: Option<&Path>) -> Result<Value, St
             return Err("preview already exists".into());
         }
     }
+    crate::build_logs::emit(
+        logs.as_ref(),
+        crate::build_logs::BuildLogStream::System,
+        "Git revision verified; starting rootless image build",
+    );
     let file = stage.path().join("Containerfile");
     validate_containerfile(&file)?;
     let tag = format!("localhost/fp-{}:{}", config.project_id, Uuid::new_v4());
@@ -338,7 +374,6 @@ async fn build_inner(config: &Config<'_>, ca: Option<&Path>) -> Result<Value, St
         .podman(
             &[
                 "build",
-                "--quiet",
                 "--network",
                 "none",
                 "--pull=never",
@@ -361,7 +396,9 @@ async fn build_inner(config: &Config<'_>, ca: Option<&Path>) -> Result<Value, St
         if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid Podman image ID".into());
         }
+        crate::build_logs::emit(logs.as_ref(), crate::build_logs::BuildLogStream::System, "Image built and verified");
         if let Some((settings, preview)) = config.preview {
+            crate::build_logs::emit(logs.as_ref(), crate::build_logs::BuildLogStream::System, "Starting rootless preview");
             let name = container_name(config.project_id, preview);
             let project_label = format!("io.fusionpanel.project={}", config.project_id);
             let preview_label = format!("io.fusionpanel.preview={preview}");
@@ -413,7 +450,7 @@ pub async fn remove(scratch: &Path, project: Uuid, preview: Uuid) -> Result<Valu
     if project.is_nil() || preview.is_nil() {
         return Err("invalid preview identity".into());
     }
-    let engine = Engine::open(scratch).await?;
+    let engine = Engine::open(scratch, None).await?;
     let name = container_name(project, preview);
     let names = engine
         .podman(&["ps", "--all", "--format", "{{.Names}}"], 30)
@@ -493,11 +530,28 @@ mod tests {
             scratch: &scratch,
             preview: Some((&settings, preview)),
         };
-        let result = build_inner(&config, Some(&ca))
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(64);
+        let log_task = tokio::spawn(async move {
+            let mut logs = Vec::new();
+            while let Some(log) = receiver.recv().await {
+                logs.push(log);
+            }
+            logs
+        });
+        let result = build_inner(&config, Some(&ca), Some(sender))
             .await
             .expect("real Git to Podman preview");
+        let logs = log_task.await.unwrap();
+        assert!(logs
+            .iter()
+            .any(|log| log.text.contains("starting rootless image build")));
+        assert!(logs.iter().any(|log| matches!(
+            log.stream,
+            crate::build_logs::BuildLogStream::Stdout | crate::build_logs::BuildLogStream::Stderr
+        )));
+
         assert_eq!(result["preview_running"], true);
-        let engine = Engine::open(&scratch).await.unwrap();
+        let engine = Engine::open(&scratch, None).await.unwrap();
         let name = container_name(project, preview);
         async fn check_http(port: u16) {
             for _ in 0..50 {
