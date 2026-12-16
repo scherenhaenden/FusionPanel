@@ -6,12 +6,14 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use fusionpanel_control_store::{OwnershipMode, StoreError};
+use chrono::{DateTime, Utc};
+use fusionpanel_control_store::{OwnershipMode, PluginDelivery, PluginEvent, StoreError};
 use fusionpanel_plugin_runtime::{
     self as runtime, CatalogFeed, Hook, Runtime, SignedPlugin, UiSlot,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -83,7 +85,8 @@ async fn install(
     runtime::verify_plugin(&plugin, &keys, &hooks).map_err(|_| bad())?;
     let id = plugin.manifest.id;
     let manifest = plugin.manifest.clone();
-    let stored = json!({"kind":"signed_plugin", "bundle":plugin});
+    let stored =
+        json!({"kind":"signed_plugin", "bundle":plugin, "activated_at":Utc::now().to_rfc3339()});
     state
         .control_store
         .lock()
@@ -127,6 +130,20 @@ async fn invoke(
     if req.delivery_id.is_nil() {
         return Err(bad());
     }
+    let event = json!({"tenant_id":tenant,"data":req.event,"delivery_id":req.delivery_id});
+    execute_plugin(&state, tenant, id, req.hook, req.delivery_id, event).await?;
+    Ok(Json(
+        json!({"plugin_id":id,"delivery_id":req.delivery_id,"state":"completed"}),
+    ))
+}
+async fn execute_plugin(
+    state: &AppState,
+    tenant: Uuid,
+    id: Uuid,
+    hook: Hook,
+    delivery_id: Uuid,
+    event: Value,
+) -> Result<(), ErrorResponse> {
     let resource = state
         .control_store
         .lock()
@@ -143,16 +160,15 @@ async fn invoke(
         .map_err(|_| node_jobs::internal_error())?;
     let (keys, hooks) = policy(&plugin)?;
     let wasm = runtime::verify_plugin(&plugin, &keys, &hooks).map_err(|_| bad())?;
-    if !plugin.manifest.hooks.contains(&req.hook) {
+    if !plugin.manifest.hooks.contains(&hook) {
         return Err(bad());
     }
-    let event = json!({"tenant_id":tenant,"data":req.event,"delivery_id":req.delivery_id});
     match plugin.manifest.runtime {
         Runtime::Wasm { .. } => {
             let wasm = wasm.ok_or_else(bad)?;
             let allowed = plugin.manifest.hooks;
             tokio::task::spawn_blocking(move || {
-                runtime::execute_wasm(&wasm, req.hook, &allowed, &event)
+                runtime::execute_wasm(&wasm, hook, &allowed, &event)
             })
             .await
             .map_err(|_| node_jobs::internal_error())?
@@ -167,19 +183,18 @@ async fn invoke(
                 &url,
                 &hosts(),
                 &secret,
-                req.hook,
+                hook,
                 &plugin.manifest.hooks,
-                req.delivery_id,
+                delivery_id,
                 &event,
             )
             .await
             .map_err(|_| bad())?;
         }
     }
-    Ok(Json(
-        json!({"plugin_id":id,"delivery_id":req.delivery_id,"state":"completed"}),
-    ))
+    Ok(())
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SyncRequest {
@@ -221,4 +236,195 @@ async fn sync(
     Ok(Json(
         json!({"catalog_id":id,"revision":revision,"entries":data["entries"]}),
     ))
+}
+
+/// Global alert rules have no tenant field. Only explicitly mapped rules may
+/// emit a tenant-scoped plugin event. An absent or invalid mapping emits none.
+pub(super) fn alert_tenant(rule: &str) -> Option<Uuid> {
+    let raw = std::env::var("FUSIONPANEL_ALERT_PLUGIN_TENANTS").ok()?;
+    if raw.len() > 65536 {
+        return None;
+    }
+    let mapping: BTreeMap<String, Uuid> = serde_json::from_str(&raw).ok()?;
+    mapping.get(rule).copied().filter(|id| !id.is_nil())
+}
+fn hook_name(hook: Hook) -> &'static str {
+    match hook {
+        Hook::OnSiteCreate => "on_site_create",
+        Hook::OnBackupComplete => "on_backup_complete",
+        Hook::OnAlertFire => "on_alert_fire",
+    }
+}
+fn delivery_id(event: &str, plugin: Uuid) -> Uuid {
+    let mut digest = Sha256::new();
+    digest.update(b"fusionpanel-plugin-delivery-v1\0");
+    digest.update(event.as_bytes());
+    digest.update(plugin.as_bytes());
+    let hash = digest.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+fn parse_hook(name: &str) -> Option<Hook> {
+    match name {
+        "on_site_create" => Some(Hook::OnSiteCreate),
+        "on_backup_complete" => Some(Hook::OnBackupComplete),
+        "on_alert_fire" => Some(Hook::OnAlertFire),
+        _ => None,
+    }
+}
+fn active_at(record: &fusionpanel_control_store::ResourceRecord, time: &str, hook: Hook) -> bool {
+    if record.desired_state["kind"] != "signed_plugin" {
+        return false;
+    }
+    let Some(activated) = record.desired_state["activated_at"].as_str() else {
+        return false;
+    };
+    let (Ok(activated), Ok(time)) = (
+        DateTime::parse_from_rfc3339(activated),
+        DateTime::parse_from_rfc3339(time),
+    ) else {
+        return false;
+    };
+    if activated > time {
+        return false;
+    }
+    serde_json::from_value::<SignedPlugin>(record.desired_state["bundle"].clone())
+        .is_ok_and(|p| p.manifest.hooks.contains(&hook))
+}
+async fn recover_job(state: &AppState, job: &fusionpanel_jobs::Job) -> Result<(), ()> {
+    use fusionpanel_agent_protocol::{Operation, Request};
+    let Ok(req) = serde_json::from_value::<Request>(job.payload.clone()) else {
+        return Ok(());
+    };
+    let mut store = state.control_store.lock().await;
+    let (tenant, hook, event) = match req.operation {
+        Operation::SiteApply(p) => {
+            let Ok(site) = store.get_website(p.site_id) else {
+                return Ok(());
+            };
+            (
+                site.tenant_id,
+                Hook::OnSiteCreate,
+                json!({"site_id":p.site_id,"request_id":req.request_id}),
+            )
+        }
+        Operation::BackupCreate(p) => {
+            if store
+                .get_backup_for_tenant(p.backup_id, p.tenant_id)
+                .map_err(|_| ())?
+                .is_none()
+            {
+                return Ok(());
+            }
+            (
+                p.tenant_id,
+                Hook::OnBackupComplete,
+                json!({"backup_id":p.backup_id,"request_id":req.request_id}),
+            )
+        }
+        _ => return Ok(()),
+    };
+    store
+        .enqueue_plugin_event(&PluginEvent {
+            id: format!("job:{}", job.id),
+            tenant_id: tenant,
+            hook: hook_name(hook).into(),
+            event,
+            occurred_at: job.updated_at.to_rfc3339(),
+        })
+        .map_err(|_| ())
+}
+async fn tick(state: &AppState, cursor: &mut i64) -> Result<(), ()> {
+    // Revisit old row IDs on each pass because queued jobs can finish out of
+    // order. Event IDs make recovery idempotent across restarts and replicas.
+    let jobs = state
+        .jobs_store
+        .lock()
+        .await
+        .succeeded_after(*cursor, 100)
+        .map_err(|_| ())?;
+    if jobs.is_empty() {
+        *cursor = 0;
+    }
+    for (row, job) in jobs {
+        recover_job(state, &job).await?;
+        *cursor = row;
+    }
+    let events = state
+        .control_store
+        .lock()
+        .await
+        .pending_plugin_events()
+        .map_err(|_| ())?;
+    for event in events {
+        let Some(hook) = parse_hook(&event.hook) else {
+            continue;
+        };
+        let mut store = state.control_store.lock().await;
+        let records = store
+            .list_tenant_resources(event.tenant_id)
+            .map_err(|_| ())?;
+        let deliveries: Vec<_> = records
+            .iter()
+            .filter(|r| active_at(r, &event.occurred_at, hook))
+            .map(|r| (delivery_id(&event.id, r.resource_id), r.resource_id))
+            .collect();
+        store
+            .expand_plugin_event(&event, &deliveries)
+            .map_err(|_| ())?;
+    }
+    // One bounded delivery at a time per process. A lease fences concurrent
+    // replicas; retries reuse the same signed delivery ID.
+    for _ in 0..8 {
+        let now = Utc::now().timestamp();
+        let delivery = state
+            .control_store
+            .lock()
+            .await
+            .claim_plugin_delivery(now)
+            .map_err(|_| ())?;
+        let Some(delivery) = delivery else {
+            break;
+        };
+        let success = deliver(state, &delivery).await.is_ok();
+        state
+            .control_store
+            .lock()
+            .await
+            .finish_plugin_delivery(&delivery, success, Utc::now().timestamp())
+            .map_err(|_| ())?;
+    }
+    Ok(())
+}
+async fn deliver(state: &AppState, d: &PluginDelivery) -> Result<(), ErrorResponse> {
+    let hook = parse_hook(&d.hook).ok_or_else(bad)?;
+    let event = json!({"tenant_id":d.tenant_id,"data":d.event,"delivery_id":d.id});
+    execute_plugin(state, d.tenant_id, d.plugin_id, hook, d.id, event).await
+}
+pub(super) fn spawn_dispatcher(state: AppState) {
+    tokio::spawn(async move {
+        let mut cursor = 0;
+        loop {
+            let _ = tick(&state, &mut cursor).await;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+    #[test]
+    fn stable_delivery_ids_are_scoped() {
+        let plugin = Uuid::new_v4();
+        assert_eq!(delivery_id("job:1", plugin), delivery_id("job:1", plugin));
+        assert_ne!(delivery_id("job:1", plugin), delivery_id("job:2", plugin));
+        assert_ne!(
+            delivery_id("job:1", plugin),
+            delivery_id("job:1", Uuid::new_v4())
+        );
+    }
 }

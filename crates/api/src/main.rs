@@ -390,6 +390,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     alerts::spawn_uptime_monitor(state.clone());
+    plugins::spawn_dispatcher(state.clone());
     let app = app(state);
 
     let listener = TcpListener::bind(&listen_addr).await?;
