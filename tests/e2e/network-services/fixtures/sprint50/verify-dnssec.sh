@@ -2,7 +2,7 @@
 set -eu
 base=/tmp/fp-dnssec
 query() {
-    delv @127.0.0.1 -p 5354 -a "$base/anchor.conf" www.example.test. A
+    delv @127.0.0.1 -p 5354 -a "$base/anchor.conf" +root=test. www.example.test. A
 }
 valid() {
     output=$(query 2>&1) || return 1
