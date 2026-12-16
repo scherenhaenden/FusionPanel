@@ -277,7 +277,7 @@ impl PostgresJobStore {
                     "CREATE TRIGGER IF NOT EXISTS ",
                     1,
                 ))?;
-                verify_capture_trigger(&capture, name, &sql)?;
+                verify_capture_trigger(&capture, &name, &sql)?;
             }
             capture.commit()?;
         }
@@ -288,7 +288,7 @@ impl PostgresJobStore {
                 r.get(0)
             })?;
         for (name, sql) in capture_triggers() {
-            verify_capture_trigger(&snapshot, name, &sql)?;
+            verify_capture_trigger(&snapshot, &name, &sql)?;
         }
         after_snapshot();
         copy_sqlite_rows(&snapshot, &mut tx, None)?;
@@ -301,7 +301,7 @@ impl PostgresJobStore {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for (name, sql) in capture_triggers() {
-            verify_capture_trigger(&cutover, name, &sql)?;
+            verify_capture_trigger(&cutover, &name, &sql)?;
         }
         {
             let mut statement = cutover.prepare(
