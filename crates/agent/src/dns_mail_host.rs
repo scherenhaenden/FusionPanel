@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,40 +16,64 @@ pub trait HostCommandRunner {
     }
 }
 
+// Host operations never resolve executables through the caller's PATH.
+fn executable(program: &str) -> Result<&'static str, String> {
+    match program {
+        "named-checkzone" => Ok("/usr/bin/named-checkzone"),
+        "named-checkconf" => Ok("/usr/bin/named-checkconf"),
+        "dnssec-signzone" => Ok("/usr/bin/dnssec-signzone"),
+        "dnssec-verify" => Ok("/usr/bin/dnssec-verify"),
+        "rndc" => Ok("/usr/sbin/rndc"),
+        "postconf" => Ok("/usr/sbin/postconf"),
+        "postfix" => Ok("/usr/sbin/postfix"),
+        "rspamadm" => Ok("/usr/bin/rspamadm"),
+        "systemctl" => Ok("/usr/bin/systemctl"),
+        "pdnsutil" => Ok("/usr/bin/pdnsutil"),
+        "dig" => Ok("/usr/bin/dig"),
+        _ => Err("unsupported host executable".into()),
+    }
+}
+
 pub struct SystemHostCommandRunner;
 
 impl HostCommandRunner for SystemHostCommandRunner {
     fn output(&self, program: &str, args: &[&str]) -> Result<String, String> {
-        let file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-        let stdout = file.reopen().map_err(|e| e.to_string())?;
-        let mut child = Command::new(program)
+        let mut child = Command::new(executable(program)?)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C")
             .args(args)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(stdout))
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            match child.try_wait().map_err(|e| e.to_string())? {
-                Some(status) if status.success() => break,
-                Some(status) => return Err(format!("{program} exited with {status}")),
-                None if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{program} timed out"));
-                }
-                None => std::thread::sleep(Duration::from_millis(100)),
+        let stdout = child.stdout.take().ok_or("missing command stdout")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let result = stdout.take(65537).read_to_end(&mut bytes).map(|_| bytes);
+            let _ = tx.send(result);
+        });
+        let bytes = match rx.recv_timeout(Duration::from_secs(90)) {
+            Ok(Ok(bytes)) if bytes.len() <= 65536 => bytes,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} output exceeded limit or timed out"));
             }
+        };
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("{program} exited with {status}"));
         }
-        let metadata = file.as_file().metadata().map_err(|e| e.to_string())?;
-        if metadata.len() > 65536 {
-            return Err("command output exceeds limit".into());
-        }
-        std::fs::read_to_string(file.path()).map_err(|e| e.to_string())
+        String::from_utf8(bytes).map_err(|e| e.to_string())
     }
     fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
-        let mut child = Command::new(program)
+        let mut child = Command::new(executable(program)?)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -333,6 +357,328 @@ pub fn sync_mail_relay(
         ));
     }
     Ok(())
+}
+
+/// Dedicated, loopback-only PowerDNS instance backed by one SQLite zone.
+/// All fields must come from root-owned inventory, not from a job payload.
+#[derive(Debug, Clone)]
+pub struct PowerDnsSigningConfig {
+    pub domain: String,
+    pub config_dir: PathBuf,
+    pub database: PathBuf,
+    pub local_port: u16,
+    /// Explicit authorization for a service-wide stop/start maintenance window.
+    pub allow_service_maintenance: bool,
+}
+
+fn pdns_config(database: &Path, port: u16) -> Result<String, String> {
+    let path = path_str(database)?;
+    if !path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err("unsupported database path characters".into());
+    }
+    Ok(format!("launch=gsqlite3\ngsqlite3-database={path}\ngsqlite3-dnssec=yes\ninclude-dir=\nlocal-address=127.0.0.1\nlocal-port={port}\nallow-axfr-ips=127.0.0.1\n"))
+}
+
+fn no_sqlite_sidecars(path: &Path) -> Result<(), String> {
+    let name = path_str(path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        if Path::new(&format!("{name}{suffix}")).exists() {
+            return Err(format!(
+                "SQLite sidecar {suffix} present; maintenance refused"
+            ));
+        }
+    }
+    Ok(())
+}
+
+struct ExclusiveSqlite {
+    child: std::process::Child,
+    _input: std::process::ChildStdin,
+}
+
+impl Drop for ExclusiveSqlite {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn lock_single_zone(database: &Path, domain: &str) -> Result<ExclusiveSqlite, String> {
+    // Domain is validated before this function. Hold a real SQLite exclusive
+    // transaction until the staged database has been installed.
+    let mut child = Command::new("/usr/bin/sqlite3")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .args(["-batch", "-bail", path_str(database)?])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut input = child.stdin.take().ok_or("missing SQLite stdin")?;
+    let stdout = child.stdout.take().ok_or("missing SQLite stdout")?;
+    let sql = format!("BEGIN EXCLUSIVE; SELECT CASE WHEN (SELECT count(*) FROM domains)=1 AND (SELECT count(*) FROM domains WHERE name='{domain}')=1 THEN 'FUSIONPANEL_LOCKED' ELSE 'INVALID_ZONE' END;\n");
+    if let Err(e) = input.write_all(sql.as_bytes()).and_then(|_| input.flush()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let mut reader = Read::take(BufReader::new(stdout), 256);
+        let result = reader.read_line(&mut line).map(|_| line);
+        let _ = tx.send(result);
+    });
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(Ok(line)) if line.trim() == "FUSIONPANEL_LOCKED" => Ok(ExclusiveSqlite {
+            child,
+            _input: input,
+        }),
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("could not lock and verify a single-zone gsqlite3 database".into())
+        }
+    }
+}
+
+fn service_state(runner: &dyn HostCommandRunner) -> Result<String, String> {
+    Ok(runner
+        .output(
+            "systemctl",
+            &[
+                "show",
+                "--value",
+                "--property",
+                "ActiveState",
+                "fusionpanel-pdns.service",
+            ],
+        )?
+        .trim()
+        .to_owned())
+}
+
+fn stop_dedicated_pdns(runner: &dyn HostCommandRunner) -> Result<(), String> {
+    runner.run("systemctl", &["stop", "fusionpanel-pdns.service"])?;
+    if service_state(runner)? != "inactive" {
+        return Err("PowerDNS did not stop".into());
+    }
+    Ok(())
+}
+
+fn start_dedicated_pdns(runner: &dyn HostCommandRunner) -> Result<(), String> {
+    runner.run("systemctl", &["start", "fusionpanel-pdns.service"])?;
+    if service_state(runner)? != "active" {
+        return Err("PowerDNS did not start".into());
+    }
+    Ok(())
+}
+
+fn record_type(line: &str, kind: &str) -> bool {
+    line.split_whitespace().nth(3) == Some(kind)
+}
+
+fn verify_authoritative(
+    config: &PowerDnsSigningConfig,
+    stage: &Path,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    let port = config.local_port.to_string();
+    let domain = config.domain.as_str();
+    let soa = runner.output(
+        "dig",
+        &[
+            "@127.0.0.1",
+            "-p",
+            &port,
+            domain,
+            "SOA",
+            "+norecurse",
+            "+dnssec",
+            "+comments",
+            "+answer",
+            "+nostats",
+        ],
+    )?;
+    let flags = soa
+        .lines()
+        .find(|line| line.starts_with(";; flags:"))
+        .ok_or("missing authoritative response flags")?;
+    let authoritative = flags
+        .split_whitespace()
+        .any(|f| f.trim_end_matches(';') == "aa");
+    if !authoritative
+        || !soa
+            .lines()
+            .any(|line| record_type(line, "RRSIG") && line.split_whitespace().nth(4) == Some("SOA"))
+    {
+        return Err("PowerDNS did not serve an authoritative signed SOA".into());
+    }
+    let transfer = runner.output(
+        "dig",
+        &[
+            "@127.0.0.1",
+            "-p",
+            &port,
+            domain,
+            "AXFR",
+            "+tcp",
+            "+dnssec",
+            "+noall",
+            "+answer",
+            "+nostats",
+        ],
+    )?;
+    let mut lines: Vec<&str> = transfer.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() < 3
+        || !lines.iter().any(|l| record_type(l, "DNSKEY"))
+        || !lines.iter().any(|l| record_type(l, "RRSIG"))
+    {
+        return Err("authoritative transfer lacks DNSSEC records".into());
+    }
+    // AXFR repeats the SOA at the end. Remove only an identical final record.
+    if lines.first() == lines.last() {
+        lines.pop();
+    }
+    let zone = stage.join("authoritative.zone");
+    fs::write(&zone, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    runner.run("dnssec-verify", &["-o", domain, path_str(&zone)?])
+}
+
+/// Secure and rectify one dedicated gsqlite3 zone during an explicitly approved
+/// maintenance window. The fixed service and exact managed configuration prevent
+/// accidentally stopping a shared PowerDNS instance. Parent DS publication and
+/// public-chain rollover remain external operations.
+pub fn sign_powerdns_zone(
+    config: &PowerDnsSigningConfig,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    if !config.allow_service_maintenance
+        || !valid_domain(&config.domain)
+        || config.local_port < 1024
+    {
+        return Err(
+            "PowerDNS maintenance not explicitly authorized or invalid configuration".into(),
+        );
+    }
+    trusted_existing(&config.config_dir, true)?;
+    trusted_existing(&config.database, false)?;
+    let conf = config.config_dir.join("pdns.conf");
+    trusted_existing(&conf, false)?;
+    if fs::read_to_string(&conf).map_err(|e| e.to_string())?
+        != pdns_config(&config.database, config.local_port)?
+    {
+        return Err(
+            "PowerDNS configuration is not the exact dedicated managed configuration".into(),
+        );
+    }
+    let dir = path_str(&config.config_dir)?;
+    if !dir
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err("unsupported PowerDNS configuration path".into());
+    }
+    let exec = runner.output(
+        "systemctl",
+        &[
+            "show",
+            "--value",
+            "--property",
+            "ExecStart",
+            "fusionpanel-pdns.service",
+        ],
+    )?;
+    let expected = format!("argv[]=/usr/sbin/pdns_server --config-dir={dir} ;");
+    if exec.matches("argv[]=").count() != 1 || !exec.contains(&expected) {
+        return Err("dedicated PowerDNS service command does not match inventory".into());
+    }
+    if service_state(runner)? != "active" {
+        return Err("dedicated PowerDNS service is not active".into());
+    }
+    no_sqlite_sidecars(&config.database)?;
+    if let Err(error) = stop_dedicated_pdns(runner) {
+        let recovery = start_dedicated_pdns(runner);
+        return Err(format!("stop failed: {error}; restart: {recovery:?}"));
+    }
+    let mut backup: Option<PathBuf> = None;
+    let mut swapped = false;
+    let result = (|| {
+        no_sqlite_sidecars(&config.database)?;
+        let _lock = lock_single_zone(&config.database, &config.domain)?;
+        no_sqlite_sidecars(&config.database)?;
+        let metadata = fs::metadata(&config.database).map_err(|e| e.to_string())?;
+        if metadata.len() > 256 * 1024 * 1024 {
+            return Err("dedicated DNS database exceeds 256 MiB".into());
+        }
+        let parent = config.database.parent().ok_or("missing database parent")?;
+        let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+        let staged_db = stage.path().join("staged.sqlite");
+        fs::copy(&config.database, &staged_db).map_err(|e| e.to_string())?;
+        fs::write(
+            stage.path().join("pdns.conf"),
+            pdns_config(&staged_db, config.local_port)?,
+        )
+        .map_err(|e| e.to_string())?;
+        let cfg_arg = format!("--config-dir={}", path_str(stage.path())?);
+        for action in ["secure-zone", "rectify-zone", "check-zone"] {
+            runner.run("pdnsutil", &[&cfg_arg, action, &config.domain])?;
+        }
+        no_sqlite_sidecars(&staged_db)?;
+        chown(&staged_db, Some(metadata.uid()), Some(metadata.gid())).map_err(|e| e.to_string())?;
+        fs::set_permissions(&staged_db, metadata.permissions()).map_err(|e| e.to_string())?;
+        let backup_path = parent.join(format!(
+            ".fusionpanel-pdns-rollback-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        fs::hard_link(&config.database, &backup_path).map_err(|e| e.to_string())?;
+        backup = Some(backup_path);
+        fs::rename(&staged_db, &config.database).map_err(|e| e.to_string())?;
+        swapped = true;
+        drop(_lock);
+        start_dedicated_pdns(runner)?;
+        verify_authoritative(config, stage.path(), runner)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            if let Some(path) = backup {
+                fs::remove_file(path)
+                    .map_err(|e| format!("signed zone active; backup cleanup failed: {e}"))?;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if swapped {
+                if let Err(e) = stop_dedicated_pdns(runner) {
+                    return Err(format!("{error}; cannot stop service for rollback: {e}; backup retained at {backup:?}"));
+                }
+                if let Err(e) = no_sqlite_sidecars(&config.database) {
+                    return Err(format!(
+                        "{error}; rollback refused: {e}; backup retained at {backup:?}"
+                    ));
+                }
+                let old = backup.as_ref().ok_or("missing rollback database")?;
+                if let Err(e) = fs::rename(old, &config.database) {
+                    return Err(format!(
+                        "{error}; database rollback failed: {e}; backup retained at {}",
+                        old.display()
+                    ));
+                }
+            } else if let Some(path) = &backup {
+                let _ = fs::remove_file(path);
+            }
+            let restart = start_dedicated_pdns(runner);
+            Err(format!(
+                "{error}; original database retained/restored; restart: {restart:?}"
+            ))
+        }
+    }
 }
 
 #[cfg(test)]
