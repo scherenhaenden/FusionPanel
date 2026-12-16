@@ -80,6 +80,18 @@ pub enum JobStoreError {
     #[error("Database error: {0}")]
     Database(#[from] rusqlite::Error),
 
+    #[error("PostgreSQL error: {0}")]
+    Postgres(#[from] postgres::Error),
+
+    #[error("Invalid PostgreSQL configuration: {0}")]
+    PostgresConfiguration(String),
+
+    #[error("PostgreSQL job backend has not been activated")]
+    BackendInactive,
+
+    #[error("PostgreSQL job migration or activation conflict")]
+    MigrationConflict,
+
     #[error("Job not found: {0}")]
     NotFound(JobId),
 

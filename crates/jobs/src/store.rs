@@ -14,7 +14,7 @@ const MAX_JOB_LOG_BYTES: usize = 1024 * 1024;
 pub const JOB_LEASE_TIMEOUT_SECONDS: i64 = 300;
 
 pub struct JobStore {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl JobStore {

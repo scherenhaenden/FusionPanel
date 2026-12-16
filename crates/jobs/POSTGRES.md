@@ -1,0 +1,31 @@
+# PostgreSQL job queue
+
+`PostgresJobStore::connect_with_ca` requires certificate-verified TLS.
+Connections initialize an inactive schema. Call `activate_empty` only for a
+new empty deployment. For an existing queue, stop all SQLite writers, call
+`migrate_quiesced_sqlite`, and switch all API instances to PostgreSQL only
+after success. The source data remains intact for inspection. The SQLite
+transaction installs persistent triggers rejecting INSERT, UPDATE and DELETE
+on jobs and logs before the PostgreSQL activation commits. This is an offline
+cutover and does not replicate subsequent writes.
+
+A failure before the SQLite commit rolls back the fence and the PostgreSQL
+transaction. A failure after that commit leaves SQLite fenced. Check the
+destination's fp_job_backend.active flag and copied data using a trusted
+administrative connection before recovery. If PostgreSQL is active, use it;
+if it is inactive and empty, retry migration. A lost commit response can be
+ambiguous. Never remove the SQLite triggers or resume source writers until
+destination state is verified. Recovery to SQLite after PostgreSQL writes
+requires a separately quiesced reverse migration. These triggers protect
+ordinary SQL writes, not administrators with permission to alter the schema.
+
+Independent store instances claim with PostgreSQL `FOR UPDATE SKIP LOCKED`.
+Completion and log append require the exact claim epoch and worker ID. Calls
+are synchronous and must run on blocking workers in an async application.
+The API still uses SQLite until explicitly integrated. Its log request must
+carry the claim epoch before enabling the PostgreSQL backend. SQLite fallback
+after activation requires a separate quiesced reverse migration.
+
+The hosted test starts a private, unprivileged TLS PostgreSQL instance and
+covers migration, concurrent claims and idempotency, stale epochs, log limits,
+and reconnect persistence. It does not qualify multi-node API failover.
