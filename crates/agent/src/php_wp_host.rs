@@ -455,7 +455,7 @@ pub fn stage_wordpress_core(
         .mode(0o700)
         .create(&stage)
         .map_err(|e| format!("create staging directory: {e}"))?;
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         chown(&stage, Some(uid), Some(gid)).map_err(|e| e.to_string())?;
         let version_arg = format!("--version={version}");
         let locale_arg = format!("--locale={locale}");
