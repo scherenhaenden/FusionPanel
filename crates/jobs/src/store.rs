@@ -116,12 +116,17 @@ impl JobStore {
         payload: &Value,
         target_node: &str,
     ) -> Result<JobId, JobStoreError> {
+        Self::validate_target(target_node)?;
+        self.create_with_target(kind, payload, Some(target_node))
+    }
+
+    fn validate_target(target_node: &str) -> Result<(), JobStoreError> {
         if target_node.is_empty() || target_node.len() > 255
             || target_node.trim() != target_node || target_node.chars().any(char::is_control)
         {
             return Err(JobStoreError::MalformedData("invalid target node".into()));
         }
-        self.create_with_target(kind, payload, Some(target_node))
+        Ok(())
     }
 
     /// Inspect the target without changing the existing Job wire format.
@@ -154,6 +159,31 @@ impl JobStore {
         idempotency_key: &str,
         fingerprint: &Value,
     ) -> Result<(JobId, bool), JobStoreError> {
+        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, None)
+    }
+
+    /// Idempotent creation restricted to one node. The target participates in
+    /// conflict detection, including conflicts with untargeted jobs.
+    pub fn create_targeted_idempotent(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        idempotency_key: &str,
+        fingerprint: &Value,
+        target_node: &str,
+    ) -> Result<(JobId, bool), JobStoreError> {
+        Self::validate_target(target_node)?;
+        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, Some(target_node))
+    }
+
+    fn create_idempotent_with_target(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        idempotency_key: &str,
+        fingerprint: &Value,
+        target_node: Option<&str>,
+    ) -> Result<(JobId, bool), JobStoreError> {
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 255 {
             return Err(JobStoreError::IdempotencyConflict);
@@ -166,21 +196,23 @@ impl JobStore {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if let Some((existing_id, existing_kind, existing_fingerprint)) = tx
+        if let Some((existing_id, existing_kind, existing_fingerprint, existing_target)) = tx
             .query_row(
-                "SELECT id, kind, idempotency_fingerprint FROM jobs WHERE idempotency_key = ?1",
+                "SELECT id, kind, idempotency_fingerprint, target_node FROM jobs WHERE idempotency_key = ?1",
                 [key],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()?
         {
             if existing_kind == kind
+                && existing_target.as_deref() == target_node
                 && existing_fingerprint.as_deref() == Some(fingerprint_str.as_str())
             {
                 tx.commit()?;
@@ -192,8 +224,8 @@ impl JobStore {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         tx.execute(
-            "INSERT INTO jobs (id, kind, payload, state, idempotency_key, idempotency_fingerprint, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-            params![id, kind, payload_str, JobState::Queued.as_str(), key, fingerprint_str, now],
+            "INSERT INTO jobs (id, kind, payload, state, idempotency_key, idempotency_fingerprint, created_at, updated_at, target_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+            params![id, kind, payload_str, JobState::Queued.as_str(), key, fingerprint_str, now, target_node],
         )?;
         tx.commit()?;
         Ok((id, true))
@@ -631,6 +663,17 @@ mod lease_tests {
         assert_eq!(reclaimed.id, legacy);
         assert!(store.claim_at("node-b", expired).unwrap().is_none());
         assert_eq!(store.claim_at("node-a", expired).unwrap().unwrap().id, targeted);
+    }
+
+    #[test]
+    fn idempotency_includes_target() {
+        let mut store = JobStore::in_memory().unwrap();
+        let data = json!({"value": 1});
+        let (id, created) = store.create_targeted_idempotent("agent", &data, "key", &data, "node-a").unwrap();
+        assert!(created);
+        assert_eq!(store.create_targeted_idempotent("agent", &data, "key", &data, "node-a").unwrap(), (id, false));
+        assert!(matches!(store.create_targeted_idempotent("agent", &data, "key", &data, "node-b"), Err(JobStoreError::IdempotencyConflict)));
+        assert!(matches!(store.create_idempotent("agent", &data, "key", &data), Err(JobStoreError::IdempotencyConflict)));
     }
 
     #[test]
