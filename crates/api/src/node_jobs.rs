@@ -345,7 +345,8 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
-        "container.apply"
+        "compose.apply"
+            | "container.apply"
             | "container.start"
             | "container.stop"
             | "container.restart"
@@ -629,6 +630,7 @@ async fn complete_job(
     super::dns::record_completion(&state, &completed).await?;
     super::cron::record_completion(&state, &completed).await?;
     super::containers::record_completion(&state, &completed).await?;
+    super::containers_adv_ext::record_compose_completion(&state, &completed).await?;
     super::deployments::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::mail::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::wordpress::record_completion(&state, &completed, request.result.as_ref()).await?;
