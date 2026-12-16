@@ -111,6 +111,9 @@ impl ApiJobs {
     pub(super) fn list(&self) -> Result<Vec<Job>> {
         dispatch!(self, list())
     }
+    pub(super) fn succeeded_after(&self, cursor: i64, limit: u32) -> Result<Vec<(i64, Job)>> {
+        dispatch!(self, succeeded_after(cursor, limit))
+    }
     pub(super) fn claim(&mut self, worker: &str) -> Result<Option<Job>> {
         dispatch!(self, claim(worker))
     }

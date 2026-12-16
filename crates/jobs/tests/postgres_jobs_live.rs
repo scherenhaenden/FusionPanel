@@ -202,6 +202,39 @@ fn postgres_jobs_migration_claims_fences_and_logs() {
     let ids: Vec<_> = results.iter().flat_map(|r| r.2.iter().cloned()).collect();
     assert_eq!(ids.len(), 41);
     assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 41);
+    // A lower scan ID can complete after a higher one. Wrapping the cursor
+    // must recover it, and non-agent operations must stay excluded.
+    let first = pg.create("agent_operation", &json!({"order": 1})).unwrap();
+    let second = pg.create("agent_operation", &json!({"order": 2})).unwrap();
+    let a = pg.claim("scan-worker").unwrap().unwrap();
+    let b = pg.claim("scan-worker").unwrap().unwrap();
+    assert_eq!(a.id, first);
+    assert_eq!(b.id, second);
+    pg.transition_for_worker_fenced(
+        &b.id,
+        "scan-worker",
+        b.claim_epoch,
+        JobState::Succeeded,
+        None,
+    )
+    .unwrap();
+    let page = pg.succeeded_after(0, 100).unwrap();
+    let cursor = page.iter().find(|(_, job)| job.id == second).unwrap().0;
+    assert!(!page.iter().any(|(_, job)| job.id == first));
+    pg.transition_for_worker_fenced(
+        &a.id,
+        "scan-worker",
+        a.claim_epoch,
+        JobState::Succeeded,
+        None,
+    )
+    .unwrap();
+    assert!(pg.succeeded_after(cursor, 100).unwrap().is_empty());
+    assert!(pg
+        .succeeded_after(0, 100)
+        .unwrap()
+        .iter()
+        .any(|(_, job)| job.id == first));
     drop(pg);
     let reopened = PostgresJobStore::connect_with_ca(&dsn, &[ca]).unwrap();
     assert_eq!(reopened.get(&id).unwrap().state, JobState::Succeeded);
