@@ -14,7 +14,7 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 thiserror = "1.0"
 async-trait = "0.1"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 containers = { path = "../../modules/containers" }
 identity = { path = "../../modules/identity" }
