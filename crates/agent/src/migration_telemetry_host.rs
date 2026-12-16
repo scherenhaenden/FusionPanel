@@ -345,6 +345,33 @@ async fn send_otlp(base: &str, signal: &str, traceparent: &str, body: Value) -> 
     Ok(())
 }
 
+/// Export a completed build span linked to the dispatch context.
+pub async fn export_build_trace(
+    base: &str,
+    inbound: &str,
+    started: std::time::SystemTime,
+    succeeded: bool,
+) -> Result<(), String> {
+    let parent = TraceParent::parse(inbound)?;
+    let start = started
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "invalid start time")?
+        .as_nanos()
+        .to_string();
+    let end = unix_nanos()?;
+    let span_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
+    let traceparent = format!("00-{}-{span_id}-{}", parent.trace_id, parent.flags);
+    let body = json!({"resourceSpans":[{
+        "resource":{"attributes":[{"key":"service.name","value":{"stringValue":"fusionpanel-agent"}}]},
+        "scopeSpans":[{"scope":{"name":"fusionpanel.agent.build"},"spans":[{
+            "traceId":parent.trace_id,"spanId":span_id,"parentSpanId":parent.parent_id,
+            "name":"build.host","kind":5,"startTimeUnixNano":start,"endTimeUnixNano":end,
+            "status":{"code":if succeeded {1} else {2}}
+        }]}]
+    }]});
+    send_otlp(base, "traces", &traceparent, body).await
+}
+
 /// Export real interface counters and a child span linked to the inbound
 /// traceparent. The collector endpoint is trusted operator configuration.
 pub async fn export_network_telemetry(base: &str, inbound: &str) -> Result<String, String> {
@@ -384,6 +411,64 @@ pub async fn export_network_telemetry(base: &str, inbound: &str) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn build_trace_exports_a_linked_span_to_a_real_collector() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let collector = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            let (header_end, length) = loop {
+                let mut buf = [0; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0 && data.len() < 65536);
+                data.extend_from_slice(&buf[..n]);
+                if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&data[..pos]);
+                    let length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    break (pos + 4, length);
+                }
+            };
+            while data.len() < header_end + length {
+                let mut buf = [0; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0 && data.len() < 65536);
+                data.extend_from_slice(&buf[..n]);
+            }
+            let headers = String::from_utf8_lossy(&data[..header_end]).to_string();
+            let body: Value =
+                serde_json::from_slice(&data[header_end..header_end + length]).unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await
+                .unwrap();
+            (headers, body)
+        });
+        let incoming = "00-12345678901234567890123456789012-1234567890123456-01";
+        export_build_trace(
+            &format!("http://{address}"),
+            incoming,
+            SystemTime::now(),
+            true,
+        )
+        .await
+        .unwrap();
+        let (headers, body) = collector.await.unwrap();
+        assert!(headers.starts_with("POST /v1/traces "));
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["traceId"], "12345678901234567890123456789012");
+        assert_eq!(span["parentSpanId"], "1234567890123456");
+        assert_eq!(span["name"], "build.host");
+        assert_eq!(span["status"]["code"], 1);
+    }
     #[test]
     fn traceparent_rejects_zero_and_malformed_ids() {
         assert!(

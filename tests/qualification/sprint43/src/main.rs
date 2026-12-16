@@ -26,6 +26,7 @@ async fn validate_inputs() {
         project_id: Uuid::new_v4(),
         node_id: Uuid::new_v4(),
         build_system: None,
+        traceparent: None,
         action: BuildHostAction::Build {
             revision: "--help".into(),
         },

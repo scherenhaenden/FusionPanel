@@ -957,6 +957,8 @@ impl AgentWorker {
             }
             Ok(TypedOperation::BuildHost(payload)) => {
                 let node_id = Uuid::parse_str(&node.node_id).unwrap_or(Uuid::nil());
+                let traceparent = payload.traceparent.clone();
+                let started = std::time::SystemTime::now();
                 let (log_sender, mut log_receiver) = tokio::sync::mpsc::channel(64);
                 let future =
                     crate::build_runtime::dispatch_with_logs(node_id, payload, Some(log_sender));
@@ -997,6 +999,22 @@ impl AgentWorker {
                     }
                 })
                 .await;
+                if let (Some(parent), Ok(endpoint)) = (
+                    traceparent.as_deref(),
+                    std::env::var("FUSIONPANEL_OTLP_ENDPOINT"),
+                ) {
+                    // Telemetry must not change the result of the host operation.
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        crate::migration_telemetry_host::export_build_trace(
+                            &endpoint,
+                            parent,
+                            started,
+                            result.is_ok(),
+                        ),
+                    )
+                    .await;
+                }
                 match result {
                     Ok(value) => OperationOutcome::success_with_result(
                         "Host operation completed".into(),
