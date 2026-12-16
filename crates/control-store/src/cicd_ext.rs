@@ -56,7 +56,11 @@ pub fn simulate_build_execution(
     };
 
     let (install_cmd, compile_cmd, start_cmd) = match language {
-        "nodejs" => ("npm ci --prefer-offline", "npm run build", "node dist/server.js"),
+        "nodejs" => (
+            "npm ci --prefer-offline",
+            "npm run build",
+            "node dist/server.js",
+        ),
         "python" => (
             "pip install --no-cache-dir -r requirements.txt",
             "python -m compileall -q .",
@@ -72,7 +76,11 @@ pub fn simulate_build_execution(
             "CGO_ENABLED=0 go build -o /out/server ./...",
             "/out/server",
         ),
-        _ => ("echo 'static assets'", "echo 'verified index.html'", "nginx -g 'daemon off;'"),
+        _ => (
+            "echo 'static assets'",
+            "echo 'verified index.html'",
+            "nginx -g 'daemon off;'",
+        ),
     };
 
     if let Some(phase) = fail_phase.map(str::trim).filter(|s| !s.is_empty()) {
@@ -292,7 +300,14 @@ fn redact_secret(secret: &str) -> String {
     if secret.len() <= 4 {
         "****".to_string()
     } else {
-        let tail: String = secret.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = secret
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         format!("****{tail}")
     }
 }

@@ -144,7 +144,17 @@ fn valid_key(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
-type InvoiceRow = (String, String, i64, i64, String, i64, String, String, Option<i64>);
+type InvoiceRow = (
+    String,
+    String,
+    i64,
+    i64,
+    String,
+    i64,
+    String,
+    String,
+    Option<i64>,
+);
 
 fn invoice_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InvoiceRow> {
     Ok((
@@ -558,7 +568,10 @@ impl ControlStore {
     }
     /// Accept an already authenticated provider event. Event IDs are globally
     /// unique and the digest fences conflicting replays.
-    #[expect(clippy::too_many_arguments, reason = "Preserve the authenticated payment event storage contract")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the authenticated payment event storage contract"
+    )]
     pub fn apply_billing_payment(
         &mut self,
         event_id: &str,

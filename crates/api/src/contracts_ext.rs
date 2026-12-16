@@ -30,10 +30,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/openapi.json", get(get_openapi_spec))
         .route("/v1/contracts/drift-check", post(run_drift_check))
         .route("/v1/contracts/sdks", get(get_sdks_metadata))
-        .route(
-            "/v1/contracts/terraform/state",
-            get(get_terraform_state),
-        )
+        .route("/v1/contracts/terraform/state", get(get_terraform_state))
         .route("/v1/contracts/terraform/plan", post(plan_terraform))
         .route("/v1/contracts/terraform/apply", post(apply_terraform))
         .route("/v1/contracts/terraform/destroy", post(destroy_terraform))
@@ -51,19 +48,20 @@ fn bad_request_static(message: &'static str) -> ErrorResponse {
 fn map_parse_error(err: StoreError) -> ErrorResponse {
     match err {
         StoreError::Parse(msg) => {
-            let static_msg: &'static str = if msg.contains("local-exec") || msg.contains("provisioner") {
-                "Unsafe provisioner/local-exec blocks are prohibited in control-plane Terraform"
-            } else if msg.contains("Unsupported Terraform resource type") {
-                "Unsupported Terraform resource type"
-            } else if msg.contains("Invalid Terraform resource name") {
-                "Invalid Terraform resource name"
-            } else if msg.contains("Invalid JSON") || msg.contains("JSON manifest") {
-                "Invalid JSON Terraform manifest"
-            } else if msg.contains("format must be") {
-                "format must be 'hcl' or 'json'"
-            } else {
-                "Invalid Terraform configuration"
-            };
+            let static_msg: &'static str =
+                if msg.contains("local-exec") || msg.contains("provisioner") {
+                    "Unsafe provisioner/local-exec blocks are prohibited in control-plane Terraform"
+                } else if msg.contains("Unsupported Terraform resource type") {
+                    "Unsupported Terraform resource type"
+                } else if msg.contains("Invalid Terraform resource name") {
+                    "Invalid Terraform resource name"
+                } else if msg.contains("Invalid JSON") || msg.contains("JSON manifest") {
+                    "Invalid JSON Terraform manifest"
+                } else if msg.contains("format must be") {
+                    "format must be 'hcl' or 'json'"
+                } else {
+                    "Invalid Terraform configuration"
+                };
             bad_request_static(static_msg)
         }
         _ => node_jobs::internal_error(),
@@ -96,11 +94,9 @@ async fn run_drift_check(
     require_website_permission(&context, Permission::TenantManageUsers, None)?;
 
     let req = payload.map(|Json(v)| v).unwrap_or_default();
-    let custom_routes: Option<Vec<(String, String)>> = req.registered_routes.map(|list| {
-        list.into_iter()
-            .map(|r| (r.method, r.path))
-            .collect()
-    });
+    let custom_routes: Option<Vec<(String, String)>> = req
+        .registered_routes
+        .map(|list| list.into_iter().map(|r| (r.method, r.path)).collect());
 
     let now = Utc::now().to_rfc3339();
     let report = evaluate_route_drift(custom_routes.as_deref(), &now);
@@ -244,12 +240,7 @@ async fn destroy_terraform(
         .control_store
         .lock()
         .await
-        .destroy_terraform(
-            tenant_id,
-            req.addresses.as_deref(),
-            req.destroy_all,
-            &now,
-        )
+        .destroy_terraform(tenant_id, req.addresses.as_deref(), req.destroy_all, &now)
         .map_err(|_| node_jobs::internal_error())?;
 
     Ok(Json(json!(result)))
@@ -309,7 +300,10 @@ mod tests {
         assert_eq!(drift_clean["zero_drift"], true);
         assert_eq!(drift_clean["status"], "clean");
         assert_eq!(drift_clean["contract_version"], "3.1.0");
-        assert!(drift_clean["missing_in_spec"].as_array().unwrap().is_empty());
+        assert!(drift_clean["missing_in_spec"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         assert!(drift_clean["extra_in_spec"].as_array().unwrap().is_empty());
         assert_eq!(drift_clean["spec_sha256"].as_str().unwrap().len(), 64);
 
