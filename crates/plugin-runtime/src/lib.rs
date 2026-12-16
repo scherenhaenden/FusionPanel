@@ -365,10 +365,14 @@ pub struct CatalogEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CatalogFeed {
+    #[serde(rename = "github", alias = "git_hub")]
     GitHub {
         owner: String,
         repository: String,
         commit: String,
+        /// Optional repository-relative path. Defaults to catalog.json.
+        #[serde(default)]
+        path: Option<String>,
     },
     Oci {
         registry: String,
@@ -434,16 +438,21 @@ where
             owner,
             repository,
             commit,
+            path,
         } => {
+            let path = path.as_deref().unwrap_or("catalog.json");
             if !segment(owner)
                 || !segment(repository)
                 || commit.len() != 40
                 || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+                || path.len() > 512
+                || !path.split('/').all(segment)
+                || !path.ends_with(".json")
             {
                 return Err("invalid Git catalog reference".into());
             }
             fetch_url(format!(
-                "https://raw.githubusercontent.com/{owner}/{repository}/{commit}/catalog.json"
+                "https://raw.githubusercontent.com/{owner}/{repository}/{commit}/{path}"
             ))
             .await?
         }
