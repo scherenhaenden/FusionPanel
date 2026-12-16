@@ -398,6 +398,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "resource backend initialization failed")??;
     let app = app(state);
     let app = if let Some(backend) = backend {
+        backend.spawn_maintenance();
         app.layer(axum::Extension(backend))
     } else {
         app
