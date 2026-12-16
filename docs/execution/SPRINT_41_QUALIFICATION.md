@@ -1,15 +1,25 @@
 # Sprint 41 qualification evidence
 
-The integration candidate before this documentation change is
-`38ec6565bf023a0defe590fa5728d29729af765d`.
+## Candidate and results
 
-## Results
+The release candidate at `36ebebb0c3118722c98fbaf995b3aaeb41dd17a8`
+passed [CI Qualification](https://github.com/scherenhaenden/FusionPanel/actions/runs/49763109251).
+Discovery, validation, dependency checks, frontend unit checks, and workspace
+and standalone agent compilation, formatting, Clippy and tests passed.
+The workflow skipped the Sprint 2-specific browser and release jobs.
 
-- `cargo test --locked --workspace` passed 234 tests.
-- `cargo test --locked --manifest-path crates/agent/Cargo.toml` passed 75 tests.
-- The disposable hosted Linux acceptance run [49751896591](https://github.com/scherenhaenden/FusionPanel/actions/runs/49751896591) passed against `bb66cfb`. Its Rust source, workspace manifests and lockfile match the integration candidate. The fixture exercised quota enforcement, traffic control, Nginx/ModSecurity, fail2ban, AppArmor, systemd isolation and invalid-configuration rollback.
-- The privileged fixture has been removed from the active workflow. Subsequent [unit-only CI](https://github.com/scherenhaenden/FusionPanel/actions/runs/49752607797) passed.
+The earlier disposable hosted Linux acceptance run
+[49751896591](https://github.com/scherenhaenden/FusionPanel/actions/runs/49751896591)
+passed against `bb66cfb`. Its fixture exercised quota enforcement, traffic
+control, Nginx/ModSecurity, fail2ban, AppArmor, systemd isolation and invalid
+configuration rollback. This is historical acceptance evidence. The later
+candidate includes quality fixes and is not the identical SHA. The hosted
+fixture was removed from the active workflow after that run. No production
+services were contacted.
 
-## Quality remediation
+## Scope
 
-`cargo fmt --all -- --check` reports existing formatting drift across the workspace. `cargo clippy --locked --workspace --all-targets -- -D warnings` stops on 16 warnings in the pre-existing control-store code. These files are unchanged from the base branch. The remediation in PR #833 passes both commands. The workspace and standalone agent regression suites also pass after the remediation. The hosted acceptance evidence above applies to the same host drivers before formatting. The release PR remains pending.
+The sprint includes typed host operations, node-targeted jobs, quota and
+bandwidth drivers, managed security configuration and administrator-controlled
+API enqueueing. Hosted acceptance is limited to the disposable Linux fixture.
+The candidate has no production deployment evidence.
