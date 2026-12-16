@@ -374,3 +374,29 @@ async fn suspended_user_cannot_log_in() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert!(response.headers().get("set-cookie").is_none());
 }
+
+#[tokio::test]
+async fn bulk_revoked_user_cannot_create_a_new_session() {
+    let store = setup_store();
+    let locked = store.lock().await;
+    let user = locked.get_user_by_username("testuser").unwrap().unwrap();
+    locked
+        .record_revocation("user", &user.id().to_string(), "test")
+        .unwrap();
+    drop(locked);
+    let response = setup_app(store)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"username":"testuser","password":"password123"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers().get("set-cookie").is_none());
+}

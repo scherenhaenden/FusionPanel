@@ -106,6 +106,12 @@ async fn login_handler(
         error: "Internal error creating session".into(),
     })?;
 
+    if store.is_revoked(&session).unwrap_or(true) {
+        return Err(ErrorResponse {
+            error: "Invalid credentials".into(),
+        });
+    }
+
     if store.save_session(&session).is_err() {
         return Err(ErrorResponse {
             error: "Internal error saving session".into(),
