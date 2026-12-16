@@ -125,15 +125,34 @@ struct WordPress {
     uid: u32,
     root: PathBuf,
     binary: PathBuf,
+    redis_socket: Option<PathBuf>,
+    stage: Option<WordPressStage>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordPressStage {
+    parent: PathBuf,
+    version: String,
+    locale: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Zone {
     zone_id: Uuid,
     domain: String,
-    unsigned_zone: PathBuf,
-    key_dir: PathBuf,
-    signed_zone: PathBuf,
+    unsigned_zone: Option<PathBuf>,
+    key_dir: Option<PathBuf>,
+    signed_zone: Option<PathBuf>,
+    powerdns: Option<PowerDns>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PowerDns {
+    config_dir: PathBuf,
+    database: PathBuf,
+    local_port: u16,
+    #[serde(default)]
+    allow_service_maintenance: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +269,7 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
     if data.node_id != expected_node {
         return Err("inventory node mismatch".into());
     }
+    let request_id = request.request_id;
     match request.operation.clone() {
         ServiceOperation::BackupCreate { tenant_id, site_id } => {
             let mut s = site(&mut data, tenant_id, site_id)?;
@@ -286,13 +306,34 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
                         .into_iter()
                         .find(|z| z.zone_id == zone_id)
                         .ok_or("zone not found")?;
-                    let config = dm::BindSigningConfig {
-                        domain: z.domain,
-                        unsigned_zone: z.unsigned_zone,
-                        key_dir: z.key_dir,
-                        signed_zone: z.signed_zone,
-                    };
-                    dm::sign_bind_zone(&config, &dm::SystemHostCommandRunner).map_err(failed)?;
+                    if let Some(p) = z.powerdns {
+                        if z.unsigned_zone.is_some()
+                            || z.key_dir.is_some()
+                            || z.signed_zone.is_some()
+                        {
+                            return Err("ambiguous DNS backend".into());
+                        }
+                        let config = dm::PowerDnsSigningConfig {
+                            domain: z.domain,
+                            config_dir: p.config_dir,
+                            database: p.database,
+                            local_port: p.local_port,
+                            allow_service_maintenance: p.allow_service_maintenance,
+                        };
+                        dm::sign_powerdns_zone(&config, &dm::SystemHostCommandRunner)
+                            .map_err(failed)?;
+                    } else {
+                        let config = dm::BindSigningConfig {
+                            domain: z.domain,
+                            unsigned_zone: z
+                                .unsigned_zone
+                                .ok_or("BIND unsigned zone not configured")?,
+                            key_dir: z.key_dir.ok_or("BIND key directory not configured")?,
+                            signed_zone: z.signed_zone.ok_or("BIND signed zone not configured")?,
+                        };
+                        dm::sign_bind_zone(&config, &dm::SystemHostCommandRunner)
+                            .map_err(failed)?;
+                    }
                 }
                 ServiceOperation::MailRelay { domain_id } => {
                     let m = data
@@ -334,13 +375,46 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
                     let w = site(&mut data, tenant_id, site_id)?
                         .wordpress
                         .ok_or("WordPress not configured")?;
+                    if matches!(action, WordPressAction::StageCoreRepair) {
+                        let stage = w.stage.ok_or("WordPress staging not configured")?;
+                        php::stage_wordpress_core(
+                            &w.user,
+                            w.uid,
+                            &stage.parent,
+                            request_id,
+                            &w.binary,
+                            &stage.version,
+                            &stage.locale,
+                            &php::SystemHostCommandRunner,
+                        )
+                        .map_err(failed)?;
+                        return Ok(json!({"status":"staged", "stage_id": request_id}));
+                    }
+                    if matches!(action, WordPressAction::RedisEnable) {
+                        let socket = w
+                            .redis_socket
+                            .ok_or("isolated Redis socket not configured")?;
+                        php::enable_isolated_redis(
+                            &w.user,
+                            w.uid,
+                            &w.root,
+                            &w.binary,
+                            site_id,
+                            &socket,
+                            &php::SystemHostCommandRunner,
+                        )
+                        .map_err(failed)?;
+                        return Ok(json!({"status":"completed"}));
+                    }
                     let action = match action {
                         WordPressAction::VerifyCoreChecksums => {
                             php::WordPressAction::VerifyCoreChecksums
                         }
-                        WordPressAction::RedisEnable => php::WordPressAction::RedisEnable,
                         WordPressAction::RedisDisable => php::WordPressAction::RedisDisable,
                         WordPressAction::CacheFlush => php::WordPressAction::CacheFlush,
+                        WordPressAction::StageCoreRepair | WordPressAction::RedisEnable => {
+                            unreachable!()
+                        }
                     };
                     php::wordpress_action(
                         &w.user,
