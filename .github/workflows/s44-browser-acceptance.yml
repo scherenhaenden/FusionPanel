@@ -54,7 +54,7 @@ jobs:
         working-directory: tests/e2e/browser
         run: |
           npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          npx playwright install chromium
       - name: Build isolated SSH fixture
         run: docker build --label "fp.s44.owner=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -t "$FP_S44_IMAGE" tests/e2e/sprint44
       - name: Run real browser acceptance
