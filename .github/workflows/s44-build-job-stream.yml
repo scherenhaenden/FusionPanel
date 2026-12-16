@@ -13,7 +13,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'feat/s44-build-log-stream')
+       (github.event.pull_request.head.ref == 'feat/s44-build-log-stream' ||
+        github.event.pull_request.head.ref == 'feat/s44-sync-s43-1743f06'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -35,7 +36,9 @@ jobs:
           test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
       - uses: dtolnay/rust-toolchain@stable
       - name: Test build stream authorization and revocation
-        run: cargo test --locked -p fusionpanel-api --bin fusionpanel-api realtime::build_job_tests -- --test-threads=2
+        run: |
+          cargo test --locked -p fusionpanel-api --bin fusionpanel-api realtime::build_job_tests -- --test-threads=2
+          cargo test --locked -p fusionpanel-api --bin fusionpanel-api webhook_runtime::tests::eligible_nodes_are_tenant_scoped_and_global_listing_requires_admin -- --test-threads=2
       - name: Remove task-owned build output
         if: always()
         run: |
@@ -46,7 +49,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'feat/s44-build-log-stream')
+       (github.event.pull_request.head.ref == 'feat/s44-build-log-stream' ||
+        github.event.pull_request.head.ref == 'feat/s44-sync-s43-1743f06'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

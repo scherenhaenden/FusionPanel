@@ -11,6 +11,8 @@ jest.mock('../api', () => ({
     deleteCicdTarget: jest.fn(),
     listCicdBuilds: jest.fn(),
     triggerCicdBuild: jest.fn(),
+    listCicdEligibleNodes: jest.fn(),
+    bindCicdWebhookNode: jest.fn(),
     listCicdPreviews: jest.fn(),
     createCicdPreview: jest.fn(),
     cleanupCicdPreview: jest.fn(),
@@ -35,6 +37,8 @@ const mockedApi = api as jest.Mocked<typeof api>;
 describe('Sprint 31 Panels (Git CI/CD, Previews, Two-Person Approvals & OIDC)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockedApi.listCicdEligibleNodes.mockResolvedValue([{ node_id: 'node-1', name: 'Build node' }]);
+    mockedApi.bindCicdWebhookNode.mockResolvedValue({ target_id: 'tgt-1', node_id: 'node-1' });
     mockedApi.listCicdTargets.mockResolvedValue([
       {
         id: 'tgt-1',
@@ -231,6 +235,31 @@ describe('Sprint 31 Panels (Git CI/CD, Previews, Two-Person Approvals & OIDC)', 
 
     await waitFor(() => expect(screen.getByText(/Verified Artifact: bundle.tar.gz/)).toBeInTheDocument());
   });
+
+it('binds a Podman target to an eligible tenant node and reports binding errors', async () => {
+  mockedApi.listCicdTargets.mockResolvedValue([{
+    id: 'tgt-1', tenant_id: 'ten-1', name: 'web-app', repo_url: 'https://github.com/acme/web-app.git',
+    branch: 'main', provider: 'github', build_system: 'podman-dockerfile', language: 'nodejs',
+    domain: 'acme.local', webhook_secret_redacted: '****9999', auto_deploy: true,
+    created_at: '2026-12-10T00:00:00Z', updated_at: '2026-12-10T00:00:00Z',
+  }]);
+  render(<Sprint31CicdPanels />);
+  await waitFor(() => expect(screen.getByLabelText('Build Target')).toHaveTextContent('web-app'));
+  fireEvent.change(screen.getByLabelText('Build Target'), { target: { value: 'tgt-1' } });
+  await waitFor(() => expect(screen.getByLabelText('Build node binding')).toHaveTextContent('Build node'));
+  expect(screen.getByLabelText('Simulate Failure Phase')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Build node binding'), { target: { value: 'node-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save node binding' }));
+  await waitFor(() => expect(mockedApi.bindCicdWebhookNode).toHaveBeenCalledWith('tgt-1', 'node-1'));
+  await screen.findByText('Build node node-1 bound to target tgt-1.');
+  mockedApi.bindCicdWebhookNode.mockRejectedValueOnce(new Error('Node is not eligible'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save node binding' }));
+  await screen.findByText('Node is not eligible');
+  fireEvent.change(screen.getByLabelText('Build Commit SHA'), { target: { value: 'abc1234' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Trigger Build' }));
+  await screen.findByText('Host builds require a full 40- or 64-character commit SHA.');
+  expect(mockedApi.triggerCicdBuild).not.toHaveBeenCalled();
+});
 
 it('opens the host build job stream when the trigger returns an accepted job', async () => {
   mockedApi.triggerCicdBuild.mockResolvedValue({

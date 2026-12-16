@@ -2664,6 +2664,19 @@ export const api = {
     return response.data.builds ?? [];
   },
 
+  listCicdEligibleNodes: async (): Promise<{ node_id: string; name: string }[]> => {
+    const response = await apiClient.get<{ nodes: { node_id: string; name: string }[] }>('/v1/cicd/eligible-nodes');
+    return response.data.nodes ?? [];
+  },
+
+  bindCicdWebhookNode: async (targetId: string, nodeId: string): Promise<{ target_id: string; node_id: string }> => {
+    const response = await apiClient.post<{ target_id: string; node_id: string }>(
+      `/v1/cicd/targets/${encodeURIComponent(targetId)}/webhook-binding`,
+      { node_id: nodeId },
+    );
+    return response.data;
+  },
+
   triggerCicdBuild: async (
     targetId: string,
     payload: {
