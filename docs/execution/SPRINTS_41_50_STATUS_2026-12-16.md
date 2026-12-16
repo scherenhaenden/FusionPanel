@@ -1,5 +1,19 @@
 # Sprints 41–50 qualification checkpoint
 
+## Release status as verified on 16 December
+
+[Interactive sprint release rings](SPRINT_RELEASE_RINGS_2026-12-16.html) track
+release merges, independently of the [feature catalog](READINESS_CHECKPOINT_2026-12-16.html).
+Three of ten sprint release PRs have merged to master, for Sprints
+[41](https://github.com/scherenhaenden/FusionPanel/pull/834),
+[42](https://github.com/scherenhaenden/FusionPanel/pull/894), and
+[49](https://github.com/scherenhaenden/FusionPanel/pull/907).
+The 30% figure measures release merges, not implementation completion. The
+catalog's S41–S50 identifiers refer to work packages and do not identify
+Sprints 41–50. The earlier checkpoint below predates these release merges.
+
+## Historical checkpoint
+
 Evidence available on 16 December 2026. A merged atomic PR does not constitute a
 sprint release. Only [Sprint 41](https://github.com/scherenhaenden/FusionPanel/pull/834)
 has a release merge to master. The release count is 1 of 10 (10%). This is not a
