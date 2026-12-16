@@ -10,9 +10,10 @@ function docker(args, input) {
     return execFileSync('docker', args, {
       encoding: 'utf8', input, timeout: 60000, maxBuffer: 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
-  } catch {
-    // Arguments may contain ephemeral credentials.
-    throw new Error('Docker fixture operation failed');
+  } catch (error) {
+    // Never print command arguments, which may contain ephemeral credentials.
+    const detail = String(error.stderr || '').replaceAll(password, '[redacted]').replaceAll(token, '[redacted]').slice(-2000);
+    throw new Error(`Docker fixture operation failed: ${detail || 'no diagnostic output'}`);
   }
 }
 const inside = (...args) => docker(['exec', container, ...args]);
@@ -24,7 +25,7 @@ docker(['exec', '-d', '-e', `FUSIONPANEL_ADMIN_TOKEN=${token}`,
   '-e', 'FUSIONPANEL_DATABASE_URL=/opt/fp-s48/panel.sqlite',
   '-e', 'FUSIONPANEL_LISTEN=0.0.0.0:8080',
   '-e', 'FUSIONPANEL_K8S_INVENTORY=/opt/fp-s48/inventory.json',
-  container, '/opt/fp-s48/api']);
+  container, 'sh', '-ec', 'exec /opt/fp-s48/api > /opt/fp-s48/api.log 2>&1']);
 const port = docker(['port', container, '8080/tcp']).split(':').at(-1);
 if (!/^\d+$/.test(port)) throw new Error('Invalid port');
 const url = `http://127.0.0.1:${port}`;
@@ -34,7 +35,11 @@ for (let i = 0; i < 60; i++) {
   if (ready) break;
   await new Promise(resolve => setTimeout(resolve, 500));
 }
-if (!ready) throw new Error('FusionPanel API did not become ready');
+if (!ready) {
+  const detail = inside('sh', '-ec', 'tail -c 2000 /opt/fp-s48/api.log || true')
+    .replaceAll(password, '[redacted]').replaceAll(token, '[redacted]');
+  throw new Error(`FusionPanel API did not become ready: ${detail}`);
+}
 async function api(method, endpoint, body, expected = 200, extra = {}) {
   const response = await fetch(url + endpoint, {
     method, signal: AbortSignal.timeout(60000),
