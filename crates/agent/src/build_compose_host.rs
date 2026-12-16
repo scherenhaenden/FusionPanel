@@ -468,11 +468,14 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
                 let n = value
                     .parse::<usize>()
                     .map_err(|_| "invalid content length")?;
-                if n > 8 * 1024 * 1024 {
+                if n > 1024 * 1024 {
                     return Err("request body too large".into());
                 }
                 length = Some(n);
             }
+            "connection"
+                if value.eq_ignore_ascii_case("close")
+                    || value.eq_ignore_ascii_case("keep-alive") => {}
             "transfer-encoding" | "upgrade" | "expect" | "connection" | "proxy-connection" => {
                 return Err("unsupported hop-by-hop header".into())
             }
@@ -583,7 +586,7 @@ pub async fn serve_wake_proxy(
         || config.bearer_token.len() < 32
         || config.bearer_token.bytes().any(|b| b <= 32 || b >= 127)
         || config.idle_timeout < Duration::from_secs(5)
-        || !(1..=64).contains(&config.max_connections)
+        || !(1..=16).contains(&config.max_connections)
         || addr.port() == config.upstream_port
     {
         return Err("invalid wake proxy configuration".into());
@@ -613,8 +616,8 @@ pub async fn serve_wake_proxy(
                 if *awake && state.active.load(Ordering::SeqCst) == 0 && idle >= config.idle_timeout.as_secs() {
                     // A failed stop leaves the state uncertain. A subsequent
                     // wake rechecks Compose before accepting traffic.
-                    let result = compose.sleep().await;
-                    *awake = result.is_err();
+                    let _result = compose.sleep().await;
+                    *awake = false;
                     state.touch();
                 }
             }
