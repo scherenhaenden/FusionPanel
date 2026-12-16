@@ -1,5 +1,5 @@
-FROM docker:27-cli AS docker_cli
 ARG UBUNTU_BASE=ubuntu:24.04@sha256:77eb101c607d6e3d4f5ad0c8a02c2136c689b98aba1f359e6502ba517e5c57ec
+FROM docker:27-cli AS docker_cli
 FROM ${UBUNTU_BASE}
 
 COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
