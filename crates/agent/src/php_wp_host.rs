@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{chown, DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -342,16 +342,16 @@ pub fn apply_php_pool(
     Ok(())
 }
 
-/// Run only enumerated WP-CLI actions as the site's OS user. Redis commands
-/// require the Redis object-cache plugin to be installed in the site.
-pub fn wordpress_action(
+// The site identity and executable must come from trusted inventory. Commands
+// execute as the site user, never as the agent's privileged identity.
+fn wordpress_cli(
     user: &str,
     uid: u32,
     root: &Path,
     wp_binary: &Path,
-    action: WordPressAction,
+    command: &[&str],
     runner: &dyn HostCommandRunner,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     if !unix_name(user)
         || uid == 0
         || !root.is_absolute()
@@ -360,8 +360,7 @@ pub fn wordpress_action(
     {
         return Err("invalid WordPress site identity or root".into());
     }
-    let meta = fs::metadata(root).map_err(|e| e.to_string())?;
-    if meta.uid() != uid {
+    if fs::metadata(root).map_err(|e| e.to_string())?.uid() != uid {
         return Err("WordPress root owner does not match site UID".into());
     }
     trusted_path(wp_binary, false)?;
@@ -379,19 +378,168 @@ pub fn wordpress_action(
     let wp = wp_binary.to_str().ok_or("invalid WP-CLI path")?;
     let path_arg = format!("--path={root}");
     let mut args = vec!["-u", user, "--", wp, &path_arg];
-    match action {
-        WordPressAction::VerifyCoreChecksums => args.extend(["core", "verify-checksums"]),
-        WordPressAction::RedisEnable => {
-            return Err("Redis enable requires verified per-site Redis isolation".into());
+    args.extend_from_slice(command);
+    runner.run(Path::new("/usr/sbin/runuser"), &args)
+}
+
+/// Run only enumerated WP-CLI actions. Enabling or flushing Redis requires
+/// the separately verified isolated configuration below.
+pub fn wordpress_action(
+    user: &str,
+    uid: u32,
+    root: &Path,
+    wp_binary: &Path,
+    action: WordPressAction,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    let command: &[&str] = match action {
+        WordPressAction::VerifyCoreChecksums => &["core", "verify-checksums"],
+        WordPressAction::RedisDisable => &["redis", "disable"],
+        WordPressAction::RedisEnable | WordPressAction::CacheFlush => {
+            return Err("Redis operation requires verified per-site isolation".into())
         }
-        WordPressAction::RedisDisable => args.extend(["redis", "disable"]),
-        WordPressAction::CacheFlush => {
-            return Err("cache flush requires verified per-site Redis isolation".into());
+    };
+    wordpress_cli(user, uid, root, wp_binary, command, runner).map(|_| ())
+}
+
+/// Download a clean core repair candidate into a new protected staging directory.
+/// The trusted parent must be root-owned. No live files, wp-config.php or
+/// wp-content are copied or modified. The candidate must be reviewed before use.
+pub fn stage_wordpress_core(
+    user: &str,
+    uid: u32,
+    staging_parent: &Path,
+    staging_id: Uuid,
+    wp_binary: &Path,
+    version: &str,
+    locale: &str,
+    runner: &dyn HostCommandRunner,
+) -> Result<PathBuf, String> {
+    if !unix_name(user)
+        || uid == 0
+        || staging_id.is_nil()
+        || version.is_empty()
+        || version.len() > 32
+        || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || version.starts_with('.')
+        || version.ends_with('.')
+        || version.contains("..")
+        || locale.is_empty()
+        || locale.len() > 16
+        || !locale
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("invalid WordPress staging parameters".into());
+    }
+    trusted_path(staging_parent, true)?;
+    trusted_path(wp_binary, false)?;
+    let actual_uid = runner.run(Path::new("/usr/bin/id"), &["-u", user])?;
+    if std::str::from_utf8(&actual_uid)
+        .map_err(|_| "invalid UID output")?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        != Some(uid)
+    {
+        return Err("site user UID mismatch".into());
+    }
+    let gid = runner.run(Path::new("/usr/bin/id"), &["-g", user])?;
+    let gid = std::str::from_utf8(&gid)
+        .map_err(|_| "invalid GID output")?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "invalid GID output")?;
+    let stage = staging_parent.join(format!("wp-core-{staging_id}"));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&stage)
+        .map_err(|e| format!("create staging directory: {e}"))?;
+    let result = (|| {
+        chown(&stage, Some(uid), Some(gid)).map_err(|e| e.to_string())?;
+        let version_arg = format!("--version={version}");
+        let locale_arg = format!("--locale={locale}");
+        wordpress_cli(
+            user,
+            uid,
+            &stage,
+            wp_binary,
+            &[
+                "core",
+                "download",
+                "--skip-content",
+                &version_arg,
+                &locale_arg,
+            ],
+            runner,
+        )?;
+        wordpress_cli(
+            user,
+            uid,
+            &stage,
+            wp_binary,
+            &["core", "verify-checksums", &version_arg, &locale_arg],
+            runner,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return Err(match fs::remove_dir_all(&stage) {
+            Ok(()) => format!("staging failed and was removed: {error}"),
+            Err(cleanup) => format!(
+                "staging failed: {error}; cleanup failed for {}: {cleanup}",
+                stage.display()
+            ),
+        });
+    }
+    Ok(stage)
+}
+
+/// Enable Redis only when the site's WP configuration already specifies its
+/// dedicated socket and a site-specific prefix. The operator must provision a
+/// distinct Redis instance/socket per site in the protected socket directory.
+pub fn enable_isolated_redis(
+    user: &str,
+    uid: u32,
+    root: &Path,
+    wp_binary: &Path,
+    site_id: Uuid,
+    socket: &Path,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    if site_id.is_nil() || socket != Path::new(&format!("/run/fusionpanel/redis/{site_id}.sock")) {
+        return Err("Redis socket must be the dedicated site socket".into());
+    }
+    trusted_path(socket.parent().ok_or("missing Redis socket parent")?, true)?;
+    let meta = fs::symlink_metadata(socket).map_err(|e| e.to_string())?;
+    if !meta.file_type().is_socket() {
+        return Err("Redis endpoint is not a Unix socket".into());
+    }
+    let expected_socket = socket.to_str().ok_or("invalid Redis socket path")?;
+    let expected_prefix = format!("fp-{site_id}:");
+    for (name, expected) in [
+        ("WP_REDIS_PATH", expected_socket),
+        ("WP_REDIS_PREFIX", expected_prefix.as_str()),
+    ] {
+        let value = wordpress_cli(
+            user,
+            uid,
+            root,
+            wp_binary,
+            &["config", "get", name, "--type=constant"],
+            runner,
+        )?;
+        if std::str::from_utf8(&value)
+            .map_err(|_| "invalid Redis configuration")?
+            .trim()
+            != expected
+        {
+            return Err(format!(
+                "{name} does not match the isolated site configuration"
+            ));
         }
     }
-    runner
-        .run(Path::new("/usr/sbin/runuser"), &args)
-        .map(|_| ())
+    wordpress_cli(user, uid, root, wp_binary, &["redis", "enable"], runner).map(|_| ())
 }
 
 #[cfg(test)]
