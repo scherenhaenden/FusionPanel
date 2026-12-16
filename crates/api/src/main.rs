@@ -22,6 +22,7 @@ mod mobility_ext;
 mod node_jobs;
 mod host_services_api;
 mod mesh_tls;
+mod kubernetes;
 mod backup_ext;
 mod cicd_ext;
 mod build_runtime;
@@ -308,6 +309,7 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
         .merge(host_services_api::routes())
+        .merge(kubernetes::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
