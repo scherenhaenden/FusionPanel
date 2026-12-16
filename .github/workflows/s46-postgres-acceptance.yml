@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   postgres:
-    if: github.event.pull_request.head.ref == 'feat/s46-runtime' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event.pull_request.head.ref == 'feat/s46-runtime' || github.event.pull_request.head.ref == 'fix/s46-live-test-opt-in') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
