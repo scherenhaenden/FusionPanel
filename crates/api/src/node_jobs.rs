@@ -30,6 +30,8 @@ struct RegisterNodeRequest {
     name: String,
     #[serde(default = "default_node_scope")]
     scope: String,
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +141,17 @@ async fn register_node(
     {
         return Err(bad_request());
     }
+    if let Some(tenant) = request.tenant_id {
+        let exists = state
+            .control_store
+            .lock()
+            .await
+            .node_tenant_exists(tenant)
+            .map_err(|_| internal_error())?;
+        if !exists {
+            return Err(bad_request());
+        }
+    }
     let proposed_node_id = NodeId::new().to_string();
     let proposed_id = Uuid::parse_str(&proposed_node_id).map_err(|_| internal_error())?;
     // Two UUIDs provide a high-entropy bearer token without requiring a token
@@ -150,7 +163,14 @@ async fn register_node(
         .control_store
         .lock()
         .await
-        .register_node_with_scope(proposed_id, name, &token_hash, scope, &now)
+        .register_node_for_tenant(
+            proposed_id,
+            name,
+            &token_hash,
+            scope,
+            &now,
+            request.tenant_id,
+        )
         .map_err(|err| match err {
             fusionpanel_control_store::StoreError::WebsiteConflict => ErrorResponse {
                 error: ErrorDetail {
@@ -185,16 +205,25 @@ async fn list_nodes(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    let tenant = if authorized_admin(&state, &headers) {
+        None
+    } else {
+        let context = super::websites::website_authorization_context(&state, &headers).await?;
+        super::websites::require_website_permission(
+            &context,
+            identity::Permission::TenantRead,
+            None,
+        )?;
+        Some(context.tenant_id.to_uuid())
+    };
     let now = Utc::now();
-    let nodes = state
-        .control_store
-        .lock()
-        .await
-        .list_nodes()
-        .map_err(|_| internal_error())?
+    let store = state.control_store.lock().await;
+    let visible = match tenant {
+        Some(tenant) => store.list_nodes_for_tenant(tenant),
+        None => store.list_nodes(),
+    }
+    .map_err(|_| internal_error())?;
+    let nodes = visible
         .into_iter()
         .map(|node| {
             let last_heartbeat = chrono::DateTime::parse_from_rfc3339(&node.last_heartbeat)
@@ -231,10 +260,8 @@ async fn revoke_node(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
     let node_id = parse_uuid(&id)?;
+    authorize_node_update(&state, &headers, node_id).await?;
     let revoked = state
         .control_store
         .lock()
@@ -260,10 +287,8 @@ async fn set_node_eligibility(
     headers: HeaderMap,
     Json(body): Json<SetNodeEligibilityRequest>,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
     let node_id = parse_uuid(&id)?;
+    authorize_node_update(&state, &headers, node_id).await?;
     let updated = state
         .control_store
         .lock()
@@ -662,6 +687,37 @@ async fn reconcile_job(
     Ok(Json(json!({ "job": sanitize_job_for_operator(job) })))
 }
 
+async fn authorize_node_update(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: Uuid,
+) -> Result<(), ErrorResponse> {
+    if authorized_admin(state, headers) {
+        return Ok(());
+    }
+    let context = super::websites::website_authorization_context(state, headers).await?;
+    super::websites::require_website_permission(
+        &context,
+        identity::Permission::TenantUpdate,
+        None,
+    )?;
+    let owner = state
+        .control_store
+        .lock()
+        .await
+        .get_node_tenant(id)
+        .map_err(|_| internal_error())?;
+    if owner != Some(Some(context.tenant_id.to_uuid())) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Node not found",
+            },
+        });
+    }
+    Ok(())
+}
+
 pub(super) async fn authenticate_node(
     state: &AppState,
     node_id: Uuid,
@@ -676,12 +732,15 @@ pub(super) async fn authenticate_node(
         .map_err(|_| internal_error())?
         .ok_or_else(unauthorized)?;
     if bool::from(presented.as_bytes().ct_eq(stored.as_bytes())) {
-        state
+        let touched = state
             .control_store
             .lock()
             .await
-            .touch_node(node_id, &Utc::now().to_rfc3339())
+            .touch_node_authenticated(node_id, &presented, &Utc::now().to_rfc3339())
             .map_err(|_| internal_error())?;
+        if !touched {
+            return Err(unauthorized());
+        }
         Ok(())
     } else {
         Err(unauthorized())
@@ -1384,5 +1443,228 @@ mod tests {
             serde_json::from_slice(&rec.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(rec_json["job"]["state"], "queued");
         assert_eq!(rec_json["job"]["reconciled"], true);
+    }
+}
+
+/// Configure on a blocking worker before accepting requests. A fenced SQLite
+/// registry cannot be used as a fallback.
+pub(super) fn configure_nodes(
+    store: &mut fusionpanel_control_store::ControlStore,
+) -> Result<(), &'static str> {
+    let enabled = std::env::var_os("FUSIONPANEL_POSTGRES_NODES");
+    if enabled.is_none() {
+        if store
+            .nodes_fenced()
+            .map_err(|_| "cannot inspect node fence")?
+        {
+            return Err("node registry is fenced; PostgreSQL nodes must be configured");
+        }
+        return Ok(());
+    }
+    if enabled.as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return Err("FUSIONPANEL_POSTGRES_NODES must be 1 when set");
+    }
+    let dsn = std::env::var("FUSIONPANEL_POSTGRES_DSN").map_err(|_| "PostgreSQL DSN required")?;
+    let source = std::env::var("FUSIONPANEL_POSTGRES_SOURCE_ID")
+        .ok()
+        .and_then(|s| Uuid::parse_str(&s).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or("PostgreSQL source ID required")?;
+    let ca = match std::env::var_os("FUSIONPANEL_POSTGRES_CA_DER") {
+        Some(path) => {
+            let metadata = std::fs::metadata(&path).map_err(|_| "cannot read PostgreSQL CA")?;
+            if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+                return Err("invalid PostgreSQL CA");
+            }
+            vec![std::fs::read(path).map_err(|_| "cannot read PostgreSQL CA")?]
+        }
+        None => Vec::new(),
+    };
+    let pg = fusionpanel_control_store::PostgresControlStore::connect_with_ca(&dsn, source, &ca)
+        .map_err(|_| "cannot connect to PostgreSQL node backend")?;
+    store
+        .enable_postgres_nodes(pg)
+        .map_err(|_| "node backend fence verification failed")
+}
+
+#[cfg(test)]
+mod postgres_node_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use fusionpanel_control_store::{
+        ControlStore, OwnershipMode, PostgresControlStore, SqliteReplication,
+    };
+    use http_body_util::BodyExt;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+    use tower::ServiceExt;
+
+    async fn request(
+        app: &Router,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, body)
+    }
+
+    async fn session(state: &AppState, tenant: Uuid) -> String {
+        let user = identity::User::new(
+            format!("node-test-{}", Uuid::new_v4()),
+            format!("{}@example.test", Uuid::new_v4()),
+            "synthetic-password-hash".to_string(),
+        )
+        .unwrap();
+        let tenant_id = identity::TenantId::from(tenant);
+        let session = identity::Session::new(user.id(), tenant_id, 3600, 1800).unwrap();
+        let token = session.id().to_string();
+        let store = state.identity_store.lock().await;
+        store.create_user(&user).unwrap();
+        store
+            .save_role_binding(&identity::RoleBinding {
+                user_id: user.id(),
+                role: identity::Role::tenant_admin(),
+                scope: identity::Scope::Tenant { tenant_id },
+            })
+            .unwrap();
+        store.save_session(&session).unwrap();
+        token
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires isolated TLS PostgreSQL fixture"]
+    async fn postgres_nodes_api_tenant_fence_and_revocation() {
+        let dsn = std::env::var("FP_S46_NODES_PG_DSN").expect("fixture DSN required");
+        let ca = std::fs::read(std::env::var("FP_S46_NODES_PG_CA").expect("fixture CA required"))
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sqlite");
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let control = tokio::task::spawn_blocking(move || {
+            let mut store = ControlStore::new(&path).unwrap();
+            for tenant in [a, b] {
+                store
+                    .create_resource(
+                        tenant,
+                        Uuid::new_v4(),
+                        OwnershipMode::PlatformManaged,
+                        json!({}),
+                    )
+                    .unwrap();
+            }
+            let old = store
+                .register_node_for_tenant(
+                    Uuid::new_v4(),
+                    "existing",
+                    &hash_token("old-token"),
+                    "general",
+                    "2026-01-01T00:00:00Z",
+                    Some(a),
+                )
+                .unwrap();
+            let mut replication = SqliteReplication::open(&path).unwrap();
+            let mut pg = PostgresControlStore::connect_with_ca(
+                &dsn,
+                replication.source_id(),
+                std::slice::from_ref(&ca),
+            )
+            .unwrap();
+            let inactive = PostgresControlStore::connect_with_ca(
+                &dsn,
+                replication.source_id(),
+                std::slice::from_ref(&ca),
+            )
+            .unwrap();
+            assert!(store.enable_postgres_nodes(inactive).is_err());
+            replication.activate_nodes(&mut pg).unwrap();
+            store.enable_postgres_nodes(pg).unwrap();
+            assert_eq!(store.get_node_tenant(old).unwrap(), Some(Some(a)));
+            store
+        })
+        .await
+        .unwrap();
+        let state = AppState {
+            admin_token: Arc::new("test-admin-token".to_string()),
+            identity_store: Arc::new(Mutex::new(
+                identity::SqliteIdentityStore::in_memory().unwrap(),
+            )),
+            control_store: Arc::new(Mutex::new(control)),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
+            frontend_dir: None,
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+        };
+        let session_a = session(&state, a).await;
+        let session_b = session(&state, b).await;
+        let app = super::super::app(state.clone());
+        let (status, registered) = request(
+            &app,
+            "POST",
+            "/v1/nodes/register",
+            "test-admin-token",
+            json!({"name":"tenant-b","tenant_id":b}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id = registered["node_id"].as_str().unwrap();
+        let token = registered["token"].as_str().unwrap();
+        let heartbeat = format!("/v1/nodes/{id}/heartbeat");
+        assert_eq!(
+            request(&app, "POST", &heartbeat, token, Value::Null)
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, list_a) = request(&app, "GET", "/v1/nodes", &session_a, Value::Null).await;
+        let (_, list_b) = request(&app, "GET", "/v1/nodes", &session_b, Value::Null).await;
+        assert!(!list_a.to_string().contains(id));
+        assert!(list_b.to_string().contains(id));
+        assert!(!list_b.to_string().contains(token));
+        let revoke = format!("/v1/nodes/{id}/revoke");
+        assert_eq!(
+            request(&app, "POST", &revoke, &session_a, Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert!(request(&app, "POST", &revoke, &session_b, Value::Null)
+            .await
+            .0
+            .is_success());
+        assert_eq!(
+            request(&app, "POST", &heartbeat, token, Value::Null)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        let store = state.control_store.lock().await;
+        assert_eq!(
+            store.get_node_tenant(Uuid::parse_str(id).unwrap()).unwrap(),
+            Some(Some(b))
+        );
+        drop(store);
+        drop(app);
+        drop(state);
+        drop(dir);
     }
 }

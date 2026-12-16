@@ -27,6 +27,11 @@ enum Action {
         #[arg(long)]
         confirm_resource_only_cutover: bool,
     },
+    /// Fence SQLite nodes and activate the PostgreSQL node registry
+    ActivateNodes {
+        #[arg(long)]
+        confirm_node_cutover: bool,
+    },
 }
 
 fn run(args: Args) -> Result<(), &'static str> {
@@ -40,6 +45,14 @@ fn run(args: Args) -> Result<(), &'static str> {
         }
     ) {
         return Err("explicit resource-only cutover confirmation required");
+    }
+    if matches!(
+        args.command,
+        Action::ActivateNodes {
+            confirm_node_cutover: false
+        }
+    ) {
+        return Err("explicit node cutover confirmation required");
     }
     let dsn = std::env::var("FUSIONPANEL_POSTGRES_DSN")
         .map_err(|_| "PostgreSQL DSN environment variable required")?;
@@ -71,6 +84,12 @@ fn run(args: Args) -> Result<(), &'static str> {
                 "source={} sequence={} changes={} caught_up={}",
                 progress.source_id, progress.sequence, progress.changes, progress.caught_up
             );
+        }
+        Action::ActivateNodes { .. } => {
+            source.activate_nodes(&mut target).map_err(|_| {
+                "node activation failed; inspect the SQLite fence and PostgreSQL state"
+            })?;
+            println!("node registry activated; configure all API instances before resuming node operations");
         }
         Action::ActivateResources { .. } => {
             source.activate_resources(&mut target).map_err(|_| {
