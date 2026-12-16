@@ -428,7 +428,7 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
-        "dns.zone.apply" | "dns.zone.delete" | "dns.probe"
+        "dns.zone.apply" | "dns.zone.apply_bound" | "dns.zone.delete" | "dns.probe"
     ) {
         return Err(ErrorResponse {
             error: ErrorDetail {

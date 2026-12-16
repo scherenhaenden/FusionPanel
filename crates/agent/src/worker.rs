@@ -435,6 +435,7 @@ enum TypedOperation {
     BackupCreate(Box<BackupCreatePayload>),
     BackupRestore(Box<BackupRestorePayload>),
     DnsZoneApply(Box<fusionpanel_agent_protocol::DnsZoneApplyPayload>),
+    DnsZoneApplyBound(Box<fusionpanel_agent_protocol::DnsZoneApplyBoundPayload>),
     DnsZoneDelete(fusionpanel_agent_protocol::DnsZoneDeletePayload),
     DnsProbe(fusionpanel_agent_protocol::DnsProbePayload),
     CronApply(fusionpanel_agent_protocol::CronApplyPayload),
@@ -787,6 +788,23 @@ impl AgentWorker {
                         );
                         OperationOutcome::failure("backup.restore failed")
                     }
+                }
+            }
+            Ok(TypedOperation::DnsZoneApplyBound(payload)) => {
+                match Uuid::parse_str(&node.node_id) {
+                    Ok(node_id) => match crate::dns_driver::execute_bound_dns_apply(
+                        &payload, node_id,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            OperationOutcome::success("Bound DNS zone applied and verified".into())
+                        }
+                        Err(_) => OperationOutcome::failure(
+                            "Bound DNS apply failed; inspect zone and rollback state on the node",
+                        ),
+                    },
+                    Err(_) => OperationOutcome::failure("Invalid registered node identity"),
                 }
             }
             Ok(TypedOperation::DnsZoneApply(payload)) => {
@@ -1420,6 +1438,9 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::DnsZoneApply(payload) => {
             Ok(TypedOperation::DnsZoneApply(Box::new(payload)))
         }
+        ProtocolOperation::DnsZoneApplyBound(payload) => {
+            Ok(TypedOperation::DnsZoneApplyBound(Box::new(payload)))
+        }
         ProtocolOperation::DnsZoneDelete(payload) => Ok(TypedOperation::DnsZoneDelete(payload)),
         ProtocolOperation::DnsProbe(payload) => Ok(TypedOperation::DnsProbe(payload)),
         ProtocolOperation::CronApply(payload) => Ok(TypedOperation::CronApply(payload)),
@@ -1557,6 +1578,7 @@ fn execute_operation(
         | TypedOperation::BackupCreate(_)
         | TypedOperation::BackupRestore(_)
         | TypedOperation::DnsZoneApply(_)
+        | TypedOperation::DnsZoneApplyBound(_)
         | TypedOperation::DnsZoneDelete(_)
         | TypedOperation::DnsProbe(_)
         | TypedOperation::CronApply(_)

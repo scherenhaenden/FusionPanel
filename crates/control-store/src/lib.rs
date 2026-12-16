@@ -158,8 +158,8 @@ pub use deployments::{
     NewDeploymentProjectSpec, PromoteDeploymentSpec,
 };
 pub use dns::{
-    DnsOperation, DnsOperationReservation, DnsRecordEntry, DnsRecordMutation, DnsZoneRecord,
-    DnsZoneState, DnsZoneWithRecords,
+    BoundDnsApplyReservation, DnsOperation, DnsOperationReservation, DnsRecordEntry,
+    DnsRecordMutation, DnsZoneRecord, DnsZoneState, DnsZoneWithRecords,
 };
 pub use telemetry::{
     CheckTransition, ConnectorDelivery, ConnectorForDispatch, ConnectorRecord, IncidentRecord,
@@ -1091,6 +1091,9 @@ impl ControlStore {
 
         tx.execute_batch(
             r#"
+            CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
+                request_id TEXT PRIMARY KEY, previous_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS dns_zone_node_bindings (
                 zone_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, node_id TEXT NOT NULL
             );

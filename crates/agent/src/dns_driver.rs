@@ -610,3 +610,7 @@ mod tests {
         assert!(execute_dns_probe(&missing).await.is_err());
     }
 }
+
+#[path = "dns_bound.rs"]
+mod bound;
+pub use bound::execute_bound_dns_apply;
