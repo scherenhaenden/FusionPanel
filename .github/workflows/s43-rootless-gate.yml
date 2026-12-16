@@ -32,6 +32,23 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           df -h / /tmp
           test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Record read-only rootless prerequisites
+        run: |
+          echo "runner_uid=$(id -u)"
+          for executable in dockerd-rootless.sh rootlesskit newuidmap newgidmap; do
+            if command -v "$executable" >/dev/null 2>&1; then
+              echo "$executable=present"
+            else
+              echo "$executable=absent"
+            fi
+          done
+          if test -S "/run/user/$(id -u)/docker.sock"; then
+            echo "user_docker_socket=present"
+          else
+            echo "user_docker_socket=absent"
+          fi
+          docker info --format 'default_daemon_security={{json .SecurityOptions}}'
+          echo "This is prerequisite evidence only; no rootless daemon is installed or started."
       - uses: dtolnay/rust-toolchain@stable
       - name: Check rootless guard contract
         run: timeout 30m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib rootless_daemon_requires_explicit_security_option
