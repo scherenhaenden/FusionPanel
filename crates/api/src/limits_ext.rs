@@ -206,7 +206,7 @@ fn quota_operation(
         .hard_mb
         .checked_mul(1024)
         .ok_or_else(|| bad_request("Quota limit overflow"))?;
-    Ok(HostOperation::Quota(fusionpanel_agent_protocol::host_v2::QuotaRequest {
+    Ok(HostOperation::Quota(QuotaRequest {
         tenant_id,
         site_id,
         block_soft_kib: soft,
@@ -1211,7 +1211,7 @@ mod tests {
         let tenant = Uuid::new_v4();
         let site = Uuid::new_v4();
         let operation = || {
-            HostOperation::Quota(fusionpanel_agent_protocol::host_v2::QuotaRequest {
+            super::HostOperation::Quota(fusionpanel_agent_protocol::host_v2::QuotaRequest {
                 tenant_id: tenant,
                 site_id: site,
                 block_soft_kib: 10,
@@ -1237,10 +1237,12 @@ mod tests {
         let first =
             super::enqueue_host_operation(&state, &headers, node, operation(), json!({"key":"a"}))
                 .await
+                .ok()
                 .unwrap();
         let retry =
             super::enqueue_host_operation(&state, &headers, node, operation(), json!({"key":"a"}))
                 .await
+                .ok()
                 .unwrap();
         assert_eq!(first, retry);
         let mut jobs = state.jobs_store.lock().await;
