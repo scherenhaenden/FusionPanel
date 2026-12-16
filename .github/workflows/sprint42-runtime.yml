@@ -1,0 +1,75 @@
+name: Sprint 42 disposable runtime acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'crates/agent/src/**'
+      - 'tests/sprint42-runtime/**'
+      - '.github/workflows/sprint42-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sprint42-runtime-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    # Never execute PR code with elevated privileges on a self-hosted runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s42-runtime')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      FUSIONPANEL_S42_CI: '1'
+      SPRINT42_WP_CLI_SHA256: ${{ vars.SPRINT42_WP_CLI_SHA256 }}
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TARGET_DIR: /tmp/s42-target-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check disposable runner and pinned WP-CLI digest
+        run: |
+          bash tests/sprint42-runtime/guard.sh
+          [[ "$SPRINT42_WP_CLI_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || {
+            echo "::error::Set repository variable SPRINT42_WP_CLI_SHA256 to the trusted SHA-256 of wp-cli-2.12.0.phar."
+            exit 1
+          }
+          df -h / "$RUNNER_TEMP"
+      - name: Build actual agent driver harness
+        run: cargo build --locked --manifest-path tests/sprint42-runtime/Cargo.toml
+      - name: Install disposable service prerequisites
+        run: |
+          bash tests/sprint42-runtime/guard.sh
+          sudo systemctl mask pdns.service
+          echo 'postfix postfix/main_mailer_type select Internet Site' | sudo debconf-set-selections
+          echo 'postfix postfix/mailname string fixture.test' | sudo debconf-set-selections
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            bind9 bind9-utils dnsutils postfix rspamd pdns-server pdns-backend-sqlite3 sqlite3 \
+            nginx php-fpm php-cli php-mysql php-curl php-xml php-mbstring php-redis \
+            mariadb-server redis-server restic curl openssl
+      - name: Provision isolated services
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,FUSIONPANEL_S42_CI,SPRINT42_WP_CLI_SHA256 bash tests/sprint42-runtime/setup.sh
+      - name: Exercise actual drivers and verify live results
+        run: |
+          bash tests/sprint42-runtime/guard.sh
+          for step in bind pdns mail php wordpress redis stage restic; do
+            echo "::group::$step"
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,FUSIONPANEL_S42_CI \
+              "$CARGO_TARGET_DIR/debug/sprint42-runtime-fixture" "$step"
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,FUSIONPANEL_S42_CI \
+              bash tests/sprint42-runtime/verify.sh "$step"
+            echo "::endgroup::"
+          done
+      - name: Remove fixture-owned resources
+        if: always()
+        run: |
+          bash tests/sprint42-runtime/guard.sh
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,FUSIONPANEL_S42_CI bash tests/sprint42-runtime/cleanup.sh
+          [[ "$CARGO_TARGET_DIR" == "/tmp/s42-target-${GITHUB_RUN_ID}" ]] && sudo rm -rf -- "$CARGO_TARGET_DIR"
