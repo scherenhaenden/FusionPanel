@@ -130,7 +130,7 @@ def main():
             server, port = start(pg_env, "reopened")
             assert request(port, "/v1/cron")[1]["cron_jobs"][0]["state"] == "ready"
             assert request(port, f"/v1/cron/{cron_id}", key="delete-after", method="DELETE")[0] == 202
-            assert request(port, "/v1/cron")[1]["cron_jobs"] == []
+            assert request(port, "/v1/cron")[1]["cron_jobs"][0]["state"] == "deleting"
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT state FROM cron_jobs WHERE cron_id=?", (cron_id,)).fetchone()[0] == "provisioning"
             print("PASS: real cron migration, rejected corrupt source, fence, API replay, completion and restart")
