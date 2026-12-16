@@ -626,3 +626,81 @@ pub async fn dispatch_with_logs(
         }
     }
 }
+
+#[cfg(test)]
+mod hosted_webhook_tests {
+    use super::*;
+    use fusionpanel_agent_protocol::{Operation, Request};
+    use std::path::PathBuf;
+
+    /// A hosted-only adapter for an API-claimed job. This deliberately does not
+    /// qualify the protected inventory, runuser or the production worker.
+    #[tokio::test]
+    #[ignore = "requires hosted API, HTTPS Git fixture and rootless Podman"]
+    async fn execute_claimed_preview() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").unwrap(), "true");
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").unwrap(),
+            "github-hosted"
+        );
+        let env = |name| std::env::var(name).unwrap();
+        let claim: Value =
+            serde_json::from_slice(&std::fs::read(env("FP_S43_CLAIM_FILE")).unwrap()).unwrap();
+        let request: Request = serde_json::from_value(claim["payload"].clone()).unwrap();
+        request.validate().unwrap();
+        let Operation::BuildHost(payload) = request.operation else {
+            panic!("expected a host build");
+        };
+        assert_eq!(
+            payload.tenant_id,
+            Uuid::parse_str(&env("FP_S43_TENANT")).unwrap()
+        );
+        assert_eq!(
+            payload.node_id,
+            Uuid::parse_str(&env("FP_S43_NODE")).unwrap()
+        );
+        assert_eq!(
+            payload.project_id,
+            Uuid::parse_str(&env("FP_S43_PROJECT")).unwrap()
+        );
+        let scratch = PathBuf::from(env("FP_S43_SCRATCH"));
+        let result = match payload.action {
+            BuildHostAction::BuildPreview {
+                revision,
+                preview_id,
+            } => {
+                assert_eq!(payload.build_system.as_deref(), Some("podman-dockerfile"));
+                assert_eq!(revision, env("FP_S43_REVISION"));
+                assert_eq!(preview_id, request.request_id);
+                let settings = crate::podman_host::PreviewSettings {
+                    host_port: env("FP_S43_PORT").parse().unwrap(),
+                    container_port: 8080,
+                };
+                crate::podman_host::build_with_fixture_ca(
+                    &crate::podman_host::Config {
+                        project_id: payload.project_id,
+                        git_url: &env("FP_S43_GIT_URL"),
+                        revision: &revision,
+                        scratch: &scratch,
+                        preview: Some((&settings, preview_id)),
+                    },
+                    &PathBuf::from(env("FP_S43_CA")),
+                )
+                .await
+                .unwrap()
+            }
+            BuildHostAction::PreviewDown { preview_id } => {
+                assert_eq!(preview_id, request.request_id);
+                crate::podman_host::remove(&scratch, payload.project_id, preview_id)
+                    .await
+                    .unwrap()
+            }
+            _ => panic!("unexpected host action"),
+        };
+        std::fs::write(
+            env("FP_S43_RESULT_FILE"),
+            serde_json::to_vec(&result).unwrap(),
+        )
+        .unwrap();
+    }
+}
