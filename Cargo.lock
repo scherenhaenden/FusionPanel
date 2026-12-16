@@ -1266,13 +1266,18 @@ dependencies = [
  "argon2",
  "chrono",
  "password-hash",
+ "postgres",
  "rand_core 0.6.4",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
+ "tokio",
+ "tokio-postgres-rustls",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
