@@ -48,7 +48,17 @@ check() {
   for unit in fusionpanel.service fusionpanel-agent.service fusionpanel-nginx-helper.service; do
     systemctl is-active --quiet "$unit"
   done
-  /usr/bin/fusionpanel-cli --server http://127.0.0.1:8080 --json health >&3
+  # Service activation precedes the API listener becoming ready.
+  local ready=0
+  for attempt in $(seq 1 90); do
+    if /usr/bin/fusionpanel-cli --server http://127.0.0.1:8080 --json health >/tmp/fp-health.json 2>/dev/null; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  test "$ready" = 1
+  cat /tmp/fp-health.json >&3
   test "$(stat -c '%a %U:%G' /var/lib/fusionpanel)" = '700 fusionpanel:fusionpanel'
   test "$(stat -c '%a %U:%G' /etc/fusionpanel/fusionpanel.env)" = '600 root:root'
 }
