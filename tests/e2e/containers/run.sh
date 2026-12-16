@@ -109,7 +109,7 @@ docker system df
 
 mkdir -p "$api_ctx" "$agent_ctx" "$api_state_dir" "$agent_state_dir"
 chmod 0700 "$api_state_dir" "$agent_state_dir"
-cp "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" "$api_ctx/Dockerfile"
+cp "$script_dir/Dockerfile.api" "$api_ctx/Dockerfile"
 cp "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh" "$api_ctx/seed-admin.sh"
 cp "$script_dir/Dockerfile.agent" "$agent_ctx/Dockerfile"
 cp "$script_dir/start-agent.sh" "$agent_ctx/start-agent.sh"
