@@ -1,0 +1,46 @@
+name: Sprint 42 user-space checks
+
+on:
+  pull_request:
+    paths:
+      - 'crates/agent/**'
+      - 'tests/sprint42-runtime/**'
+      - '.github/workflows/sprint42-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sprint42-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-compile:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s42-runtime')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TARGET_DIR: /tmp/s42-check-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source declarations
+        run: python3 tests/sprint42-runtime/source_gate.py
+      - name: Run isolated pure-helper checks
+        run: python3 tests/sprint42-runtime/validation_gate.py
+      - name: Compile agent in user space
+        run: cargo check --locked --manifest-path crates/agent/Cargo.toml
+      - name: Record live acceptance status
+        if: always()
+        run: |
+          echo '### Sprint 42 live acceptance: BLOCKED' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No privileged service fixture was started. Live DNS, mail, PHP-FPM, WordPress, Redis and Restic gates remain unverified.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s42-check-${GITHUB_RUN_ID}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
