@@ -112,7 +112,7 @@ async fn webhook_handler(
         Err(_) => return error_response("bad_request", "invalid body", StatusCode::BAD_REQUEST),
     };
 
-    if let Err(_) = verify_signature(&state.webhook_secret, &body_bytes, signature) {
+    if verify_signature(&state.webhook_secret, &body_bytes, signature).is_err() {
         return error_response(
             "unauthorized",
             "invalid signature",
@@ -121,7 +121,7 @@ async fn webhook_handler(
     }
 
     let now = chrono::Utc::now();
-    if let Err(_) = state.replay_guard.check_and_record(delivery_id, None, now) {
+    if state.replay_guard.check_and_record(delivery_id, None, now).is_err() {
         return error_response("conflict", "replay detected", StatusCode::CONFLICT);
     }
 
@@ -455,10 +455,7 @@ pub async fn rollback_deployment(
                 )
             }
         };
-    let prior = match release_manager.current_active_release() {
-        Ok(Some(_)) => true,
-        _ => false,
-    };
+    let prior = matches!(release_manager.current_active_release(), Ok(Some(_)));
     if !prior {
         let _ = state_struct.record.transition_to(
             DeploymentState::RolledBack,
@@ -587,10 +584,7 @@ pub async fn health_failure_deployment(
                 )
             }
         };
-    let prior = match release_manager.current_active_release() {
-        Ok(Some(_)) => true,
-        _ => false,
-    };
+    let prior = matches!(release_manager.current_active_release(), Ok(Some(_)));
     if prior {
         match release_manager.rollback_directory_switch(&dep_id, None) {
             Ok(applied) => {
@@ -620,10 +614,10 @@ pub async fn health_failure_deployment(
                     axum::http::header::CONTENT_TYPE,
                     "application/json".parse().unwrap(),
                 );
-                return r;
+                r
             }
             Err(e) => {
-                return error_response(
+                error_response(
                     "operation_failed",
                     &e.to_string(),
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -652,7 +646,7 @@ pub async fn health_failure_deployment(
             axum::http::header::CONTENT_TYPE,
             "application/json".parse().unwrap(),
         );
-        return r;
+        r
     }
 }
 

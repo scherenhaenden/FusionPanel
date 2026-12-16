@@ -1,0 +1,36 @@
+name: S41 deployments Clippy qualification
+on:
+  pull_request:
+    branches: [sprint-41]
+permissions:
+  contents: read
+concurrency:
+  group: s41-deploy-clippy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/s41-deploy-clippy-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check deployments integration
+        run: |
+          cargo fmt --manifest-path integration/deployments/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path integration/deployments/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path integration/deployments/Cargo.toml -- --test-threads=2
