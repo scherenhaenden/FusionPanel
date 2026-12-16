@@ -32,7 +32,8 @@ async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, 
         let uid = metadata.uid();
         if uid != 0 {
             let runtime = format!("/run/user/{uid}");
-            command.env("XDG_RUNTIME_DIR", &runtime)
+            command
+                .env("XDG_RUNTIME_DIR", &runtime)
                 .env("DOCKER_HOST", format!("unix://{runtime}/docker.sock"));
         }
     }
@@ -497,7 +498,7 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
         let (name, value) = line.split_once(':').ok_or("invalid header")?;
         if name.is_empty()
             || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || value.bytes().any(|b| b < 32 || b >= 127)
+            || value.bytes().any(|b| !(32..127).contains(&b))
         {
             return Err("invalid header".into());
         }
@@ -509,7 +510,10 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
                 }
                 let supplied = &value.as_bytes()[7..];
                 // Compare fixed-size MACs through the supported verification API.
-                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"fusionpanel-wake-proxy-token-check");
+                let key = ring::hmac::Key::new(
+                    ring::hmac::HMAC_SHA256,
+                    b"fusionpanel-wake-proxy-token-check",
+                );
                 let expected = ring::hmac::sign(&key, token.as_bytes());
                 if ring::hmac::verify(&key, supplied, expected.as_ref()).is_err() {
                     return Err("unauthorized".into());

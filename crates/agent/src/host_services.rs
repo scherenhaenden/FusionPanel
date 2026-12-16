@@ -289,9 +289,14 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
             let mut s = site(&mut data, tenant_id, site_id)?;
             let r = restic_for(&mut s)?;
             let destination = s.restore_root.join(restore_id.to_string());
-            r.restore_staged(&snapshot_id, &tag(tenant_id, site_id), &s.source, &destination)
-                .await
-                .map_err(failed)?;
+            r.restore_staged(
+                &snapshot_id,
+                &tag(tenant_id, site_id),
+                &s.source,
+                &destination,
+            )
+            .await
+            .map_err(failed)?;
             Ok(json!({"status":"restored", "restore_id": restore_id}))
         }
         operation => tokio::task::spawn_blocking(move || {
@@ -378,13 +383,15 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
                     if matches!(action, WordPressAction::StageCoreRepair) {
                         let stage = w.stage.ok_or("WordPress staging not configured")?;
                         php::stage_wordpress_core(
-                            &w.user,
-                            w.uid,
-                            &stage.parent,
-                            request_id,
-                            &w.binary,
-                            &stage.version,
-                            &stage.locale,
+                            php::WordPressCoreStage {
+                                user: &w.user,
+                                uid: w.uid,
+                                staging_parent: &stage.parent,
+                                staging_id: request_id,
+                                wp_binary: &w.binary,
+                                version: &stage.version,
+                                locale: &stage.locale,
+                            },
                             &php::SystemHostCommandRunner,
                         )
                         .map_err(failed)?;

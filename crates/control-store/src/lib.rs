@@ -2064,4 +2064,3 @@ mod tests {
         assert_eq!(store.list_nodes().unwrap().len(), 1);
     }
 }
-

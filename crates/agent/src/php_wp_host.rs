@@ -402,19 +402,33 @@ pub fn wordpress_action(
     wordpress_cli(user, uid, root, wp_binary, command, runner).map(|_| ())
 }
 
+/// Parameters for staging a WordPress core repair candidate.
+pub struct WordPressCoreStage<'a> {
+    pub user: &'a str,
+    pub uid: u32,
+    pub staging_parent: &'a Path,
+    pub staging_id: Uuid,
+    pub wp_binary: &'a Path,
+    pub version: &'a str,
+    pub locale: &'a str,
+}
+
 /// Download a clean core repair candidate into a new protected staging directory.
 /// The trusted parent must be root-owned. No live files, wp-config.php or
 /// wp-content are copied or modified. The candidate must be reviewed before use.
 pub fn stage_wordpress_core(
-    user: &str,
-    uid: u32,
-    staging_parent: &Path,
-    staging_id: Uuid,
-    wp_binary: &Path,
-    version: &str,
-    locale: &str,
+    stage: WordPressCoreStage<'_>,
     runner: &dyn HostCommandRunner,
 ) -> Result<PathBuf, String> {
+    let WordPressCoreStage {
+        user,
+        uid,
+        staging_parent,
+        staging_id,
+        wp_binary,
+        version,
+        locale,
+    } = stage;
     if !unix_name(user)
         || uid == 0
         || staging_id.is_nil()
