@@ -204,3 +204,7 @@ The merge endpoint initially returned 502 while creating the regular release mer
 ### Sprint 41 qualification
 
 See [Sprint 41 qualification evidence](SPRINT_41_QUALIFICATION.md) for the candidate, passing checks and acceptance scope.
+
+### Sprint 49 qualification
+
+See [Sprint 49 qualification evidence](SPRINT_49_QUALIFICATION.md) for the signed plugin and catalog release gate.
