@@ -45,8 +45,16 @@ install -m 755 /mnt/fp-s48/k3s /usr/local/bin/k3s
 ln -s /usr/local/bin/k3s /usr/bin/kubectl
 cp /mnt/fp-s48/k3s-airgap-images-amd64.tar.gz /var/lib/rancher/k3s/agent/images/
 phase=k3s
+iface=
+for address in /sys/class/net/*/address; do
+  if [[ $(cat "$address") == 52:54:00:48:00:01 ]]; then
+    test -z "$iface"
+    iface=$(basename "$(dirname "$address")")
+  fi
+done
+test -n "$iface"
 /usr/local/bin/k3s server --node-name fp-s48 --node-ip 10.0.2.15 \
-  --advertise-address 10.0.2.15 --flannel-backend=host-gw --disable-network-policy \
+  --advertise-address 10.0.2.15 --flannel-backend=host-gw --flannel-iface "$iface" --disable-network-policy \
   --disable=traefik --disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 \
   >/tmp/fp-s48-k3s.log 2>&1 &
 server_pid=$!
