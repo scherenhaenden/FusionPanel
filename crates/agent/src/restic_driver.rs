@@ -41,6 +41,7 @@ pub struct Credentials {
     pub b2_account_key: Option<String>,
     pub google_credentials_file: Option<PathBuf>,
     pub ssh_auth_sock: Option<PathBuf>,
+    pub s3_ca_file: Option<PathBuf>,
 }
 
 fn component(value: &str) -> bool {
@@ -138,6 +139,24 @@ impl PathPolicy {
                         })
             }
         }
+    }
+    fn trusted_file(&self, path: &Path) -> bool {
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if !self.directory(parent)
+            || !path.is_absolute()
+            || !std::fs::canonicalize(path).is_ok_and(|p| p == path)
+        {
+            return false;
+        }
+        let Ok(file) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        let Ok(dir) = std::fs::metadata(parent) else {
+            return false;
+        };
+        file.is_file() && file.uid() == dir.uid() && file.mode() & 0o022 == 0
     }
     fn site_tree(&self, path: &Path) -> bool {
         match self {
@@ -252,6 +271,12 @@ impl Restic {
         }
         if let Some(path) = &self.credentials.google_credentials_file {
             command.env("GOOGLE_APPLICATION_CREDENTIALS", path);
+        }
+        if let Some(path) = &self.credentials.s3_ca_file {
+            if !matches!(self.repository, Repository::S3 { .. }) || !policy.trusted_file(path) {
+                return Err("untrusted S3 CA file".into());
+            }
+            command.env("SSL_CERT_FILE", path);
         }
         if let Some(path) = &self.credentials.ssh_auth_sock {
             command.env("SSH_AUTH_SOCK", path);

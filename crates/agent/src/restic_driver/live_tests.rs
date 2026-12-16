@@ -10,6 +10,7 @@ fn credentials(password: &str) -> Credentials {
         b2_account_key: None,
         google_credentials_file: None,
         ssh_auth_sock: None,
+        s3_ca_file: None,
     }
 }
 
@@ -100,6 +101,115 @@ async fn local_restic_backup_restore_and_tenant_isolation() {
         timeout: Duration::from_secs(60),
     };
     assert!(wrong
+        .restore_with(&a.id, "tenant-a-site-a", &source_a, &denied, &policy)
+        .await
+        .is_err());
+    assert!(!denied.exists());
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TLS MinIO service and a real Restic binary"]
+async fn minio_s3_backup_restore_and_tenant_isolation() {
+    let binary = std::fs::canonicalize(std::env::var_os("FP_TEST_RESTIC").expect("Restic binary"))
+        .expect("Restic executable");
+    let endpoint = std::env::var("FP_TEST_S3_ENDPOINT").expect("isolated MinIO TLS endpoint");
+    assert!(endpoint.starts_with("https://127.0.0.1:"));
+    let ca = std::env::var_os("FP_TEST_S3_CA").expect("fixture CA");
+    let access = std::env::var("FP_TEST_S3_ACCESS").expect("fixture access key");
+    let secret = std::env::var("FP_TEST_S3_SECRET").expect("fixture secret key");
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let source_a = root.join("sites/a.example");
+    let source_b = root.join("sites/b.example");
+    let restores = root.join("restores");
+    for path in [&source_a, &source_b, &restores] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let ca_file = root.join("fixture-ca.pem");
+    std::fs::copy(ca, &ca_file).unwrap();
+    let policy = PathPolicy::Fixture {
+        root: root.clone(),
+        executable: binary,
+    };
+    let repository = || Repository::S3 {
+        endpoint: endpoint.clone(),
+        bucket: "fp-restic-fixture".into(),
+        path: "repository".into(),
+    };
+    let s3_credentials = || Credentials {
+        password: "fixture-encryption-password".into(),
+        aws_access_key: Some(access.clone()),
+        aws_secret_key: Some(secret.clone()),
+        b2_account_id: None,
+        b2_account_key: None,
+        google_credentials_file: None,
+        ssh_auth_sock: None,
+        s3_ca_file: Some(ca_file.clone()),
+    };
+    let restic = Restic {
+        repository: repository(),
+        credentials: s3_credentials(),
+        timeout: Duration::from_secs(60),
+    };
+    restic
+        .run(&["init"], &policy)
+        .await
+        .expect("initialize S3 repository");
+    std::fs::write(source_a.join("index.txt"), b"tenant A original").unwrap();
+    std::fs::write(source_b.join("index.txt"), b"tenant B private").unwrap();
+    let a = restic
+        .backup_with(&source_a, "tenant-a-site-a", &policy)
+        .await
+        .unwrap();
+    let b = restic
+        .backup_with(&source_b, "tenant-b-site-b", &policy)
+        .await
+        .unwrap();
+    assert_ne!(a.id, b.id);
+    std::fs::write(source_a.join("index.txt"), b"tenant A changed").unwrap();
+    let denied = restores.join("denied");
+    assert!(restic
+        .restore_with(&b.id, "tenant-a-site-a", &source_a, &denied, &policy)
+        .await
+        .is_err());
+    let forged = restic
+        .backup_with(&source_b, "tenant-a-site-a", &policy)
+        .await
+        .unwrap();
+    assert!(restic
+        .restore_with(&forged.id, "tenant-a-site-a", &source_a, &denied, &policy)
+        .await
+        .is_err());
+    assert!(!denied.exists());
+    let destination = restores.join("b.example");
+    restic
+        .restore_with(&a.id, "tenant-a-site-a", &source_a, &destination, &policy)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(destination.join("index.txt")).unwrap(),
+        b"tenant A original"
+    );
+    assert_eq!(
+        std::fs::read(source_a.join("index.txt")).unwrap(),
+        b"tenant A changed"
+    );
+    assert_eq!(
+        std::fs::read(source_b.join("index.txt")).unwrap(),
+        b"tenant B private"
+    );
+    assert!(restic
+        .restore_with(&a.id, "tenant-a-site-a", &source_a, &destination, &policy)
+        .await
+        .is_err());
+    let mut invalid_credentials = s3_credentials();
+    invalid_credentials.aws_secret_key = Some("incorrect-fixture-secret".into());
+    let invalid = Restic {
+        repository: repository(),
+        credentials: invalid_credentials,
+        timeout: Duration::from_secs(30),
+    };
+    assert!(invalid
         .restore_with(&a.id, "tenant-a-site-a", &source_a, &denied, &policy)
         .await
         .is_err());
