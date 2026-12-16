@@ -1586,6 +1586,8 @@ impl ControlStore {
     }
 }
 
+pub use plugin_outbox::{PluginDelivery, PluginEvent};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2063,4 +2065,3 @@ mod tests {
     }
 }
 
-pub use plugin_outbox::{PluginDelivery, PluginEvent};
