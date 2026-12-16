@@ -1043,3 +1043,55 @@ impl ControlStore {
         Ok(ready_backups.into_iter().skip(effective_keep).collect())
     }
 }
+
+impl ControlStore {
+    fn ensure_backup_node_bindings(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS backup_node_bindings (
+                backup_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, node_id TEXT NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    /// Record the node used for a backup so restores cannot drift to another node.
+    pub fn bind_backup_node(
+        &self,
+        backup_id: Uuid,
+        tenant_id: Uuid,
+        node_id: Uuid,
+    ) -> Result<(), StoreError> {
+        self.ensure_backup_node_bindings()?;
+        self.get_backup_for_tenant(backup_id, tenant_id)?
+            .ok_or(StoreError::NotFound(backup_id))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO backup_node_bindings(backup_id, tenant_id, node_id) VALUES (?1, ?2, ?3)",
+            params![backup_id.to_string(), tenant_id.to_string(), node_id.to_string()],
+        )?;
+        if self.backup_node_binding(backup_id, tenant_id)? != Some(node_id) {
+            return Err(StoreError::DatabaseConflict(
+                "Backup is bound to another node".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn backup_node_binding(
+        &self,
+        backup_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        self.ensure_backup_node_bindings()?;
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT node_id FROM backup_node_bindings WHERE backup_id=?1 AND tenant_id=?2",
+                params![backup_id.to_string(), tenant_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|s| Uuid::parse_str(&s).map_err(|e| StoreError::Parse(e.to_string())))
+            .transpose()
+    }
+}

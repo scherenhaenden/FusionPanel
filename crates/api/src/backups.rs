@@ -17,8 +17,8 @@ use fusionpanel_agent_protocol::{
     Operation, Request,
 };
 use fusionpanel_control_store::{
-    BackupOperation, BackupOverlapPolicy, DatabaseEngine, NewBackupScheduleSpec, StoreError,
-    WebsiteSpec,
+    BackupOperation, BackupOverlapPolicy, DatabaseEngine, DatabaseState, NewBackupScheduleSpec,
+    StoreError, WebsiteSpec,
 };
 use fusionpanel_jobs::{Job, JobState};
 use identity::Permission;
@@ -39,6 +39,9 @@ enum CreateBackupTargetRequest {
 struct CreateBackupRequest {
     target: CreateBackupTargetRequest,
     destination: BackupDestination,
+    /// Opt in to the administratively bound database node.
+    #[serde(default)]
+    node_bound: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -48,6 +51,8 @@ struct RestoreBackupRequest {
     destination: Option<BackupDestination>,
     #[serde(default)]
     target_database_name: Option<String>,
+    #[serde(default)]
+    target_database_id: Option<Uuid>,
     #[serde(default)]
     target_document_root: Option<String>,
 }
@@ -176,7 +181,7 @@ async fn create_backup(
 ) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::BackupCreate, None)?;
-    let key = idempotency_key(&headers)?;
+    let raw_key = idempotency_key(&headers)?;
     let tenant_id = context.tenant_id.to_uuid();
 
     body.destination
@@ -184,11 +189,67 @@ async fn create_backup(
         .map_err(|_| bad_request("Invalid backup destination"))?;
 
     let target = resolve_backup_target(&state, tenant_id, body.target).await?;
+    let node_id = match &target {
+        BackupTarget::Database { database_id, .. } => {
+            let store = state.control_store.lock().await;
+            let binding = store
+                .database_node_binding(*database_id, tenant_id)
+                .map_err(map_store_error)?;
+            match (body.node_bound, binding) {
+                (true, Some(node)) => {
+                    let db = store
+                        .get_database_for_tenant(*database_id, tenant_id)
+                        .map_err(map_store_error)?
+                        .ok_or_else(not_found)?;
+                    if db.state != DatabaseState::Ready {
+                        return Err(bad_request("Bound database must be ready"));
+                    }
+                    ensure_node_available(&store, node, tenant_id)?;
+                    Some(node)
+                }
+                (true, None) => return Err(bad_request("Database has no authorized node binding")),
+                (false, Some(_)) => {
+                    return Err(bad_request("Bound databases require node_bound execution"))
+                }
+                (false, None) => None,
+            }
+        }
+        BackupTarget::Bundle { database_id, .. } => {
+            let store = state.control_store.lock().await;
+            if store
+                .database_node_binding(*database_id, tenant_id)
+                .map_err(map_store_error)?
+                .is_some()
+            {
+                return Err(bad_request(
+                    "Bound databases cannot use legacy bundle backups",
+                ));
+            }
+            if body.node_bound {
+                return Err(bad_request(
+                    "Node-bound backup supports database targets only",
+                ));
+            }
+            None
+        }
+        _ if body.node_bound => {
+            return Err(bad_request(
+                "Node-bound backup supports database targets only",
+            ))
+        }
+        _ => None,
+    };
+    let scoped_key = node_id.map(|_| bound_key(tenant_id, raw_key));
+    let key = scoped_key.as_deref().unwrap_or(raw_key);
     let backup_id = Uuid::new_v4();
     let archive_key = format!("tenant-{tenant_id}/backup-{backup_id}.tar.gz");
     let (dest_kind, dest_summary) = summarize_destination(&body.destination);
     let target_json = serde_json::to_value(&target).map_err(|_| node_jobs::internal_error())?;
     let fingerprint = format!("create:{tenant_id}:{target_json}:{dest_kind}:{dest_summary}");
+    let fingerprint = match node_id {
+        Some(node) => format!("{fingerprint}:node:{node}"),
+        None => fingerprint,
+    };
     let now = Utc::now().to_rfc3339();
 
     let reservation = state
@@ -208,6 +269,14 @@ async fn create_backup(
         )
         .map_err(map_store_error)?;
 
+    if let Some(node) = node_id {
+        state
+            .control_store
+            .lock()
+            .await
+            .bind_backup_node(reservation.backup.id, tenant_id, node)
+            .map_err(map_store_error)?;
+    }
     let resolved_target: BackupTarget = serde_json::from_value(reservation.backup.target.clone())
         .map_err(|_| node_jobs::internal_error())?;
     let request = Request {
@@ -221,7 +290,8 @@ async fn create_backup(
             destination: body.destination,
         }),
     };
-    let job = enqueue_backup_job(&state, key, &request, reservation.existing_job_id).await?;
+    let job =
+        enqueue_backup_job(&state, key, &request, reservation.existing_job_id, node_id).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
@@ -239,7 +309,7 @@ async fn restore_backup(
 ) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::BackupRestore, None)?;
-    let key = idempotency_key(&headers)?;
+    let raw_key = idempotency_key(&headers)?;
     let backup_id = parse_uuid(&id)?;
     let tenant_id = context.tenant_id.to_uuid();
     let req = body.map(|b| b.0).unwrap_or_default();
@@ -252,6 +322,114 @@ async fn restore_backup(
         .map_err(|_| node_jobs::internal_error())?
         .ok_or_else(not_found)?;
 
+    let node_id = state
+        .control_store
+        .lock()
+        .await
+        .backup_node_binding(backup_id, tenant_id)
+        .map_err(map_store_error)?;
+    if node_id.is_none() {
+        let target: BackupTarget = serde_json::from_value(existing.target.clone())
+            .map_err(|_| node_jobs::internal_error())?;
+        let (source_id, source_name, engine) = match target {
+            BackupTarget::Database {
+                database_id,
+                name,
+                engine,
+            } => (Some(database_id), Some(name), Some(engine)),
+            BackupTarget::Bundle {
+                database_id,
+                database_name,
+                engine,
+                ..
+            } => (Some(database_id), Some(database_name), Some(engine)),
+            BackupTarget::Site { .. } => (None, None, None),
+        };
+        let store = state.control_store.lock().await;
+        if let (Some(source), Some(engine)) = (source_id, engine) {
+            let engine = match engine {
+                DatabaseEngineKind::Postgresql => DatabaseEngine::Postgresql,
+                DatabaseEngineKind::Mariadb => DatabaseEngine::Mariadb,
+            };
+            if store
+                .database_node_binding(source, tenant_id)
+                .map_err(map_store_error)?
+                .is_some()
+                || store
+                    .is_database_name_bound(
+                        req.target_database_name
+                            .as_deref()
+                            .or(source_name.as_deref())
+                            .unwrap_or(""),
+                        engine,
+                    )
+                    .map_err(map_store_error)?
+            {
+                return Err(bad_request("Bound databases require node-bound restore"));
+            }
+        }
+    }
+    let bound_target = if let Some(node) = node_id {
+        if !existing
+            .manifest_sha256
+            .as_ref()
+            .is_some_and(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(bad_request(
+                "Bound restore requires a verified archive checksum",
+            ));
+        }
+        if req.target_database_name.is_some() || req.target_document_root.is_some() {
+            return Err(bad_request(
+                "Node-bound restore requires target_database_id",
+            ));
+        }
+        let target_id = req
+            .target_database_id
+            .ok_or_else(|| bad_request("target_database_id is required"))?;
+        let source: BackupTarget = serde_json::from_value(existing.target.clone())
+            .map_err(|_| node_jobs::internal_error())?;
+        let BackupTarget::Database {
+            engine,
+            database_id: source_id,
+            ..
+        } = source
+        else {
+            return Err(bad_request(
+                "Node-bound restore supports database backups only",
+            ));
+        };
+        if target_id == source_id {
+            return Err(bad_request(
+                "Restore target must be an independent database",
+            ));
+        }
+        let store = state.control_store.lock().await;
+        ensure_node_available(&store, node, tenant_id)?;
+        let db = store
+            .get_database_for_tenant(target_id, tenant_id)
+            .map_err(map_store_error)?
+            .ok_or_else(|| bad_request("Restore database not found"))?;
+        if db.state != DatabaseState::Ready
+            || map_db_engine(db.engine) != engine
+            || store
+                .database_node_binding(target_id, tenant_id)
+                .map_err(map_store_error)?
+                != Some(node)
+        {
+            return Err(bad_request(
+                "Restore database must be ready on the same bound node and engine",
+            ));
+        }
+        Some((target_id, db.name))
+    } else {
+        if req.target_database_id.is_some() {
+            return Err(bad_request("target_database_id requires node-bound backup"));
+        }
+        None
+    };
+    let scoped_key = node_id.map(|_| bound_key(tenant_id, raw_key));
+    let key = scoped_key.as_deref().unwrap_or(raw_key);
     let destination = match req.destination {
         Some(dest) => dest,
         None if existing.destination_kind == "local" => BackupDestination::Local {
@@ -269,6 +447,10 @@ async fn restore_backup(
 
     let (dest_kind, dest_summary) = summarize_destination(&destination);
     let fingerprint = format!("restore:{tenant_id}:{backup_id}:{dest_kind}:{dest_summary}");
+    let fingerprint = match &bound_target {
+        Some((target_id, _)) => format!("{fingerprint}:database:{target_id}"),
+        None => fingerprint,
+    };
     let now = Utc::now().to_rfc3339();
 
     let reservation = state
@@ -282,6 +464,19 @@ async fn restore_backup(
     let mut resolved_target: BackupTarget =
         serde_json::from_value(reservation.backup.target.clone())
             .map_err(|_| node_jobs::internal_error())?;
+    if let Some((target_id, name)) = bound_target {
+        if let BackupTarget::Database {
+            database_id,
+            name: db_name,
+            ..
+        } = &mut resolved_target
+        {
+            *database_id = target_id;
+            *db_name = name;
+        } else {
+            return Err(node_jobs::internal_error());
+        }
+    }
     match &mut resolved_target {
         BackupTarget::Site { document_root, .. } => {
             if let Some(override_root) = req.target_document_root {
@@ -318,7 +513,8 @@ async fn restore_backup(
             expected_sha256: reservation.backup.manifest_sha256.clone(),
         }),
     };
-    let job = enqueue_backup_job(&state, key, &request, reservation.existing_job_id).await?;
+    let job =
+        enqueue_backup_job(&state, key, &request, reservation.existing_job_id, node_id).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
@@ -427,6 +623,7 @@ async fn enqueue_backup_job(
     idempotency_key: &str,
     request: &Request,
     existing_job_id: Option<Uuid>,
+    node_id: Option<Uuid>,
 ) -> Result<Job, ErrorResponse> {
     if let Some(job_id) = existing_job_id {
         return state
@@ -441,12 +638,20 @@ async fn enqueue_backup_job(
         .map_err(|_| bad_request("Invalid backup request"))?;
     let payload = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
     let job_key = format!("backup:{idempotency_key}");
-    let (job_id, _) = state
-        .jobs_store
-        .lock()
-        .await
-        .create_idempotent("agent_operation", &payload, &job_key, &payload)
-        .map_err(node_jobs::map_job_error)?;
+    let (job_id, _) = {
+        let mut jobs = state.jobs_store.lock().await;
+        match node_id {
+            Some(node) => jobs.create_targeted_idempotent(
+                "agent_operation",
+                &payload,
+                &job_key,
+                &payload,
+                &node.to_string(),
+            ),
+            None => jobs.create_idempotent("agent_operation", &payload, &job_key, &payload),
+        }
+        .map_err(node_jobs::map_job_error)?
+    };
     let job_uuid = Uuid::parse_str(&job_id).map_err(|_| node_jobs::internal_error())?;
     state
         .control_store
@@ -532,6 +737,32 @@ pub(super) async fn record_completion(state: &AppState, job: &Job) -> Result<(),
     Ok(())
 }
 
+fn bound_key(tenant_id: Uuid, key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("bound:{tenant_id}:{:x}", Sha256::digest(key.as_bytes()))
+}
+
+fn ensure_node_available(
+    store: &fusionpanel_control_store::ControlStore,
+    node: Uuid,
+    tenant: Uuid,
+) -> Result<(), ErrorResponse> {
+    if store.get_node_tenant(node).map_err(map_store_error)? != Some(Some(tenant)) {
+        return Err(bad_request("Bound node is unavailable"));
+    }
+    let nodes = store
+        .list_nodes()
+        .map_err(|_| node_jobs::internal_error())?;
+    if nodes
+        .iter()
+        .any(|n| n.node_id == node && n.eligible && !n.revoked)
+    {
+        Ok(())
+    } else {
+        Err(bad_request("Bound node is unavailable"))
+    }
+}
+
 fn idempotency_key(headers: &HeaderMap) -> Result<&str, ErrorResponse> {
     headers
         .get("idempotency-key")
@@ -570,7 +801,9 @@ fn map_store_error(error: StoreError) -> ErrorResponse {
                 message: "Idempotency-Key was reused with a different backup payload",
             },
         },
-        StoreError::DatabaseOperationInProgress => ErrorResponse {
+        StoreError::DatabaseConflict(_)
+        | StoreError::NotFound(_)
+        | StoreError::DatabaseOperationInProgress => ErrorResponse {
             error: ErrorDetail {
                 code: "conflict",
                 message: "Backup request conflicts with existing state",
