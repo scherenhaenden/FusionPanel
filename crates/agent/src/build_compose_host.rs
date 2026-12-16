@@ -32,7 +32,8 @@ async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, 
         let uid = metadata.uid();
         if uid != 0 {
             let runtime = format!("/run/user/{uid}");
-            command.env("XDG_RUNTIME_DIR", &runtime)
+            command
+                .env("XDG_RUNTIME_DIR", &runtime)
                 .env("DOCKER_HOST", format!("unix://{runtime}/docker.sock"));
         }
     }
@@ -487,6 +488,7 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
         return Err("invalid request line".into());
     }
     let mut authorized = false;
+    let mut traceparent = false;
     let mut length: Option<usize> = None;
     let mut forwarded =
         format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
@@ -509,12 +511,26 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
                 }
                 let supplied = &value.as_bytes()[7..];
                 // Compare fixed-size MACs through the supported verification API.
-                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"fusionpanel-wake-proxy-token-check");
+                let key = ring::hmac::Key::new(
+                    ring::hmac::HMAC_SHA256,
+                    b"fusionpanel-wake-proxy-token-check",
+                );
                 let expected = ring::hmac::sign(&key, token.as_bytes());
                 if ring::hmac::verify(&key, supplied, expected.as_ref()).is_err() {
                     return Err("unauthorized".into());
                 }
                 authorized = true;
+            }
+            "traceparent" => {
+                if traceparent
+                    || crate::migration_telemetry_host::TraceParent::parse(value).is_err()
+                {
+                    return Err("invalid traceparent".into());
+                }
+                traceparent = true;
+                forwarded.push_str("traceparent: ");
+                forwarded.push_str(value);
+                forwarded.push_str("\r\n");
             }
             "content-length" => {
                 if length.is_some()
@@ -707,7 +723,29 @@ pub async fn serve_wake_proxy(
 
 #[cfg(test)]
 mod compose_status_tests {
-    use super::compose_ready;
+    use super::{compose_ready, parse_request};
+
+    #[test]
+    fn wake_proxy_validates_traceparent_and_strips_credentials() {
+        let token = "a".repeat(32);
+        let trace = "00-12345678901234567890123456789012-1234567890123456-01";
+        let request = |headers: &str| {
+            format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n{headers}\r\n")
+        };
+        let valid = format!("traceparent: {trace}\r\n");
+        let (forwarded, _) = parse_request(request(&valid).as_bytes(), &token, 18080).unwrap();
+        assert!(forwarded.contains(trace));
+        assert!(!forwarded.contains(&token));
+        assert!(parse_request(
+            request("traceparent: invalid\r\n").as_bytes(),
+            &token,
+            18080
+        )
+        .is_err());
+        assert!(
+            parse_request(request(&(valid.clone() + &valid)).as_bytes(), &token, 18080).is_err()
+        );
+    }
 
     #[test]
     fn accepts_compose_json_formats_and_checks_health() {
