@@ -19,8 +19,8 @@ df -h /tmp
 test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 8388608
 mkdir "$base/context"
 cat > "$base/context/Containerfile" <<'EOT'
-FROM docker.io/library/debian:12
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus ca-certificates && rm -rf /var/lib/apt/lists/*
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus ca-certificates openssl passwd && rm -rf /var/lib/apt/lists/*
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 EOT
@@ -42,3 +42,27 @@ fi
 "${p[@]}" exec "$name" systemctl show --property=Version --value
 "${p[@]}" exec "$name" systemd-run --wait --collect --property=ProtectSystem=strict /bin/true
 echo 'Rootless systemd transient unit succeeded'
+
+if [[ -n "${FP_S45_DEB:-}" ]]; then
+  test -f "$FP_S45_DEB"
+  "${p[@]}" cp "$FP_S45_DEB" "$name:/tmp/fusionpanel.deb"
+  "${p[@]}" exec "$name" dpkg -i /tmp/fusionpanel.deb
+  check_services() {
+    "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel.service
+    "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel-agent.service
+    "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel-nginx-helper.service
+    "${p[@]}" exec "$name" /usr/bin/fusionpanel-cli --server http://127.0.0.1:8080 --json health
+    "${p[@]}" exec "$name" stat -c '%a %U:%G' /var/lib/fusionpanel /var/log/fusionpanel /etc/fusionpanel
+    test "$("${p[@]}" exec "$name" stat -c '%a %U:%G' /var/lib/fusionpanel)" = '700 fusionpanel:fusionpanel'
+    test "$("${p[@]}" exec "$name" stat -c '%a %U:%G' /etc/fusionpanel)" = '700 root:root'
+    test "$("${p[@]}" exec "$name" stat -c '%a %U:%G' /etc/fusionpanel/fusionpanel.env)" = '600 root:root'
+  }
+  check_services
+  "${p[@]}" exec "$name" systemctl restart fusionpanel-nginx-helper.service fusionpanel.service fusionpanel-agent.service
+  check_services
+  "${p[@]}" exec "$name" dpkg -i /tmp/fusionpanel.deb
+  check_services
+  "${p[@]}" exec "$name" dpkg --remove fusionpanel
+  "${p[@]}" exec "$name" sh -c 'test ! -x /usr/bin/fusionpanel-api && test -d /var/lib/fusionpanel'
+  echo 'PASS real package install, service restart, reinstall and removal in rootless systemd'
+fi
