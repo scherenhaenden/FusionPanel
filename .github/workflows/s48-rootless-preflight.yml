@@ -1,0 +1,27 @@
+name: Sprint 48 rootless worker prerequisites
+on:
+  pull_request:
+    branches: [sprint-48]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s48-rootless-preflight-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    if: github.event.pull_request.head.ref == 'feat/s48-pod-acceptance' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Probe unprivileged namespaces and user cgroup delegation
+        run: bash tests/e2e/sprint48-rootless/preflight.sh
