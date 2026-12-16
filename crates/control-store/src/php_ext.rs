@@ -249,9 +249,9 @@ pub fn render_php_fpm_pool_config(pool: &PhpFpmPoolRecord) -> PhpFpmRenderedConf
         format!("user = {}", pool.pool_user),
         format!("group = {}", pool.pool_group),
         format!("listen = {}", pool.socket_path),
-        format!("listen.owner = www-data"),
-        format!("listen.group = www-data"),
-        format!("listen.mode = 0660"),
+        "listen.owner = www-data".to_string(),
+        "listen.group = www-data".to_string(),
+        "listen.mode = 0660".to_string(),
         format!("pm = {}", pool.pm_mode),
         format!("pm.max_children = {}", pool.pm_max_children),
     ];
@@ -266,7 +266,7 @@ pub fn render_php_fpm_pool_config(pool: &PhpFpmPoolRecord) -> PhpFpmRenderedConf
             pool.pm_max_spare_servers
         ));
     }
-    lines.push(format!("pm.status_path = /__fpm_status"));
+    lines.push("pm.status_path = /__fpm_status".to_string());
     lines.push(format!(
         "slowlog = /var/log/php{}-fpm-{}.slow.log",
         pool.php_version, pool.site_id

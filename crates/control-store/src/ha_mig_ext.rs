@@ -159,10 +159,10 @@ pub fn is_valid_domain(domain: &str) -> bool {
 
 fn unquote(s: &str) -> String {
     let t = s.trim();
-    if (t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')) {
-        if t.len() >= 2 {
-            return t[1..t.len() - 1].to_string();
-        }
+    if t.len() >= 2
+        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
+    {
+        return t[1..t.len() - 1].to_string();
     }
     t.to_string()
 }
@@ -812,6 +812,10 @@ impl ControlStore {
             .ok_or(StoreError::NotFound(plan_id))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn update_manifest_cutover_control(
         &self,
         plan_id: Uuid,

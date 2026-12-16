@@ -41,7 +41,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             let j = i * 4;
@@ -177,6 +177,10 @@ pub struct AuditExportBatchResult {
     pub entries: Vec<AuditHashChainEntry>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the existing explicit record fields and caller contract"
+)]
 fn compute_audit_entry_hash(
     seq: i64,
     tenant_id: Uuid,
@@ -1355,7 +1359,7 @@ mod tests {
     #[test]
     fn test_audit_hash_chain_append_verify_and_tamper_detection() {
         let tmp = TempDb::new();
-        let mut store = ControlStore::new(&tmp.path()).unwrap();
+        let mut store = ControlStore::new(tmp.path()).unwrap();
         let tenant = Uuid::new_v4();
 
         let e1 = store

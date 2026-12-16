@@ -700,6 +700,10 @@ impl ControlStore {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn push_wp_staging_to_prod(
         &self,
         tenant_id: &str,
@@ -1068,6 +1072,10 @@ impl ControlStore {
         Ok(cfg)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn apply_wp_hardening(
         &self,
         tenant_id: &str,

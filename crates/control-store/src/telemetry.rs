@@ -546,9 +546,7 @@ impl ControlStore {
         let new_failures = if success { 0 } else { failures + 1 };
         let new_status = if success {
             "up"
-        } else if new_failures >= threshold {
-            "down"
-        } else if status == "down" {
+        } else if new_failures >= threshold || status == "down" {
             "down"
         } else {
             status.as_str()
