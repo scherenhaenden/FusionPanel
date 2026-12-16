@@ -1,0 +1,45 @@
+name: Sprint 49 two-node recovery
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-49]
+permissions:
+  contents: read
+concurrency:
+  group: s49-node-recovery-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  recovery:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s49-node-recovery')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s49-nodes-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check isolated runner resources
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Build and exercise real API and agents
+        run: |
+          set -euo pipefail
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+          python3 tests/e2e/nodes/s49-recovery.py "$CARGO_TARGET_DIR/debug/fusionpanel-api" "$CARGO_TARGET_DIR/debug/fusionpanel-agent"
+      - name: Remove only this run's build output
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/fp-s49-nodes-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
