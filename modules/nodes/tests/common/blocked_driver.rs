@@ -15,8 +15,15 @@ pub fn run(driver_variable: &str, scenario: &str, requirement: &str) {
         );
     }
 
-    let output = Command::new(driver)
-        .env_clear()
+    let mut command = Command::new(driver);
+    command.env_clear();
+    if let Some(binary) = std::env::var_os("FUSIONPANEL_NODES_API_BINARY") {
+        if !Path::new(&binary).is_absolute() {
+            panic!("RESULT=BLOCKED; API binary must have an absolute path");
+        }
+        command.env("FUSIONPANEL_NODES_API_BINARY", binary);
+    }
+    let output = command
         .env("FUSIONPANEL_NODES_TEST_SCENARIO", scenario)
         .output()
         .unwrap_or_else(|_| {

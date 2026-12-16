@@ -10,8 +10,19 @@ Run `cargo build --locked -p fusionpanel-api` followed by
 `python3 tests/qualification/sprint50/nodes_http.py /absolute/path/to/fusionpanel-api`.
 The fixture terminates the child and removes its temporary database on exit.
 
-This is HTTP bearer authentication evidence. It does not qualify the signed
-node RPC scenarios in `modules/nodes/tests/{integration,e2e}.rs`. The current
-node API authenticates bearer tokens and has no signed node RPC verifier.
-Those gates remain blocked pending the runtime and protocol integration
-tracked in issue #37.
+The signed driver additionally exercises the real signed-heartbeat endpoint
+with two identities, invalid signatures, expired timestamps, replay, and a
+valid signature after revocation. The hosted workflow also starts the real
+agent worker and checks that its signed heartbeat reaches SQLite.
+
+The heartbeat uses the existing node bearer token as an HMAC-SHA256 key.
+The server checks the current credential, a 60-second timestamp window,
+and a one-use nonce stored in SQLite. TLS is required outside loopback.
+The legacy bearer heartbeat and other API routes remain available for
+compatibility. Signed job claims, logs, metrics and a general signed RPC
+protocol remain outside this fixture's scope and require further work
+under issue #37.
+
+Set `FUSIONPANEL_NODES_API_BINARY` to the absolute API executable path and
+set `FUSIONPANEL_NODES_{INTEGRATION,E2E}_DRIVER` to the absolute path of
+`nodes_signed_driver.py` when running the standalone node gates.
