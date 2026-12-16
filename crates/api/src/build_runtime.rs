@@ -52,8 +52,14 @@ async fn execute(
     require_website_permission(&context, Permission::SiteDeploy, None)?;
     let tenant = context.tenant_id.to_uuid();
     let project = id(&raw)?;
-    if matches!(body.action, BuildHostAction::BuildPreview { .. } | BuildHostAction::PreviewDown { .. }) {
-        return Err(error("bad_request", "Preview operations are managed through signed webhooks"));
+    if matches!(
+        body.action,
+        BuildHostAction::BuildPreview { .. } | BuildHostAction::PreviewDown { .. }
+    ) {
+        return Err(error(
+            "bad_request",
+            "Preview operations are managed through signed webhooks",
+        ));
     }
     let payload = BuildHostPayload {
         tenant_id: tenant,
@@ -181,7 +187,10 @@ pub(super) async fn record_completion(
     if serde_json::to_vec(result).map_or(true, |v| v.len() > 16384) {
         return Err(error("bad_request", "Host result too large"));
     }
-    if matches!(payload.action, BuildHostAction::Build { .. } | BuildHostAction::BuildPreview { .. }) {
+    if matches!(
+        payload.action,
+        BuildHostAction::Build { .. } | BuildHostAction::BuildPreview { .. }
+    ) {
         let valid = result
             .get("image_id")
             .and_then(Value::as_str)
@@ -194,10 +203,14 @@ pub(super) async fn record_completion(
             return Err(error("bad_request", "Invalid build result"));
         }
     }
-    if matches!(payload.action, BuildHostAction::BuildPreview { .. }) && result["preview_running"] != true {
+    if matches!(payload.action, BuildHostAction::BuildPreview { .. })
+        && result["preview_running"] != true
+    {
         return Err(error("bad_request", "Preview is not running"));
     }
-    if matches!(payload.action, BuildHostAction::PreviewDown { .. }) && result["preview_removed"] != true {
+    if matches!(payload.action, BuildHostAction::PreviewDown { .. })
+        && result["preview_removed"] != true
+    {
         return Err(error("bad_request", "Preview removal not confirmed"));
     }
     let resource = id(&job.id)?;

@@ -286,29 +286,61 @@ async fn set_node_eligibility(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AssignNodeTenantRequest { tenant_id: Uuid }
+struct AssignNodeTenantRequest {
+    tenant_id: Uuid,
+}
 
 /// Assign an unowned node to an existing tenant. Reassignment requires an
 /// explicit administrative migration and cannot occur through this endpoint.
 async fn assign_node_tenant(
-    State(state): State<AppState>, headers: HeaderMap, Path(raw): Path<String>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
     Json(body): Json<AssignNodeTenantRequest>,
 ) -> Result<Json<Value>, ErrorResponse> {
     require_global_observability_admin(&state, &headers).await?;
-    let node = Uuid::parse_str(&raw).ok().filter(|v| !v.is_nil()).ok_or_else(bad_request)?;
-    if body.tenant_id.is_nil() { return Err(bad_request()); }
-    let store = state.control_store.lock().await;
-    if !store.tenant_exists(body.tenant_id).map_err(|_| internal_error())? {
+    let node = Uuid::parse_str(&raw)
+        .ok()
+        .filter(|v| !v.is_nil())
+        .ok_or_else(bad_request)?;
+    if body.tenant_id.is_nil() {
         return Err(bad_request());
     }
-    let owner = store.get_node_tenant(node).map_err(|_| internal_error())?.ok_or_else(bad_request)?;
-    if owner.is_some_and(|id| id != body.tenant_id)
-        || !store.list_nodes().map_err(|_| internal_error())?.iter().any(|n| n.node_id == node && !n.revoked)
+    let store = state.control_store.lock().await;
+    if !store
+        .tenant_exists(body.tenant_id)
+        .map_err(|_| internal_error())?
     {
-        return Err(ErrorResponse { error: ErrorDetail { code: "conflict", message: "Node cannot be assigned" } });
+        return Err(bad_request());
     }
-    if !store.assign_unowned_node_tenant(node, body.tenant_id).map_err(|_| internal_error())? {
-        return Err(ErrorResponse { error: ErrorDetail { code: "conflict", message: "Node cannot be assigned" } });
+    let owner = store
+        .get_node_tenant(node)
+        .map_err(|_| internal_error())?
+        .ok_or_else(bad_request)?;
+    if owner.is_some_and(|id| id != body.tenant_id)
+        || !store
+            .list_nodes()
+            .map_err(|_| internal_error())?
+            .iter()
+            .any(|n| n.node_id == node && !n.revoked)
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Node cannot be assigned",
+            },
+        });
+    }
+    if !store
+        .assign_unowned_node_tenant(node, body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Node cannot be assigned",
+            },
+        });
     }
     Ok(Json(json!({"node_id":node,"tenant_id":body.tenant_id})))
 }

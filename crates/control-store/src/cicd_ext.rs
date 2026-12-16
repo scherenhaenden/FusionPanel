@@ -599,19 +599,46 @@ impl ControlStore {
             tx.commit()?;
             return Ok(result);
         }
-        let target = self.get_cicd_git_target(tenant, intent.target_id)?
+        let target = self
+            .get_cicd_git_target(tenant, intent.target_id)?
             .ok_or(StoreError::NotFound(intent.target_id))?;
-        let build = self.record_cicd_build(tenant, target.id, &intent.commit_sha, &intent.branch,
-            &target.build_system, &target.language, "webhook", outcome, now)?;
+        let build = self.record_cicd_build(
+            tenant,
+            target.id,
+            &intent.commit_sha,
+            &intent.branch,
+            &target.build_system,
+            &target.language,
+            "webhook",
+            outcome,
+            now,
+        )?;
         let preview = if outcome.status == "succeeded" && intent.preview {
-            let mut preview = self.create_cicd_preview(tenant, target.id, build.id, &intent.commit_sha,
-                &target.domain, intent.pr_number, 24, expires_at, now)?;
+            let mut preview = self.create_cicd_preview(
+                tenant,
+                target.id,
+                build.id,
+                &intent.commit_sha,
+                &target.domain,
+                intent.pr_number,
+                24,
+                expires_at,
+                now,
+            )?;
             // The preview ID also identifies the isolated Compose project on the node.
-            tx.execute("UPDATE cicd_previews SET id = ?1 WHERE id = ?2 AND tenant_id = ?3",
-                params![request_id.to_string(), preview.id.to_string(), tenant.to_string()])?;
+            tx.execute(
+                "UPDATE cicd_previews SET id = ?1 WHERE id = ?2 AND tenant_id = ?3",
+                params![
+                    request_id.to_string(),
+                    preview.id.to_string(),
+                    tenant.to_string()
+                ],
+            )?;
             preview.id = request_id;
             Some(preview)
-        } else { None };
+        } else {
+            None
+        };
         let result = serde_json::json!({"build_id":build.id,"preview_id":preview.map(|p| p.id)});
         tx.execute("UPDATE resources SET observed_state = ?1, revision = revision + 1 WHERE resource_id = ?2 AND tenant_id = ?3",
             params![serde_json::to_string(&result)?, request_id.to_string(), tenant.to_string()])?;
@@ -1445,28 +1472,70 @@ mod webhook_build_tests {
     fn webhook_build_completion_is_atomic_and_idempotent() {
         let mut store = ControlStore::new_in_memory().unwrap();
         let tenant = Uuid::new_v4();
-        let target = store.create_cicd_git_target(tenant, &NewCicdGitTargetSpec {
-            project_id: None, name: "fixture".into(), repo_url: "https://example.test/repo.git".into(),
-            branch: "main".into(), provider: "github".into(), build_system: "nixpacks".into(),
-            language: "static".into(), domain: "example.test".into(),
-            webhook_secret: "test-secret".into(), auto_deploy: true,
-        }, "2026-01-01T00:00:00Z").unwrap();
+        let target = store
+            .create_cicd_git_target(
+                tenant,
+                &NewCicdGitTargetSpec {
+                    project_id: None,
+                    name: "fixture".into(),
+                    repo_url: "https://example.test/repo.git".into(),
+                    branch: "main".into(),
+                    provider: "github".into(),
+                    build_system: "nixpacks".into(),
+                    language: "static".into(),
+                    domain: "example.test".into(),
+                    webhook_secret: "test-secret".into(),
+                    auto_deploy: true,
+                },
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
         let id = Uuid::new_v4();
-        let intent = WebhookBuildIntent { target_id: target.id, node_id: Uuid::new_v4(),
-            commit_sha: "a".repeat(40), branch: "main".into(), pr_number: Some(1), preview: true };
-        store.create_resource(tenant, id, OwnershipMode::PlatformManaged,
-            serde_json::json!({"kind":"webhook_intent","intent":intent})).unwrap();
+        let intent = WebhookBuildIntent {
+            target_id: target.id,
+            node_id: Uuid::new_v4(),
+            commit_sha: "a".repeat(40),
+            branch: "main".into(),
+            pr_number: Some(1),
+            preview: true,
+        };
+        store
+            .create_resource(
+                tenant,
+                id,
+                OwnershipMode::PlatformManaged,
+                serde_json::json!({"kind":"webhook_intent","intent":intent}),
+            )
+            .unwrap();
         // This is a persistence contract test, not a live build.
-        let outcome = SimulatedBuildOutcome { status:"succeeded".into(), exit_code:0,
-            image_digest:Some(format!("sha256:{}", "a".repeat(64))), build_logs:"test".into(),
-            diagnostics:None, duration_ms:0 };
-        let first = store.complete_webhook_build(tenant, id, &intent, &outcome, "now", "later").unwrap();
-        let second = store.complete_webhook_build(tenant, id, &intent, &outcome, "now", "later").unwrap();
+        let outcome = SimulatedBuildOutcome {
+            status: "succeeded".into(),
+            exit_code: 0,
+            image_digest: Some(format!("sha256:{}", "a".repeat(64))),
+            build_logs: "test".into(),
+            diagnostics: None,
+            duration_ms: 0,
+        };
+        let first = store
+            .complete_webhook_build(tenant, id, &intent, &outcome, "now", "later")
+            .unwrap();
+        let second = store
+            .complete_webhook_build(tenant, id, &intent, &outcome, "now", "later")
+            .unwrap();
         assert_eq!(first, second);
-        assert_eq!(store.list_cicd_builds(tenant, Some(target.id)).unwrap().len(), 1);
+        assert_eq!(
+            store
+                .list_cicd_builds(tenant, Some(target.id))
+                .unwrap()
+                .len(),
+            1
+        );
         let previews = store.list_cicd_previews(tenant).unwrap();
         assert_eq!(previews.len(), 1);
         assert_eq!(previews[0].id, id);
-        assert_eq!(store.cleanup_expired_cicd_previews(tenant, "zzz").unwrap(), 0);
+        assert_eq!(
+            store.cleanup_expired_cicd_previews(tenant, "zzz").unwrap(),
+            0
+        );
     }
 }
