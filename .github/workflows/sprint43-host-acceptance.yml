@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "2"
-      CARGO_TARGET_DIR: ${{ runner.temp }}/fp-s43-cargo
+      CARGO_TARGET_DIR: /tmp/fp-s43-cargo-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,8 +36,8 @@ jobs:
         run: timeout 35m cargo build --manifest-path tests/qualification/sprint43/Cargo.toml
       - name: Verify validation and loopback OTLP
         env:
-          FP_BIN: ${{ runner.temp }}/fp-s43-cargo/debug/sprint43-acceptance
+          FP_BIN: /tmp/fp-s43-cargo-${{ github.run_id }}/debug/sprint43-acceptance
         run: timeout 2m bash tests/qualification/sprint43/run.sh
       - name: Remove harness build artifacts
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/fp-s43-cargo"
+        run: if [[ "$CARGO_TARGET_DIR" == "/tmp/fp-s43-cargo-${GITHUB_RUN_ID}" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
