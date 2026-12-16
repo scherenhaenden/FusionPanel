@@ -34,7 +34,7 @@ fn protected(path: &Path, secret: bool) -> io::Result<Vec<u8>> {
 
 /// Configure certificate validation and client authentication together.
 /// Any partial configuration fails closed, including for loopback.
-pub fn configure_client(mut builder: ClientBuilder, url: &Url) -> Result<ClientBuilder, String> {
+pub fn configure_client(builder: ClientBuilder, url: &Url) -> Result<ClientBuilder, String> {
     let names = [
         "FUSIONPANEL_MESH_CA",
         "FUSIONPANEL_MESH_CLIENT_CERT",
@@ -58,13 +58,33 @@ pub fn configure_client(mut builder: ClientBuilder, url: &Url) -> Result<ClientB
         )
         .map_err(|e| e.to_string())
     };
-    let ca = Certificate::from_pem_bundle(&read(0, false)?).map_err(|_| "invalid mesh CA")?;
+    configure_client_from_bytes(
+        builder,
+        url,
+        &read(0, false)?,
+        &read(1, false)?,
+        &read(2, true)?,
+    )
+}
+
+// The production entry point always validates protected files before calling this.
+pub(crate) fn configure_client_from_bytes(
+    mut builder: ClientBuilder,
+    url: &Url,
+    ca: &[u8],
+    cert: &[u8],
+    key: &[u8],
+) -> Result<ClientBuilder, String> {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return Err("mesh requires HTTPS and complete client credentials".into());
+    }
+    let ca = Certificate::from_pem_bundle(ca).map_err(|_| "invalid mesh CA")?;
     if ca.is_empty() {
         return Err("empty mesh CA".into());
     }
-    let mut identity = read(1, false)?;
+    let mut identity = cert.to_vec();
     identity.push(b'\n');
-    identity.extend(read(2, true)?);
+    identity.extend(key);
     let identity = Identity::from_pem(&identity).map_err(|_| "invalid mesh identity")?;
     builder = builder.tls_certs_only(ca).identity(identity).no_proxy();
     Ok(builder)

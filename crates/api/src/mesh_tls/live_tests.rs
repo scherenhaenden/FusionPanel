@@ -1,0 +1,49 @@
+//! Test-only server for the hosted mTLS restart exercise.
+use super::*;
+use std::path::PathBuf;
+
+#[tokio::test]
+#[ignore = "requires an isolated fixture directory and orchestrator"]
+async fn serve_fixture() {
+    let dir = PathBuf::from(std::env::var_os("FP_S46_MTLS_DIR").expect("fixture directory"));
+    let read = |name| std::fs::read(dir.join(name)).unwrap();
+    let config = load_bytes(
+        &read("ca.pem"),
+        &read("server.pem"),
+        &read("server.key"),
+        &read("enrollments.json"),
+    )
+    .unwrap();
+    let db = dir.join("api.sqlite");
+    let mut store = fusionpanel_control_store::ControlStore::new(&db).unwrap();
+    let node = Uuid::from_u128(42);
+    if !store.node_exists(node).unwrap() {
+        store
+            .register_node(
+                node,
+                "fixture-node",
+                &crate::node_jobs::hash_token("fixture-node-token"),
+                "1970-01-01T00:00:00Z",
+            )
+            .unwrap();
+    }
+    let state = crate::AppState {
+        admin_token: Arc::new("fixture-admin-token".into()),
+        identity_store: Arc::new(tokio::sync::Mutex::new(
+            identity::SqliteIdentityStore::open(&db).unwrap(),
+        )),
+        control_store: Arc::new(tokio::sync::Mutex::new(store)),
+        jobs_store: Arc::new(tokio::sync::Mutex::new(
+            fusionpanel_jobs::JobStore::new(&db).unwrap(),
+        )),
+        metrics_store: crate::metrics::shared_store(),
+        alerts_store: crate::alerts::test_store(),
+        frontend_dir: None,
+    };
+    let address = std::fs::read_to_string(dir.join("address")).unwrap();
+    let listener = TcpListener::bind(address.trim()).await.unwrap();
+    std::fs::write(dir.join("ready"), b"ready").unwrap();
+    serve_configured(listener, crate::app(state), std::future::pending(), config)
+        .await
+        .unwrap();
+}
