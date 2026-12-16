@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -135,6 +135,17 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
 fn replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
     let parent = path.parent().ok_or("missing parent directory")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    // Preserve the existing service group when replacing a restricted file.
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        if !metadata.file_type().is_file() {
+            return Err("managed target is not a regular file".into());
+        }
+        let current = tmp.as_file().metadata().map_err(|e| e.to_string())?;
+        if current.uid() != metadata.uid() || current.gid() != metadata.gid() {
+            chown(tmp.path(), Some(metadata.uid()), Some(metadata.gid()))
+                .map_err(|e| e.to_string())?;
+        }
+    }
     tmp.as_file()
         .set_permissions(fs::Permissions::from_mode(mode))
         .map_err(|e| e.to_string())?;
