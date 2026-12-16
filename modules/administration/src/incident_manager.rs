@@ -230,12 +230,11 @@ impl IncidentManager {
     pub fn process_escalations(&mut self, now: DateTime<Utc>) {
         let mut to_update = Vec::new();
         for (id, incident) in &self.incidents {
-            if incident.state == IncidentState::Open {
-                if now.signed_duration_since(incident.last_escalated_at) > self.escalation_timeout {
-                    if incident.current_severity < Severity::Critical {
-                        to_update.push(*id);
-                    }
-                }
+            if incident.state == IncidentState::Open
+                && now.signed_duration_since(incident.last_escalated_at) > self.escalation_timeout
+                && incident.current_severity < Severity::Critical
+            {
+                to_update.push(*id);
             }
         }
 

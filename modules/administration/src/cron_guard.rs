@@ -71,13 +71,13 @@ impl CronSchedule {
             + chrono::Duration::minutes(1);
 
         for _ in 0..10_000 {
-            if !self.months.contains(&(current.month() as u32)) {
+            if !self.months.contains(&(current.month())) {
                 current = advance_month(current);
                 continue;
             }
 
-            let dom_match = self.days_of_month.contains(&(current.day() as u32));
-            let current_dow = current.weekday().num_days_from_sunday() as u32;
+            let dom_match = self.days_of_month.contains(&(current.day()));
+            let current_dow = current.weekday().num_days_from_sunday();
             let dow_match = self.days_of_week.contains(&current_dow)
                 || (current_dow == 0 && self.days_of_week.contains(&7));
 
@@ -92,13 +92,13 @@ impl CronSchedule {
                 continue;
             }
 
-            if !self.hours.contains(&(current.hour() as u32)) {
+            if !self.hours.contains(&(current.hour())) {
                 current = advance_hour(current);
                 continue;
             }
 
-            if !self.minutes.contains(&(current.minute() as u32)) {
-                current = current + chrono::Duration::minutes(1);
+            if !self.minutes.contains(&(current.minute())) {
+                current += chrono::Duration::minutes(1);
                 continue;
             }
 

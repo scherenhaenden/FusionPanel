@@ -27,7 +27,7 @@ jobs:
           components: rustfmt, clippy
       - name: Check scoped catalog failures
         run: |
-          set -uo pipefail
+          set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           df -h / /tmp
           test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 8388608

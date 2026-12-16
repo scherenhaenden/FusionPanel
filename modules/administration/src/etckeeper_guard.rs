@@ -55,9 +55,9 @@ impl EtckeeperGuard {
     pub fn get_status(&self) -> Result<GitStatus, EtckeeperError> {
         let output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["status", "--porcelain"])
+            .args(["status", "--porcelain"])
             .output()
-            .map_err(|e| EtckeeperError::IoError(e))?;
+            .map_err(EtckeeperError::IoError)?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -106,7 +106,7 @@ impl EtckeeperGuard {
         // Add all changes including untracked
         let add_output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["add", "-A"])
+            .args(["add", "-A"])
             .output()?;
 
         if !add_output.status.success() {
@@ -119,7 +119,7 @@ impl EtckeeperGuard {
 
         let commit_output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["commit", "-m", message])
+            .args(["commit", "-m", message])
             .output()?;
 
         if !commit_output.status.success() {

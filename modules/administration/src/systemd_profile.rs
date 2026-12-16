@@ -100,7 +100,7 @@ impl SystemdProfile {
         let mut out = String::new();
         out.push_str("[Unit]\n");
         out.push_str(&format!("Description={}\n", self.description));
-        out.push_str("\n");
+        out.push('\n');
 
         out.push_str("[Service]\n");
         out.push_str(&format!("ExecStart={}\n", self.exec_start));
@@ -117,14 +117,14 @@ impl SystemdProfile {
             out.push_str(&format!("Environment=\"{}={}\"\n", k, v));
         }
 
-        out.push_str("\n");
+        out.push('\n');
         out.push_str("# Sandbox Hardening Profile\n");
         out.push_str("ProtectSystem=strict\n");
         out.push_str("ProtectHome=true\n");
         out.push_str("PrivateTmp=true\n");
         out.push_str("NoNewPrivileges=true\n");
         out.push_str("RestrictNamespaces=true\n");
-        out.push_str("\n");
+        out.push('\n');
 
         out.push_str("[Install]\n");
         out.push_str(&format!("WantedBy={}\n", self.wanted_by));
