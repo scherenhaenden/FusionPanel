@@ -86,7 +86,7 @@ impl Drop for BlockingClient {
         if let Some(client) = self.0.take() {
             if tokio::runtime::Handle::try_current().is_ok() {
                 // Closing can perform I/O. Do not block the Tokio worker.
-                std::thread::spawn(move || drop(client));
+                let _ = std::thread::spawn(move || drop(client));
             } else {
                 drop(client);
             }
