@@ -4,6 +4,35 @@ Source of truth for active engineering execution, sprint governance, quality gat
 
 ---
 
+## Sprint 41 integration checkpoint
+
+The integrated candidate at `76aa1ff629126384d7dead355045e3be8772f15b` includes
+typed host operations, node-targeted jobs, quota and bandwidth drivers,
+managed security configuration, and administrator-controlled API enqueueing.
+The sprint release gate remains **BLOCKED** pending disposable Linux host
+acceptance. This checkpoint does not qualify a release.
+
+The root workspace command `cargo test --locked --offline --workspace` passed
+240 tests with two build jobs and two test threads on the host. The initial
+sandbox run failed four loopback tests with EPERM. The same command passed
+outside the sandbox. The separate agent workspace is not included in that
+count. Focused agent tests covered the new drivers, inventory and v2 worker
+validation. Job-store tests covered migration, idempotency and node affinity.
+The API test verified targeted, idempotent enqueueing.
+
+The following still require an isolated Linux environment with a dedicated
+filesystem and service instances
+
+- Demonstrate a real EDQUOT and enforce traffic limits on a dedicated interface.
+- Verify ModSecurity rules, fail2ban, CSP, AppArmor attachment and systemd
+  slice enforcement against actual services.
+- Exercise invalid configuration and recovery, including service reload and
+  managed-unit restart failures.
+- Record live evidence against the exact release candidate before merging
+  the sprint to master. No privileged host mutation was performed here.
+
+See [the Sprint 41 plan](SPRINTS_41_50_PLAN.md) for the full release gate.
+
 ## 1. Workflow & Governance Rules (Mandatory)
 
 ```text
