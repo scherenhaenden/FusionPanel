@@ -40,7 +40,7 @@ fn fail(message: impl Into<String>) -> MigrationDriverError {
 }
 
 /// Root-managed inventory. Paths and database identity cannot be selected by a job.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostConfig {
     domain: String,
@@ -261,6 +261,17 @@ fn digest(path: &Path) -> Result<String, MigrationDriverError> {
     }
     Ok(hex::encode(hash.finalize()))
 }
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, MigrationDriverError> + Send + 'static,
+) -> Result<T, MigrationDriverError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| fail(format!("migration I/O task failed: {e}")))?
+}
+async fn staged_digest(path: PathBuf) -> Result<String, MigrationDriverError> {
+    blocking(move || digest(&path)).await
+}
+
 fn result(
     id: Uuid,
     checkpoint: &str,
@@ -314,7 +325,7 @@ pub async fn execute_migration_stage(
     if dir.exists() {
         let j = journal(&config, payload.plan_id)?;
         if j.archive_sha256 != payload.expected_sha256.to_ascii_lowercase()
-            || digest(&dir.join("source.tar.gz"))? != j.archive_sha256
+            || staged_digest(dir.join("source.tar.gz")).await? != j.archive_sha256
         {
             return Err(fail("existing staged archive does not match"));
         }
@@ -333,7 +344,13 @@ pub async fn execute_migration_stage(
         .mode(0o700)
         .create(&dir)
         .map_err(|e| fail(e.to_string()))?;
-    let staged = (|| -> Result<String, MigrationDriverError> {
+    let stage_config = config.clone();
+    let stage_dir = dir.clone();
+    let stage_payload = payload.clone();
+    let staged = blocking(move || -> Result<String, MigrationDriverError> {
+        let config = stage_config;
+        let dir = stage_dir;
+        let payload = stage_payload;
         let hash = digest_copy(&config.source_archive, &dir.join("source.tar.gz"))?;
         if hash != payload.expected_sha256.to_ascii_lowercase()
             || digest(&dir.join("source.tar.gz"))? != hash
@@ -361,7 +378,8 @@ pub async fn execute_migration_stage(
             },
         )?;
         Ok(hash)
-    })();
+    })
+    .await;
     match staged {
         Ok(hash) => Ok(result(
             payload.plan_id,
@@ -488,7 +506,9 @@ pub async fn execute_migration_cutover(
             "cutover requires staged journal and unchanged previous include",
         ));
     }
-    if digest(&journal_dir(&config, payload.plan_id).join("source.tar.gz"))? != j.archive_sha256 {
+    if staged_digest(journal_dir(&config, payload.plan_id).join("source.tar.gz")).await?
+        != j.archive_sha256
+    {
         return Err(fail("staged archive changed"));
     }
     probe(&config, payload.plan_id, false).await?;
