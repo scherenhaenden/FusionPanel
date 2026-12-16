@@ -5,13 +5,16 @@
 //! optimization & content-negotiation preview (HOST-16).
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use chrono::Utc;
+use fusionpanel_agent_protocol::host_v2::{
+    BandwidthRequest, HostOperation, HostRequest, QuotaRequest,
+};
 use fusionpanel_control_store::{
     compute_bandwidth_state, is_valid_apparmor_profile, is_valid_safe_abs_path,
     is_valid_systemd_slice, is_valid_unix_identifier, render_bandwidth_config,
@@ -104,6 +107,140 @@ fn ensure_site_owned(
     }
 }
 
+/// Live application is opt-in. The system administrator selects a registered node;
+/// the agent independently checks its local tenant/site inventory. Without a node
+/// this endpoint retains the legacy metadata-only behavior.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostApplyQuery {
+    node_id: Option<Uuid>,
+}
+
+async fn enqueue_host_operation(
+    state: &AppState,
+    headers: &HeaderMap,
+    node_id: Uuid,
+    operation: HostOperation,
+    fingerprint: Value,
+) -> Result<String, ErrorResponse> {
+    if !node_jobs::authorized_admin(state, headers) {
+        return Err(node_jobs::unauthorized());
+    }
+    let key = fingerprint["key"]
+        .as_str()
+        .ok_or_else(|| bad_request("Missing scoped key"))?;
+    let nodes = state
+        .control_store
+        .lock()
+        .await
+        .list_nodes()
+        .map_err(|_| node_jobs::internal_error())?;
+    if node_id.is_nil()
+        || !nodes
+            .iter()
+            .any(|n| n.node_id == node_id && n.eligible && !n.revoked)
+    {
+        return Err(bad_request("Target node is not registered and eligible"));
+    }
+    let request = HostRequest {
+        version: 2,
+        request_id: Uuid::new_v4(),
+        operation,
+    };
+    request
+        .validate()
+        .map_err(|_| bad_request("Invalid host operation"))?;
+    let payload = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
+    let fingerprint = json!({ "node_id": node_id, "operation": fingerprint });
+    // The fingerprint excludes the generated request ID so retries reuse the job.
+    let scoped_key = format!("host:{key}");
+    let (id, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent(
+            "agent_operation",
+            &payload,
+            &scoped_key,
+            &fingerprint,
+            &node_id.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    Ok(id)
+}
+
+fn scoped_host_key(
+    headers: &HeaderMap,
+    tenant: Uuid,
+    site: Uuid,
+    operation: &str,
+) -> Result<String, ErrorResponse> {
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty() && s.len() <= 60)
+        .ok_or_else(|| bad_request("A valid Idempotency-Key is required for live application"))?;
+    Ok(format!("{tenant}:{site}:{operation}:{key}"))
+}
+
+fn quota_operation(
+    tenant_id: Uuid,
+    site_id: Uuid,
+    spec: &DiskQuotaSpec,
+) -> Result<HostOperation, ErrorResponse> {
+    // The agent uses its trusted mount and quota-tools. Loop images and custom
+    // grace periods require separate drivers and are not represented in v2.
+    if !matches!(spec.driver.as_str(), "quota" | "xfs_quota")
+        || spec.mount_point != "/srv/fusionpanel/sites"
+        || spec.grace_period_days != 7
+    {
+        return Err(bad_request(
+            "Live quota requires quota-tools, the inventory mount and default grace period",
+        ));
+    }
+    let soft = spec
+        .soft_mb
+        .checked_mul(1024)
+        .ok_or_else(|| bad_request("Quota limit overflow"))?;
+    let hard = spec
+        .hard_mb
+        .checked_mul(1024)
+        .ok_or_else(|| bad_request("Quota limit overflow"))?;
+    Ok(HostOperation::Quota(QuotaRequest {
+        tenant_id,
+        site_id,
+        block_soft_kib: soft,
+        block_hard_kib: hard,
+        inode_soft: spec.inodes_limit,
+        inode_hard: spec.inodes_limit,
+    }))
+}
+
+fn bandwidth_operation(
+    tenant_id: Uuid,
+    site_id: Uuid,
+    spec: &BandwidthLimitSpec,
+) -> Result<HostOperation, ErrorResponse> {
+    // Both tc and Nginx receive the same rate. Monthly caps remain control-plane
+    // metadata until a metering/suspension driver is available.
+    let rate = spec
+        .rate_limit_kbps
+        .checked_mul(1000)
+        .ok_or_else(|| bad_request("Bandwidth rate overflow"))?;
+    let burst = spec
+        .burst_kb
+        .checked_mul(1024)
+        .ok_or_else(|| bad_request("Bandwidth burst overflow"))?;
+    let nginx_rate = u32::try_from(rate / 8).map_err(|_| bad_request("Nginx rate overflow"))?;
+    Ok(HostOperation::Bandwidth(BandwidthRequest {
+        tenant_id,
+        site_id,
+        rate_bps: rate,
+        burst_bytes: burst,
+        nginx_bytes_per_second: nginx_rate,
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // HOST-13: Filesystem Disk Quota Enforcement
 // ---------------------------------------------------------------------------
@@ -135,13 +272,21 @@ async fn upsert_site_disk_quota(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
+    Query(query): Query<HostApplyQuery>,
     Json(spec): Json<DiskQuotaSpec>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::SiteUpdate, None)?;
     let site_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid website id"))?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
     let tenant_id = context.tenant_id.to_uuid();
 
+    if spec.hard_mb > (i64::MAX as u64) / 1024
+        || spec.inodes_limit > i64::MAX as u64
+        || spec.used_mb.is_some_and(|v| v > i64::MAX as u64)
+        || spec.used_inodes.is_some_and(|v| v > i64::MAX as u64)
+    {
+        return Err(bad_request("Quota values exceed supported range"));
+    }
     if !SUPPORTED_QUOTA_DRIVERS.contains(&spec.driver.as_str()) {
         return Err(bad_request("Unsupported quota driver"));
     }
@@ -154,6 +299,26 @@ async fn upsert_site_disk_quota(
         return Err(bad_request("Invalid mount_point path"));
     }
 
+    let job_id = if let Some(node_id) = query.node_id {
+        {
+            let store = state.control_store.lock().await;
+            ensure_site_owned(&store, site_id, tenant_id)?;
+        }
+        let operation = quota_operation(tenant_id, site_id, &spec)?;
+        let key = scoped_host_key(&headers, tenant_id, site_id, "quota")?;
+        Some(
+            enqueue_host_operation(
+                &state,
+                &headers,
+                node_id,
+                operation,
+                json!({"kind":"quota", "spec":spec, "key":key}),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let now = Utc::now().to_rfc3339();
     let store = state.control_store.lock().await;
     ensure_site_owned(&store, site_id, tenant_id)?;
@@ -165,6 +330,8 @@ async fn upsert_site_disk_quota(
     Ok(Json(json!({
         "quota": quota,
         "rendered": rendered,
+        "job_id": job_id,
+        "application_state": if job_id.is_some() { "pending" } else { "metadata_only" },
     })))
 }
 
@@ -299,13 +466,23 @@ async fn upsert_site_bandwidth_limit(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
+    Query(query): Query<HostApplyQuery>,
     Json(spec): Json<BandwidthLimitSpec>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::SiteUpdate, None)?;
     let site_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid website id"))?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
     let tenant_id = context.tenant_id.to_uuid();
 
+    if spec.rate_limit_kbps > i64::MAX as u64
+        || spec.burst_kb > i64::MAX as u64
+        || spec.monthly_cap_gb > i64::MAX as u64
+        || spec
+            .used_monthly_gb
+            .is_some_and(|v| !v.is_finite() || v < 0.0)
+    {
+        return Err(bad_request("Bandwidth values exceed supported range"));
+    }
     if !SUPPORTED_BANDWIDTH_DRIVERS.contains(&spec.driver.as_str()) {
         return Err(bad_request("Unsupported bandwidth driver"));
     }
@@ -315,6 +492,26 @@ async fn upsert_site_bandwidth_limit(
         ));
     }
 
+    let job_id = if let Some(node_id) = query.node_id {
+        {
+            let store = state.control_store.lock().await;
+            ensure_site_owned(&store, site_id, tenant_id)?;
+        }
+        let operation = bandwidth_operation(tenant_id, site_id, &spec)?;
+        let key = scoped_host_key(&headers, tenant_id, site_id, "bandwidth")?;
+        Some(
+            enqueue_host_operation(
+                &state,
+                &headers,
+                node_id,
+                operation,
+                json!({"kind":"bandwidth", "spec":spec, "key":key}),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let now = Utc::now().to_rfc3339();
     let store = state.control_store.lock().await;
     ensure_site_owned(&store, site_id, tenant_id)?;
@@ -326,6 +523,9 @@ async fn upsert_site_bandwidth_limit(
     Ok(Json(json!({
         "limit": limit,
         "rendered": rendered,
+        "job_id": job_id,
+        "application_state": if job_id.is_some() { "pending" } else { "metadata_only" },
+        "limitations": ["monthly cap enforcement remains control-plane metadata"],
     })))
 }
 
@@ -369,7 +569,9 @@ async fn check_site_bandwidth_cap(
     let tenant_id = context.tenant_id.to_uuid();
 
     if req.transfer_gb < 0.0 || !req.transfer_gb.is_finite() {
-        return Err(bad_request("transfer_gb must be a finite non-negative number"));
+        return Err(bad_request(
+            "transfer_gb must be a finite non-negative number",
+        ));
     }
 
     let now = Utc::now().to_rfc3339();
@@ -390,7 +592,9 @@ async fn check_site_bandwidth_cap(
             .map_err(|_| node_jobs::internal_error())?
             .unwrap_or(limit);
     } else if cap_exceeded {
-        limit.state = compute_bandwidth_state(projected_gb, limit.monthly_cap_gb, limit.enforce_cap).to_string();
+        limit.state =
+            compute_bandwidth_state(projected_gb, limit.monthly_cap_gb, limit.enforce_cap)
+                .to_string();
     }
 
     let rendered = render_bandwidth_config(&limit);
@@ -633,19 +837,14 @@ async fn verify_isolation_access(
 
     let jail = profile.chroot_jail.trim_end_matches('/');
     let path_valid = is_valid_safe_abs_path(&req.target_path);
-    let inside_jail = path_valid
-        && (req.target_path == jail || req.target_path.starts_with(&format!("{jail}/")));
-    let cross_tenant_target = req
-        .target_tenant_id
-        .is_some_and(|other| other != tenant_id);
+    let inside_jail =
+        path_valid && (req.target_path == jail || req.target_path.starts_with(&format!("{jail}/")));
+    let cross_tenant_target = req.target_tenant_id.is_some_and(|other| other != tenant_id);
 
     let (allowed, reason) = if !path_valid {
         (false, "Path rejected: traversal or invalid characters")
     } else if cross_tenant_target {
-        (
-            false,
-            "AppArmor & chroot_jail denied cross-tenant access",
-        )
+        (false, "AppArmor & chroot_jail denied cross-tenant access")
     } else if !inside_jail {
         (
             false,
