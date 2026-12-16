@@ -276,10 +276,17 @@ async fn upsert_site_disk_quota(
     Json(spec): Json<DiskQuotaSpec>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::SiteUpdate, None)?;
     let site_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid website id"))?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
     let tenant_id = context.tenant_id.to_uuid();
 
+    if spec.hard_mb > (i64::MAX as u64) / 1024
+        || spec.inodes_limit > i64::MAX as u64
+        || spec.used_mb.is_some_and(|v| v > i64::MAX as u64)
+        || spec.used_inodes.is_some_and(|v| v > i64::MAX as u64)
+    {
+        return Err(bad_request("Quota values exceed supported range"));
+    }
     if !SUPPORTED_QUOTA_DRIVERS.contains(&spec.driver.as_str()) {
         return Err(bad_request("Unsupported quota driver"));
     }
@@ -463,10 +470,19 @@ async fn upsert_site_bandwidth_limit(
     Json(spec): Json<BandwidthLimitSpec>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
-    require_website_permission(&context, Permission::SiteUpdate, None)?;
     let site_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid website id"))?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
     let tenant_id = context.tenant_id.to_uuid();
 
+    if spec.rate_limit_kbps > i64::MAX as u64
+        || spec.burst_kb > i64::MAX as u64
+        || spec.monthly_cap_gb > i64::MAX as u64
+        || spec
+            .used_monthly_gb
+            .is_some_and(|v| !v.is_finite() || v < 0.0)
+    {
+        return Err(bad_request("Bandwidth values exceed supported range"));
+    }
     if !SUPPORTED_BANDWIDTH_DRIVERS.contains(&spec.driver.as_str()) {
         return Err(bad_request("Unsupported bandwidth driver"));
     }
