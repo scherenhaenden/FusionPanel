@@ -11,7 +11,30 @@ exec 3>/dev/ttyS0
 phase=setup
 cleanup() {
   result=$?
-  if [[ $result != 0 ]]; then echo "FP_S48_K3S_FAILED phase=$phase exit=$result" >&3; fi
+  if [[ $result != 0 ]]; then
+    echo "FP_S48_K3S_FAILED phase=$phase exit=$result" >&3
+    if [[ -f /tmp/fp-s48-k3s.log ]]; then
+      python3 - >&3 <<'PYLOG'
+from pathlib import Path
+import re
+with Path("/tmp/fp-s48-k3s.log").open("rb") as log:
+    log.seek(0, 2)
+    log.seek(max(0, log.tell() - 65536))
+    lines = log.read(65536).decode(errors="replace").splitlines()[-60:]
+for line in lines:
+    if re.search(r"token|password|secret|credential|authorization|private.?key|kubeconfig|certificate", line, re.I):
+        continue
+    line = re.sub(r"[A-Za-z0-9_+/=-]{32,}", "[redacted]", line)
+    print("FP_S48_K3S_DIAG " + line[:400], flush=True)
+PYLOG
+    fi
+    if [[ -n ${server_pid:-} ]] && ! kill -0 "$server_pid" 2>/dev/null; then
+      set +e
+      wait "$server_pid"
+      echo "FP_S48_K3S_SERVER_EXIT=$?" >&3
+      set -e
+    fi
+  fi
   if [[ -n ${server_pid:-} ]]; then kill "$server_pid" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
