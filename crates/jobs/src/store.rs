@@ -165,7 +165,7 @@ impl JobStore {
         idempotency_key: &str,
         fingerprint: &Value,
     ) -> Result<(JobId, bool), JobStoreError> {
-        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, None)
+        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, None, None)
     }
 
     /// Idempotent creation restricted to one node. The target participates in
@@ -185,7 +185,25 @@ impl JobStore {
             idempotency_key,
             fingerprint,
             Some(target_node),
+            None,
         )
+    }
+
+    /// Publish a previously reserved job ID without an unbound queue window.
+    pub fn create_targeted_idempotent_with_id(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        key: &str,
+        fingerprint: &Value,
+        target: &str,
+        id: &str,
+    ) -> Result<(JobId, bool), JobStoreError> {
+        Self::validate_target(target)?;
+        if Uuid::parse_str(id).map(|u| u.to_string()).ok().as_deref() != Some(id) {
+            return Err(JobStoreError::IdempotencyConflict);
+        }
+        self.create_idempotent_with_target(kind, payload, key, fingerprint, Some(target), Some(id))
     }
 
     fn create_idempotent_with_target(
@@ -195,6 +213,7 @@ impl JobStore {
         idempotency_key: &str,
         fingerprint: &Value,
         target_node: Option<&str>,
+        requested_id: Option<&str>,
     ) -> Result<(JobId, bool), JobStoreError> {
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 255 {
@@ -223,7 +242,8 @@ impl JobStore {
             )
             .optional()?
         {
-            if existing_kind == kind
+            if requested_id.is_none_or(|id| id == existing_id)
+                && existing_kind == kind
                 && existing_target.as_deref() == target_node
                 && existing_fingerprint.as_deref() == Some(fingerprint_str.as_str())
             {
@@ -233,7 +253,9 @@ impl JobStore {
             return Err(JobStoreError::IdempotencyConflict);
         }
 
-        let id = Uuid::new_v4().to_string();
+        let id = requested_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let now = Utc::now().to_rfc3339();
         tx.execute(
             "INSERT INTO jobs (id, kind, payload, state, idempotency_key, idempotency_fingerprint, created_at, updated_at, target_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
@@ -720,6 +742,51 @@ mod lease_tests {
             store.create_idempotent("agent", &data, "key", &data),
             Err(JobStoreError::IdempotencyConflict)
         ));
+    }
+
+    #[test]
+    fn reserved_targeted_job_id_is_immutable() {
+        let mut store = JobStore::in_memory().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let payload = json!({"operation": "deployment.promote"});
+        let (created, fresh) = store
+            .create_targeted_idempotent_with_id(
+                "agent_operation",
+                &payload,
+                "release",
+                &payload,
+                "node-a",
+                &id,
+            )
+            .unwrap();
+        assert_eq!(created, id);
+        assert!(fresh);
+        assert_eq!(
+            store
+                .create_targeted_idempotent_with_id(
+                    "agent_operation",
+                    &payload,
+                    "release",
+                    &payload,
+                    "node-a",
+                    &id,
+                )
+                .unwrap(),
+            (id.clone(), false)
+        );
+        assert!(matches!(
+            store.create_targeted_idempotent_with_id(
+                "agent_operation",
+                &payload,
+                "release",
+                &payload,
+                "node-a",
+                &Uuid::new_v4().to_string(),
+            ),
+            Err(JobStoreError::IdempotencyConflict)
+        ));
+        assert!(store.claim("node-b").unwrap().is_none());
+        assert_eq!(store.claim("node-a").unwrap().unwrap().id, id);
     }
 
     #[test]

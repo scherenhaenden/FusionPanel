@@ -481,18 +481,27 @@ pub(super) async fn record_completion(
             .or(Some("Deployment operation failed"))
     };
 
-    state
-        .control_store
-        .lock()
-        .await
+    let now = Utc::now().to_rfc3339();
+    let mut store = state.control_store.lock().await;
+    store
         .record_deployment_completion(
             job_uuid,
             succeeded,
             active_host_port,
             uncertain,
             error_text,
-            &Utc::now().to_rfc3339(),
+            &now,
         )
+        .map_err(|_| node_jobs::internal_error())?;
+    let release_status = if uncertain || (succeeded && parsed.is_none()) {
+        "release_uncertain"
+    } else if succeeded {
+        "deployed"
+    } else {
+        "release_failed"
+    };
+    store
+        .finish_cicd_release(job_uuid, release_status, &now)
         .map_err(|_| node_jobs::internal_error())?;
     Ok(())
 }
@@ -539,7 +548,7 @@ fn not_found() -> ErrorResponse {
     }
 }
 
-fn map_store_error(err: StoreError) -> ErrorResponse {
+pub(super) fn map_store_error(err: StoreError) -> ErrorResponse {
     match err {
         StoreError::NotFound(_) => not_found(),
         StoreError::IdempotencyConflict

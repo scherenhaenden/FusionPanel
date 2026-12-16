@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 ROOT = pathlib.Path(os.environ["FP_S46_ROOT"])
 RUN = f"p46-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
@@ -54,8 +55,13 @@ def cleanup(env):
             raise RuntimeError("cleanup blocked: unexpected engine")
         names = run(podman_args() + ["ps", "--all", "--format", "{{.Names}}"], env,
                     capture_output=True, text=True).stdout.splitlines()
+        project_file = ROOT / "project-id"
+        project_prefix = None
+        if project_file.exists():
+            project_prefix = "fp-dep-" + uuid.UUID(project_file.read_text()).hex[:8] + "-r"
         for name in names:
-            if not name.startswith("fp-s46-"):
+            if not (name.startswith("fp-s46-") or
+                    (project_prefix and name.startswith(project_prefix) and name[len(project_prefix):].isdigit())):
                 raise RuntimeError("cleanup blocked: unexpected container")
             run(podman_args() + ["rm", "--force", name], env)
         tags = run(podman_args() + ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
@@ -136,7 +142,7 @@ int main(void) {
 """)
     (source / "Containerfile").write_text('FROM scratch\nCOPY service /service\nENTRYPOINT ["/service"]\n')
     run(["git", "init", "-q", str(source)], env)
-    images, refs = {}, {}
+    images, refs, revisions = {}, {}, {}
     for label in ("a", "b", "bad"):
         body = f"release-{label}"
         response = f"HTTP/1.0 200 OK\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n{body}"
@@ -146,6 +152,7 @@ int main(void) {
              "user.email=fixture@example.invalid", "commit", "-qm", label], env)
         revision = run(["git", "-C", str(source), "rev-parse", "HEAD"], env,
                        capture_output=True, text=True).stdout.strip()
+        revisions[label] = revision
         context = ROOT / ("context-" + label)
         context.mkdir()
         for filename in ("service.c", "revision.h", "Containerfile"):
@@ -183,6 +190,7 @@ int main(void) {
         images[label], refs[ref] = ref, image_id
         print(f"Built {label}: git={revision} manifest={digest}", flush=True)
     (ROOT / "images.json").write_text(json.dumps(images))
+    (ROOT / "revisions.json").write_text(json.dumps(revisions))
     (ROOT / "refs.json").write_text(json.dumps(refs))
     (ROOT / "docker-prefix.json").write_text(json.dumps(podman_args()))
     wrapper = ROOT / "bin" / "docker"
@@ -222,12 +230,22 @@ int main(void) {
     thread.start()
     env["FP_S46_PROXY_URL"] = f"http://127.0.0.1:{server.server_port}/"
     try:
-        run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
-             "--test", "release_rollback_live", "--", "--ignored", "--exact",
-             "hosted_release_rollback", "--nocapture"], env, timeout=480)
+        if "--api" in sys.argv[1:]:
+            run(["cargo", "test", "--locked", "-p", "fusionpanel-api", "--bin", "fusionpanel-api",
+                 "cicd_ext::release_tests::hosted_attested_release", "--", "--ignored", "--exact",
+                 "--nocapture"], env, timeout=480)
+        else:
+            run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
+                 "--test", "release_rollback_live", "--", "--ignored", "--exact",
+                 "hosted_release_rollback", "--nocapture"], env, timeout=480)
         names = run(podman_args() + ["ps", "--format", "{{.Names}}"], env,
                     capture_output=True, text=True).stdout.splitlines()
-        if len(names) != 1 or not names[0].startswith("fp-s46-"):
+        project_file = ROOT / "project-id"
+        if "--api" in sys.argv[1:]:
+            expected = "fp-dep-" + uuid.UUID(project_file.read_text()).hex[:8] + "-r1"
+            if names != [expected]:
+                raise RuntimeError("expected only the restored project revision to be running")
+        elif len(names) != 1 or not names[0].startswith("fp-s46-"):
             raise RuntimeError("expected exactly one running release")
         print("PASS: real rootless container, HTTP proxy and release rollback", flush=True)
     except subprocess.CalledProcessError:
