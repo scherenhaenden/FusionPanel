@@ -350,7 +350,9 @@ async fn relay_workload(
                 .as_deref()
                 .ok_or_else(|| bad_request("Export job required"))?;
             let jobs = state.jobs_store.lock().await;
-            let job = jobs.get(export_id).map_err(node_jobs::map_job_error)?;
+            let job = jobs
+                .get(&export_id.to_string())
+                .map_err(node_jobs::map_job_error)?;
             let target = jobs
                 .get_target_node(&job.id)
                 .map_err(node_jobs::map_job_error)?;
@@ -950,7 +952,7 @@ mod tests {
         assert_eq!(result["cutover"], false);
         let jobs = state.jobs_store.lock().await;
         assert_eq!(
-            jobs.get_target_node(result["job_id"].as_str().unwrap())
+            jobs.get_target_node(&result["job_id"].as_str().unwrap().to_string())
                 .unwrap()
                 .as_deref(),
             Some(target.as_str())
