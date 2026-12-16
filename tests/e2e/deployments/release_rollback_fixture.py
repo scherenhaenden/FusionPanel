@@ -240,7 +240,12 @@ int main(void) {
                  "hosted_release_rollback", "--nocapture"], env, timeout=480)
         names = run(podman_args() + ["ps", "--format", "{{.Names}}"], env,
                     capture_output=True, text=True).stdout.splitlines()
-        if len(names) != 1 or not names[0].startswith("fp-s46-"):
+        project_file = ROOT / "project-id"
+        if "--api" in sys.argv[1:]:
+            expected = "fp-dep-" + uuid.UUID(project_file.read_text()).hex[:8] + "-r1"
+            if names != [expected]:
+                raise RuntimeError("expected only the restored project revision to be running")
+        elif len(names) != 1 or not names[0].startswith("fp-s46-"):
             raise RuntimeError("expected exactly one running release")
         print("PASS: real rootless container, HTTP proxy and release rollback", flush=True)
     except subprocess.CalledProcessError:
