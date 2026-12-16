@@ -168,38 +168,42 @@ fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
-    let tmp = path.with_extension("tmp");
+    // A unique, exclusively created sibling prevents following a pre-existing
+    // temporary-file symlink when the agent writes credentials.
+    let tmp = path.with_file_name(format!(".wp-config-{}.tmp", Uuid::new_v4()));
     let mut file = OpenOptions::new()
-        .create(true)
+        .create_new(true)
         .write(true)
-        .truncate(true)
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("open {}: {e}", tmp.display()))?;
-    // Grant access only to an explicitly configured runtime group whose
-    // ownership was arranged by the operator. Default permissions stay 0600.
-    if let Some(raw_gid) = std::env::var_os("FUSIONPANEL_WORDPRESS_RUNTIME_GID") {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let gid: u32 = raw_gid
-            .to_string_lossy()
-            .parse()
-            .map_err(|_| "invalid WordPress runtime group".to_string())?;
-        let actual_gid = file.metadata().map_err(|e| e.to_string())?.gid();
-        if actual_gid != gid {
-            let _ = fs::remove_file(&tmp);
-            return Err(
-                "WordPress config group does not match the configured runtime group".into(),
-            );
+    let result = (|| {
+        if let Some(raw_gid) = std::env::var_os("FUSIONPANEL_WORDPRESS_RUNTIME_GID") {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let gid: u32 = raw_gid
+                .to_string_lossy()
+                .parse()
+                .map_err(|_| "invalid WordPress runtime group".to_string())?;
+            let actual_gid = file.metadata().map_err(|e| e.to_string())?.gid();
+            if actual_gid != gid {
+                return Err(
+                    "WordPress config group does not match the configured runtime group".into(),
+                );
+            }
+            file.set_permissions(fs::Permissions::from_mode(0o640))
+                .map_err(|e| format!("set config group permissions: {e}"))?;
         }
-        file.set_permissions(fs::Permissions::from_mode(0o640))
-            .map_err(|e| format!("set config group permissions: {e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", tmp.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    file.write_all(content.as_bytes())
-        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    file.sync_all()
-        .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))?;
-    Ok(())
+    result
 }
 
 fn save_manifest(root: &Path, manifest: &WordPressManifest) -> Result<(), String> {
@@ -536,6 +540,21 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn config_write_does_not_follow_legacy_temporary_symlink() {
+        let tmp = TempDir::new().unwrap();
+        let config = tmp.path().join("wp-config.php");
+        let target = tmp.path().join("unrelated");
+        fs::write(&target, "preserve").unwrap();
+        std::os::unix::fs::symlink(&target, config.with_extension("tmp")).unwrap();
+        write_secret_file(&config, "fixture configuration").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "preserve");
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "fixture configuration"
+        );
     }
 
     #[test]
