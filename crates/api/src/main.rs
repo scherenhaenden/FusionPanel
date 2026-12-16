@@ -13,6 +13,7 @@ mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
 mod cron;
+mod cron_backend;
 mod databases;
 mod deployments;
 mod dns;
@@ -378,6 +379,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let control_store = tokio::task::spawn_blocking(move || {
         let mut store = control_store;
         node_jobs::configure_nodes(&mut store)?;
+        cron_backend::configure(&mut store)?;
         Ok::<_, &'static str>(store)
     })
     .await

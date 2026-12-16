@@ -255,11 +255,14 @@ pub enum StoreError {
 
     #[error("Node backend unavailable or not safely activated")]
     NodeBackend,
+    #[error("Cron backend unavailable or not safely activated")]
+    CronBackend,
 }
 
 pub struct ControlStore {
     conn: Connection,
     node_backend: Option<std::sync::Mutex<PostgresControlStore>>,
+    cron_backend: Option<std::sync::Mutex<PostgresControlStore>>,
 }
 
 impl ControlStore {
@@ -272,6 +275,7 @@ impl ControlStore {
         Ok(Self {
             conn,
             node_backend: None,
+            cron_backend: None,
         })
     }
 
@@ -281,6 +285,7 @@ impl ControlStore {
         Ok(Self {
             conn,
             node_backend: None,
+            cron_backend: None,
         })
     }
 
@@ -1092,6 +1097,54 @@ impl ControlStore {
 
         tx.commit()?;
         Ok(())
+    }
+
+    /// Enable only for the matching, fenced SQLite cron source.
+    pub fn enable_postgres_cron(&mut self, mut pg: PostgresControlStore) -> Result<(), StoreError> {
+        pg.verify_cron_source(&self.conn)
+            .map_err(|_| StoreError::CronBackend)?;
+        self.cron_backend = Some(std::sync::Mutex::new(pg));
+        Ok(())
+    }
+
+    pub fn cron_fenced(&self) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_fp_cron_fence' OR substr(name,1,15)='_fp_cron_fence_')",
+            [], |r| r.get(0),
+        )?)
+    }
+
+    fn with_pg_cron<T>(
+        &self,
+        f: impl FnOnce(&mut PostgresControlStore) -> Result<T, PgControlError>,
+    ) -> Result<T, StoreError> {
+        let run = || {
+            let mut pg = self
+                .cron_backend
+                .as_ref()
+                .ok_or(StoreError::CronBackend)?
+                .lock()
+                .map_err(|_| StoreError::CronBackend)?;
+            f(&mut pg).map_err(|error| match error {
+                PgControlError::Store(error) => error,
+                _ => StoreError::CronBackend,
+            })
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            Ok(_) => Err(StoreError::CronBackend),
+            Err(_) => run(),
+        }
+    }
+
+    fn require_sqlite_cron(&self) -> Result<(), StoreError> {
+        if self.cron_fenced()? {
+            Err(StoreError::CronBackend)
+        } else {
+            Ok(())
+        }
     }
 
     /// Enable only after verifying the persistent SQLite fence and PG source identity.
