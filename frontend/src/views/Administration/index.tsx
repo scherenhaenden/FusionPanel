@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { UserPlus, Shield, Activity, Users, KeyRound, Trash2, Building2, Terminal, FileCode2, Layers, CheckCircle2 } from 'lucide-react';
 import { AdminUserRecord, ApiTokenRecord, AuditLogRecord, api } from '../../api';
@@ -155,16 +156,14 @@ export default function AdministrationView() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-          <Shield className="w-6 h-6" /> Administration
-        </h1>
+          <Shield className="w-6 h-6" />{t("Administration")}</h1>
         {activeTab === 'operators' && (
           <button
             type="button"
             onClick={() => setShowInviteModal(true)}
             className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors"
           >
-            <UserPlus className="w-4 h-4" /> Invite Operator
-          </button>
+            <UserPlus className="w-4 h-4" />{t("Invite Operator")}</button>
         )}
       </div>
 
@@ -189,8 +188,7 @@ export default function AdministrationView() {
             }`}
           >
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4" /> Operators
-            </div>
+              <Users className="w-4 h-4" />{t("Operators")}</div>
           </button>
           <button
             type="button"
@@ -202,8 +200,7 @@ export default function AdministrationView() {
             }`}
           >
             <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4" /> API Tokens
-            </div>
+              <KeyRound className="w-4 h-4" />{t("API Tokens")}</div>
           </button>
           <button
             type="button"
@@ -215,8 +212,7 @@ export default function AdministrationView() {
             }`}
           >
             <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4" /> Audit Logs
-            </div>
+              <Activity className="w-4 h-4" />{t("Audit Logs")}</div>
           </button>
           <button
             type="button"
@@ -293,11 +289,11 @@ export default function AdministrationView() {
           <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead className="bg-gray-50 dark:bg-gray-700">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Username</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Email</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Roles</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Status</th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Actions</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Username")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Email")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Roles")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Status")}</th>
+                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
@@ -319,9 +315,7 @@ export default function AdministrationView() {
                       onClick={() => void handleDeleteUser(op.id)}
                       className="inline-flex items-center gap-1 rounded border border-red-300 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
+                      <Trash2 className="w-3.5 h-3.5" />{t("Delete")}</button>
                   </td>
                 </tr>
               ))}
@@ -335,9 +329,7 @@ export default function AdministrationView() {
             className="bg-white dark:bg-gray-800 shadow rounded-lg p-4 border border-gray-200 dark:border-gray-700 grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
           >
             <div>
-              <label htmlFor="token-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Token Name
-              </label>
+              <label htmlFor="token-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Token Name")}</label>
               <input
                 id="token-name"
                 type="text"
@@ -365,10 +357,8 @@ export default function AdministrationView() {
             <button
               type="submit"
               disabled={busy}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              Create API Token
-            </button>
+              className="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
+            >{t("Create API Token")}</button>
           </form>
 
           {createdTokenSecret && (
@@ -385,10 +375,10 @@ export default function AdministrationView() {
             <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead className="bg-gray-50 dark:bg-gray-700">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Name</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Scopes</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Status</th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Actions</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Name")}</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Scopes")}</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Status")}</th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
@@ -410,9 +400,7 @@ export default function AdministrationView() {
                           disabled={busy}
                           onClick={() => void handleRevokeToken(tok.id)}
                           className="rounded border border-red-300 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
-                        >
-                          Revoke
-                        </button>
+                        >{t("Revoke")}</button>
                       )}
                     </td>
                   </tr>
@@ -436,11 +424,11 @@ export default function AdministrationView() {
           <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead className="bg-gray-50 dark:bg-gray-700">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Timestamp</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Actor</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Action</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Resource</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Details</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Timestamp")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Actor")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Action")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Resource")}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">{t("Details")}</th>
               </tr>
             </thead>
             <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
@@ -461,12 +449,10 @@ export default function AdministrationView() {
       {showInviteModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white dark:bg-gray-800 rounded-lg max-w-md w-full p-6 space-y-4">
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">Invite Operator</h2>
+            <h2 className="text-xl font-bold text-gray-900 dark:text-white">{t("Invite Operator")}</h2>
             <form onSubmit={handleInvite} className="space-y-4">
               <div>
-                <label htmlFor="invite-username" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Username
-                </label>
+                <label htmlFor="invite-username" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Username")}</label>
                 <input
                   id="invite-username"
                   type="text"
@@ -478,9 +464,7 @@ export default function AdministrationView() {
                 />
               </div>
               <div>
-                <label htmlFor="invite-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Email Address
-                </label>
+                <label htmlFor="invite-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Email Address")}</label>
                 <input
                   id="invite-email"
                   type="email"
@@ -492,9 +476,7 @@ export default function AdministrationView() {
                 />
               </div>
               <div>
-                <label htmlFor="invite-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Password
-                </label>
+                <label htmlFor="invite-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Password")}</label>
                 <input
                   id="invite-password"
                   type="password"
@@ -507,19 +489,17 @@ export default function AdministrationView() {
                 />
               </div>
               <div>
-                <label htmlFor="invite-role" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Role
-                </label>
+                <label htmlFor="invite-role" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Role")}</label>
                 <select
                   id="invite-role"
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white"
                 >
-                  <option value="viewer">Viewer</option>
-                  <option value="site_operator">Site Operator</option>
-                  <option value="tenant_admin">Tenant Admin</option>
-                  <option value="super_admin">Super Admin</option>
+                  <option value="viewer">{t("Viewer")}</option>
+                  <option value="site_operator">{t("Site Operator")}</option>
+                  <option value="tenant_admin">{t("Tenant Admin")}</option>
+                  <option value="super_admin">{t("Super Admin")}</option>
                 </select>
               </div>
               <div className="flex justify-end space-x-3 pt-4">
@@ -527,16 +507,12 @@ export default function AdministrationView() {
                   type="button"
                   onClick={() => setShowInviteModal(false)}
                   className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 rounded-md"
-                >
-                  Cancel
-                </button>
+                >{t("Cancel")}</button>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md disabled:opacity-50"
-                >
-                  Send Invite
-                </button>
+                  className="px-4 py-2 text-sm font-medium text-white brand-button  rounded-md disabled:opacity-50"
+                >{t("Send Invite")}</button>
               </div>
             </form>
           </div>

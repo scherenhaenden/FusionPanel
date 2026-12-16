@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api, CronJobRecord } from '../../api';
@@ -121,7 +122,7 @@ export default function CronView() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Cron Jobs</h1>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{t("Cron Jobs")}</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             Schedule recurring commands and trigger on-demand execution on your nodes.
           </p>
@@ -132,17 +133,13 @@ export default function CronView() {
             onClick={() => void loadJobs()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
           >
-            <RefreshCw className="w-4 h-4" />
-            Refresh
-          </button>
+            <RefreshCw className="w-4 h-4" />{t("Refresh")}</button>
           <button
             type="button"
             onClick={() => setShowCreate((prev) => !prev)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
           >
-            <Plus className="w-4 h-4" />
-            New Cron Job
-          </button>
+            <Plus className="w-4 h-4" />{t("New Cron Job")}</button>
         </div>
       </div>
 
@@ -160,15 +157,13 @@ export default function CronView() {
           onSubmit={handleCreate}
           className="rounded-lg border border-gray-200 bg-white p-5 space-y-4 dark:border-gray-700 dark:bg-gray-800"
         >
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Create Cron Job</h2>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{t("Create Cron Job")}</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label
                 htmlFor="cron-name"
                 className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Name
-              </label>
+              >{t("Name")}</label>
               <input
                 id="cron-name"
                 type="text"
@@ -183,9 +178,7 @@ export default function CronView() {
               <label
                 htmlFor="cron-schedule"
                 className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Schedule
-              </label>
+              >{t("Schedule")}</label>
               <input
                 id="cron-schedule"
                 type="text"
@@ -200,9 +193,7 @@ export default function CronView() {
               <label
                 htmlFor="cron-command"
                 className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Command
-              </label>
+              >{t("Command")}</label>
               <input
                 id="cron-command"
                 type="text"
@@ -221,25 +212,19 @@ export default function CronView() {
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
               className="rounded border-gray-300"
-            />
-            Enabled
-          </label>
+            />{t("Enabled")}</label>
 
           <div className="flex items-center gap-3">
             <button
               type="submit"
               disabled={busy}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              Create Cron Job
-            </button>
+              className="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
+            >{t("Create Cron Job")}</button>
             <button
               type="button"
               onClick={() => setShowCreate(false)}
               className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
-            >
-              Cancel
-            </button>
+            >{t("Cancel")}</button>
           </div>
         </form>
       )}
@@ -255,12 +240,12 @@ export default function CronView() {
           <table className="w-full text-left text-sm">
             <thead className="bg-gray-50 text-xs uppercase text-gray-500 dark:bg-gray-700/50 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Schedule</th>
-                <th className="px-4 py-3">Command</th>
-                <th className="px-4 py-3">State</th>
-                <th className="px-4 py-3">Last Run</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">{t("Name")}</th>
+                <th className="px-4 py-3">{t("Schedule")}</th>
+                <th className="px-4 py-3">{t("Command")}</th>
+                <th className="px-4 py-3">{t("State")}</th>
+                <th className="px-4 py-3">{t("Last Run")}</th>
+                <th className="px-4 py-3 text-right">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -300,18 +285,14 @@ export default function CronView() {
                       onClick={() => void handleRunNow(job.id)}
                       className="inline-flex items-center gap-1 rounded border border-blue-300 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-900/30"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      Run Now
-                    </button>
+                      <Play className="w-3.5 h-3.5" />{t("Run Now")}</button>
                     <button
                       type="button"
                       disabled={busy || job.state === 'deleting'}
                       onClick={() => void handleDelete(job.id)}
                       className="inline-flex items-center gap-1 rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-900/30"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
+                      <Trash2 className="w-3.5 h-3.5" />{t("Delete")}</button>
                   </td>
                 </tr>
               ))}

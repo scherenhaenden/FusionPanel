@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Rocket, RotateCcw, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../../api';
@@ -191,8 +192,7 @@ export default function DeploymentsView() {
             onClick={() => void loadProjects()}
             className="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 text-sm flex items-center gap-1"
           >
-            <RefreshCw className="w-4 h-4" /> Refresh
-          </button>
+            <RefreshCw className="w-4 h-4" />{t("Refresh")}</button>
           <button
             type="button"
             onClick={() => setShowCreate((v) => !v)}
@@ -250,9 +250,7 @@ export default function DeploymentsView() {
             />
           </div>
           <div>
-            <label htmlFor="dep-port" className="block text-xs text-slate-400 mb-1">
-              Container Port
-            </label>
+            <label htmlFor="dep-port" className="block text-xs text-slate-400 mb-1">{t("Container Port")}</label>
             <input
               id="dep-port"
               type="number"
@@ -276,9 +274,7 @@ export default function DeploymentsView() {
               <button
                 type="submit"
                 className="px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-500 text-sm font-medium"
-              >
-                Create
-              </button>
+              >{t("Create")}</button>
             </div>
           </div>
         </form>
@@ -397,9 +393,9 @@ export default function DeploymentsView() {
                     <tr>
                       <th className="py-2">Rev</th>
                       <th className="py-2">Image Digest</th>
-                      <th className="py-2">Source</th>
-                      <th className="py-2">State</th>
-                      <th className="py-2">Actions</th>
+                      <th className="py-2">{t("Source")}</th>
+                      <th className="py-2">{t("State")}</th>
+                      <th className="py-2">{t("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
@@ -437,8 +433,7 @@ export default function DeploymentsView() {
                                 onClick={() => setConfirmRollbackRev(rev)}
                                 className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs flex items-center gap-1 disabled:opacity-50"
                               >
-                                <RotateCcw className="w-3 h-3" /> Rollback
-                              </button>
+                                <RotateCcw className="w-3 h-3" />{t("Rollback")}</button>
                             )}
                           </td>
                         </tr>
@@ -459,7 +454,7 @@ export default function DeploymentsView() {
           className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
         >
           <div className="bg-slate-900 border border-slate-700 rounded-lg p-6 max-w-md w-full space-y-4">
-            <h4 className="text-lg font-semibold">Confirm Rollback</h4>
+            <h4 className="text-lg font-semibold">{t("Confirm Rollback")}</h4>
             <p className="text-sm text-slate-300">
               Roll back <strong>{selectedProject?.name}</strong> to revision{' '}
               <strong>#{confirmRollbackRev.revision_number}</strong>?
@@ -469,16 +464,12 @@ export default function DeploymentsView() {
                 type="button"
                 onClick={() => setConfirmRollbackRev(null)}
                 className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sm"
-              >
-                Cancel
-              </button>
+              >{t("Cancel")}</button>
               <button
                 type="button"
                 onClick={() => void handleRollbackConfirm()}
                 className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-sm font-medium"
-              >
-                Confirm Rollback
-              </button>
+              >{t("Confirm Rollback")}</button>
             </div>
           </div>
         </div>
