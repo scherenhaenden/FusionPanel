@@ -35,7 +35,7 @@ FUNCTIONS = {
     "dns_mail_host.rs": ["valid_domain"],
     "php_wp_host.rs": ["unix_name"],
     "restic_driver.rs": [
-        "component", "remote_path", "https_endpoint", "site_path", "snapshot_id"
+        "component", "remote_path", "https_endpoint", "site_path_under", "site_path", "snapshot_id"
     ],
 }
 
