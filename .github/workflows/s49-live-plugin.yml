@@ -1,5 +1,6 @@
 name: Sprint 49 live signed plugin
 on:
+  workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
@@ -9,11 +10,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   signed-plugin:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s49-live-plugin-acceptance'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'feat/s49-live-plugin-acceptance')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      FP_S49_CATALOG_COMMIT: ${{ github.event.pull_request.head.sha }}
+      FP_S49_CATALOG_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
