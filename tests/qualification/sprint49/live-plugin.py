@@ -87,7 +87,8 @@ def main():
         db = root / "panel.sqlite"
         env = dict(os.environ, FUSIONPANEL_ADMIN_TOKEN=token,
                    FUSIONPANEL_LISTEN=f"127.0.0.1:{port}", FUSIONPANEL_DATABASE_URL=str(db),
-                   FUSIONPANEL_PLUGIN_TRUSTED_KEYS=json.dumps(policy))
+                   FUSIONPANEL_PLUGIN_TRUSTED_KEYS=json.dumps(policy),
+                   FUSIONPANEL_EXTERNAL_HOSTS="raw.githubusercontent.com")
         with (root / "api.log").open("w+") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log)
             try:
@@ -98,7 +99,7 @@ def main():
                         headers={"Authorization": "Bearer " + token, "X-FusionPanel-Tenant-ID": tenant,
                                  "Content-Type": "application/json"})
                     try:
-                        with urllib.request.urlopen(req, timeout=5) as response:
+                        with urllib.request.urlopen(req, timeout=25) as response:
                             return response.status, json.load(response)
                     except urllib.error.HTTPError as error:
                         return error.code, error.read().decode()
@@ -147,7 +148,18 @@ def main():
                     raise RuntimeError(f"dispatcher did not complete: {rows}")
                 status, extensions = request("/v1/plugin-extensions?slot=dashboard")
                 assert status == 200 and any(x["plugin_id"] == plugin_id for x in extensions["extensions"])
-                print("PASS signed install, WASM invocation, denied signature/hooks/imports, durable dispatch and UI slot")
+                catalog_id = str(uuid.uuid4())
+                feed = {"kind": "github", "owner": "scherenhaenden", "repository": "FusionPanel",
+                        "commit": os.environ["FP_S49_CATALOG_COMMIT"],
+                        "path": "tests/qualification/sprint49/catalog.json"}
+                status, catalog = request(f"/v1/catalog/{catalog_id}/sync", {"feed": feed})
+                assert status == 200 and catalog["entries"][0]["id"] == "fixture-app", "Git catalog sync failed"
+                status, updated = request(f"/v1/catalog/{catalog_id}/sync",
+                                          {"feed": feed, "expected_revision": catalog["revision"]})
+                assert status == 200 and updated["revision"] == catalog["revision"] + 1, "catalog refresh failed"
+                traversal = dict(feed, path="../catalog.json")
+                assert request(f"/v1/catalog/{uuid.uuid4()}/sync", {"feed": traversal})[0] == 400
+                print("PASS signed install, WASM isolation, durable dispatch, UI slot and pinned Git catalog sync")
             finally:
                 proc.terminate()
                 try:
