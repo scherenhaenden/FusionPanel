@@ -91,3 +91,25 @@ tenant, and three warm list rounds. It checked persisted records and tenant
 scope. It does not measure concurrent API traffic, distributed scale or
 production capacity. The subsequent `f258e84` and `7836ae5` commits added
 recovery fixtures and documentation, without rerunning that benchmark.
+
+## Security remediation checkpoint (2026-12-16)
+
+[PR #931](https://github.com/scherenhaenden/FusionPanel/pull/931) was
+merged into the sprint branch at `25097b7e4a5d9dc2693da0168456a191cf2e2b8f`.
+The [focused hosted run](https://github.com/scherenhaenden/FusionPanel/actions/runs/49833323928)
+passed the locked frontend/browser dependency installation, glob regression
+cases, API Jest coverage and the Prometheus TextEncoder regression. The
+tracked lockfiles no longer contain the affected protobuf dependency.
+
+[PR #932](https://github.com/scherenhaenden/FusionPanel/pull/932) was
+merged at `5de95c42fb1188097002395c0e21ab98d2571df1`. Its
+[focused hosted run](https://github.com/scherenhaenden/FusionPanel/actions/runs/49834161941)
+passed the job access regression. Tenant sessions can read only their own
+scoped jobs, while global enqueue and reconciliation require a global
+administrator.
+
+The three moderate Dependabot alerts on the default branch were still open
+at this checkpoint. The fixes require an authorized sprint release to master
+and subsequent GitHub reevaluation. Neither these focused runs nor the
+earlier manual-promotion drill establish automatic multi-host failover,
+external security sign-off or a signed production release.
