@@ -70,5 +70,6 @@ connection, killed the primary, manually switched the proxy to the secondary,
 restored an online snapshot to a separate file and checked tenant-scoped
 website records and a post-restore write across restart. Tenant records were
 seeded in the fixture. The test does not qualify separate hosts, PostgreSQL
-application failover, automatic routing or writes after the snapshot recovery
+application failover or automatic routing. Writes committed after the
+snapshot are absent from the restored database, as expected for this recovery
 point.
