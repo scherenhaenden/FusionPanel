@@ -172,7 +172,14 @@ pub fn dispatch_host_operation(expected_node: Uuid, request: &HostRequest) -> Re
             }
             let config = match &request.config {
                 HostSecuritySpec::ModSecurity { enforce } => {
-                    HostSecurityConfig::ModSecurity { enforce: *enforce }
+                    let rules_file = std::env::var_os("FUSIONPANEL_MODSEC_RULES_FILE")
+                        .map(PathBuf::from)
+                        .ok_or("ModSecurity rules file not configured")?;
+                    trusted_path(&rules_file)?;
+                    HostSecurityConfig::ModSecurity {
+                        enforce: *enforce,
+                        rules_file,
+                    }
                 }
                 HostSecuritySpec::Fail2ban {
                     max_retry,

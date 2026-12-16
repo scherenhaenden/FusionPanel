@@ -4,7 +4,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone)]
 pub enum HostSecurityConfig {
     /// Enables the already installed ModSecurity nginx module and standard ruleset.
-    ModSecurity { enforce: bool },
+    ModSecurity { enforce: bool, rules_file: PathBuf },
     /// Protects the installed nginx HTTP authentication log using its stock filter.
     Fail2ban { max_retry: u16, ban_seconds: u32 },
     /// Resource controls for the managed sites slice.
@@ -29,13 +29,19 @@ pub enum HostSecurityConfig {
 impl HostSecurityConfig {
     fn render(&self) -> Result<(PathBuf, String), String> {
         let result = match self {
-            Self::ModSecurity { enforce } => (
-                "/etc/nginx/conf.d/fusionpanel-modsecurity.conf",
-                format!(
-                    "modsecurity on;\nmodsecurity_rules 'SecRuleEngine {}';\n",
-                    if *enforce { "On" } else { "DetectionOnly" }
-                ),
-            ),
+            Self::ModSecurity {
+                enforce,
+                rules_file,
+            } => {
+                let path = trusted_rules_file(rules_file)?;
+                (
+                    "/etc/nginx/conf.d/fusionpanel-modsecurity.conf",
+                    format!(
+                        "modsecurity on;\nmodsecurity_rules_file {path};\nmodsecurity_rules 'SecRuleEngine {}';\n",
+                        if *enforce { "On" } else { "DetectionOnly" }
+                    ),
+                )
+            }
             Self::Fail2ban {
                 max_retry,
                 ban_seconds,
@@ -82,6 +88,39 @@ impl HostSecurityConfig {
         };
         Ok((PathBuf::from(result.0), result.1))
     }
+}
+
+/// The operator supplies an installed ruleset, including its CRS includes.
+/// Reject writable or ambiguous paths before inserting one into Nginx syntax.
+fn trusted_rules_file(path: &Path) -> Result<&str, String> {
+    let name = path.to_str().ok_or("invalid ModSecurity rules path")?;
+    if !path.is_absolute()
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
+        || fs::canonicalize(path).map_err(|_| "missing ModSecurity rules file")? != path
+    {
+        return Err("invalid ModSecurity rules path".into());
+    }
+    for ancestor in path.ancestors() {
+        let metadata = fs::symlink_metadata(ancestor).map_err(|_| "invalid rules metadata")?;
+        if metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+            || (ancestor == path && (!metadata.is_file() || metadata.len() > 2_097_152))
+            || (ancestor != path && !metadata.is_dir())
+        {
+            return Err("ModSecurity rules must be root-owned and protected".into());
+        }
+    }
+    let contents = fs::read_to_string(path).map_err(|_| "cannot read ModSecurity rules")?;
+    if !contents.lines().map(str::trim_start).any(|line| {
+        line.starts_with("SecRule ")
+            || line.starts_with("Include ")
+            || line.starts_with("SecAction ")
+    }) {
+        return Err("ModSecurity rules file contains no rules or includes".into());
+    }
+    Ok(name)
 }
 
 fn valid_https_origin(origin: &str) -> bool {
