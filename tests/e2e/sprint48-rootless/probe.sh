@@ -6,17 +6,17 @@ set -euo pipefail
   echo 'BLOCKED: non-root GitHub-hosted runner required'; exit 2;
 }
 [[ $(uname -m) == x86_64 && ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && -n ${RUNNER_TEMP:-} ]] || exit 2
-test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 5242880 || {
+test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 5242880 || {
   echo 'BLOCKED: less than 5 GiB free'; exit 2;
 }
 umask 077
-scratch=$(mktemp -d "$RUNNER_TEMP/fp-s48-rootless.XXXXXXXX")
+scratch=$(mktemp -d /tmp/fp48.XXXXXXXX)
 unit="fp-s48-rootless-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-$$.scope"
 cleanup() {
   set +e
   # Only stop the transient scope created by this invocation.
   systemctl --user stop "$unit" >/dev/null 2>&1
-  if [[ "$scratch" == "$RUNNER_TEMP"/fp-s48-rootless.* ]]; then rm -rf -- "$scratch"; fi
+  if [[ "$scratch" == /tmp/fp48.* ]]; then rm -rf -- "$scratch"; fi
 }
 trap cleanup EXIT
 mkdir -p "$scratch/home" "$scratch/podman-run" "$scratch/tmp"
