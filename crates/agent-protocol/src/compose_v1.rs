@@ -11,6 +11,7 @@ pub enum ComposeAction {
     Deploy,
     Stop,
     Remove,
+    Purge,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,10 +23,21 @@ pub struct ComposePort {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct ComposeMount {
+    pub source: String,
+    pub target: String,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ComposeService {
     pub image: String,
     #[serde(default)]
     pub ports: Vec<ComposePort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<ComposeMount>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,6 +59,22 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn valid_target(target: &str) -> bool {
+    if target == "/data" {
+        return true;
+    }
+    let Some(rest) = target.strip_prefix("/data/") else {
+        return false;
+    };
+    target.len() <= 128
+        && rest.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
+}
+
 impl ComposePayload {
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.tenant_id.is_nil()
@@ -58,6 +86,7 @@ impl ComposePayload {
             return Err(ValidationError::InvalidContainerName);
         }
         let mut published = BTreeSet::new();
+        let mut volumes = BTreeSet::new();
         for (name, service) in &self.services {
             if !valid_name(name) {
                 return Err(ValidationError::InvalidContainerName);
@@ -68,13 +97,36 @@ impl ComposePayload {
             if service.ports.len() > 4 {
                 return Err(ValidationError::InvalidContainerPorts);
             }
+            if service.mounts.len() > 4 {
+                return Err(ValidationError::InvalidContainerPorts);
+            }
+            let mut targets = BTreeSet::new();
+            for mount in &service.mounts {
+                if !valid_name(&mount.source)
+                    || !valid_target(&mount.target)
+                    || !targets.insert(&mount.target)
+                {
+                    return Err(ValidationError::InvalidContainerPorts);
+                }
+                volumes.insert(&mount.source);
+            }
             for port in &service.ports {
                 if port.published < 1024 || port.target == 0 || !published.insert(port.published) {
                     return Err(ValidationError::InvalidContainerPorts);
                 }
             }
         }
+        if volumes.len() > 8 {
+            return Err(ValidationError::InvalidContainerPorts);
+        }
         Ok(())
+    }
+
+    pub fn volume_names(&self) -> BTreeSet<String> {
+        self.services
+            .values()
+            .flat_map(|s| s.mounts.iter().map(|m| m.source.clone()))
+            .collect()
     }
 }
 
@@ -86,8 +138,9 @@ pub fn parse_compose_subset(input: &str) -> Result<BTreeMap<String, ComposeServi
     }
     let mut services = BTreeMap::<String, ComposeService>::new();
     let mut current: Option<String> = None;
-    let mut ports = false;
-    let mut root = false;
+    let mut list = "";
+    let mut section = "";
+    let mut declared = BTreeSet::new();
     for raw in input.lines() {
         if raw.contains('\t') || raw.contains('\r') {
             return Err("Unsupported Compose syntax");
@@ -98,12 +151,30 @@ pub fn parse_compose_subset(input: &str) -> Result<BTreeMap<String, ComposeServi
             continue;
         }
         let indent = line.len() - text.len();
-        if !root {
-            if indent != 0 || text != "services:" {
-                return Err("Only services are supported");
+        if indent == 0 {
+            match (section, text) {
+                ("", "services:") => section = "services",
+                ("services", "volumes:") => {
+                    section = "volumes";
+                    current = None;
+                }
+                _ => return Err("Unsupported Compose section"),
             }
-            root = true;
+            list = "";
             continue;
+        }
+        if section == "volumes" {
+            if indent != 2 || !text.ends_with(':') {
+                return Err("Only managed named volumes are supported");
+            }
+            let name = &text[..text.len() - 1];
+            if !valid_name(name) || !declared.insert(name.to_string()) {
+                return Err("Invalid or duplicate volume");
+            }
+            continue;
+        }
+        if section != "services" {
+            return Err("Missing services");
         }
         if indent == 2 && text.ends_with(':') {
             let name = &text[..text.len() - 1];
@@ -115,13 +186,15 @@ pub fn parse_compose_subset(input: &str) -> Result<BTreeMap<String, ComposeServi
                 ComposeService {
                     image: String::new(),
                     ports: Vec::new(),
+                    mounts: Vec::new(),
                 },
             );
             current = Some(name.to_string());
-            ports = false;
+            list = "";
         } else if indent == 4 {
-            let name = current.as_ref().ok_or("Missing service")?;
-            let service = services.get_mut(name).ok_or("Missing service")?;
+            let service = services
+                .get_mut(current.as_ref().ok_or("Missing service")?)
+                .ok_or("Missing service")?;
             if let Some(value) = text.strip_prefix("image: ") {
                 if !service.image.is_empty() {
                     return Err("Duplicate image");
@@ -131,25 +204,39 @@ pub fn parse_compose_subset(input: &str) -> Result<BTreeMap<String, ComposeServi
                     return Err("Images must be digest pinned");
                 }
                 service.image = image.to_string();
-                ports = false;
-            } else if text == "ports:" && !ports && service.ports.is_empty() {
-                ports = true;
+                list = "";
+            } else if text == "ports:" && service.ports.is_empty() && list != "ports" {
+                list = "ports";
+            } else if text == "volumes:" && service.mounts.is_empty() && list != "volumes" {
+                list = "volumes";
             } else {
                 return Err("Unsupported service property");
             }
-        } else if indent == 6 && ports {
-            let value = scalar(text.strip_prefix("- ").ok_or("Invalid port")?)?;
-            let pieces: Vec<_> = value.split(':').collect();
-            if pieces.len() != 3 || pieces[0] != "127.0.0.1" {
-                return Err("Only loopback TCP port mappings are supported");
-            }
-            let published = pieces[1].parse::<u16>().map_err(|_| "Invalid port")?;
-            let target = pieces[2].parse::<u16>().map_err(|_| "Invalid port")?;
-            services
+        } else if indent == 6 && !list.is_empty() {
+            let value = scalar(text.strip_prefix("- ").ok_or("Invalid list entry")?)?;
+            let service = services
                 .get_mut(current.as_ref().ok_or("Missing service")?)
-                .ok_or("Missing service")?
-                .ports
-                .push(ComposePort { published, target });
+                .ok_or("Missing service")?;
+            let pieces: Vec<_> = value.split(':').collect();
+            if list == "ports" {
+                if pieces.len() != 3 || pieces[0] != "127.0.0.1" {
+                    return Err("Only loopback TCP port mappings are supported");
+                }
+                let published = pieces[1].parse::<u16>().map_err(|_| "Invalid port")?;
+                let target = pieces[2].parse::<u16>().map_err(|_| "Invalid port")?;
+                service.ports.push(ComposePort { published, target });
+            } else if list == "volumes" {
+                if !(pieces.len() == 2 || (pieces.len() == 3 && pieces[2] == "ro")) {
+                    return Err("Only named volume mounts are supported");
+                }
+                service.mounts.push(ComposeMount {
+                    source: pieces[0].into(),
+                    target: pieces[1].into(),
+                    read_only: pieces.len() == 3,
+                });
+            } else {
+                return Err("Unsupported service list");
+            }
         } else {
             return Err("Unsupported Compose syntax");
         }
@@ -161,6 +248,9 @@ pub fn parse_compose_subset(input: &str) -> Result<BTreeMap<String, ComposeServi
         action: ComposeAction::Deploy,
         services: services.clone(),
     };
+    if probe.volume_names() != declared {
+        return Err("Named volumes must be declared and used");
+    }
     probe
         .validate()
         .map_err(|_| "Invalid Compose service specification")?;
@@ -185,6 +275,20 @@ mod tests {
     use super::*;
     fn image() -> String {
         format!("example/app@sha256:{}", "a".repeat(64))
+    }
+    #[test]
+    fn managed_volume_syntax_is_scoped() {
+        let yaml = format!("services:\n  app:\n    image: {}\n    volumes:\n      - data:/data\nvolumes:\n  data:\n", image());
+        let services = parse_compose_subset(&yaml).unwrap();
+        assert_eq!(services["app"].mounts[0].source, "data");
+        for bad in [
+            yaml.replace("data:/data", "/tmp:/data"),
+            yaml.replace("data:/data", "data:/etc"),
+            yaml.replace("  data:\n", "  data:\n    external: true\n"),
+            yaml.replace("data:/data", "data:/data/../etc"),
+        ] {
+            assert!(parse_compose_subset(&bad).is_err());
+        }
     }
     #[test]
     fn restricted_compose_rejects_unsafe_properties_and_ports() {

@@ -31,7 +31,7 @@ impl ControlStore {
         action: &str,
         key: &str,
     ) -> Result<ComposeReservation, StoreError> {
-        if !matches!(action, "deploy" | "stop" | "remove") {
+        if !matches!(action, "deploy" | "stop" | "remove" | "purge") {
             return Err(StoreError::Parse("Invalid Compose action".into()));
         }
         self.ensure_compose_operations()?;
@@ -80,12 +80,16 @@ impl ControlStore {
         let allowed = match action {
             "deploy" => matches!(
                 state.as_str(),
-                "created" | "stopped" | "running" | "removed"
+                "created" | "stopped" | "running" | "removed" | "purged"
             ),
             "stop" => matches!(state.as_str(), "running" | "stopped"),
             "remove" => matches!(
                 state.as_str(),
                 "running" | "stopped" | "removed" | "reconciliation_required"
+            ),
+            "purge" => matches!(
+                state.as_str(),
+                "removed" | "purged" | "reconciliation_required"
             ),
             _ => false,
         };
@@ -143,6 +147,7 @@ impl ControlStore {
                 "deploy" => "running",
                 "stop" => "stopped",
                 "remove" => "removed",
+                "purge" => "purged",
                 _ => return Err(StoreError::Parse("Invalid Compose action".into())),
             }
         };
@@ -166,7 +171,7 @@ impl ControlStore {
         let allowed: Option<bool> = self
             .conn
             .query_row(
-                "SELECT state IN ('created', 'removed') AND NOT EXISTS (
+                "SELECT state IN ('created', 'removed', 'purged') AND NOT EXISTS (
                  SELECT 1 FROM compose_runtime_operations WHERE stack_id = ?1 AND status = 'pending'
              ) FROM compose_stacks WHERE id = ?1 AND tenant_id = ?2",
                 params![stack.to_string(), tenant.to_string()],
