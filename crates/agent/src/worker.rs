@@ -1652,6 +1652,7 @@ async fn execute_container_apply(
                 container_port: p.container_port,
             })
             .collect(),
+        resources: Some(payload.resources),
         mounts: Vec::new(),
         network: None,
         env: payload.env.clone(),

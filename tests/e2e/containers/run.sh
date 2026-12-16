@@ -13,8 +13,8 @@ api_ctx="$state_dir/api-ctx"
 agent_ctx="$state_dir/agent-ctx"
 api_state_dir="$state_dir/api-state"
 agent_state_dir="$state_dir/agent-state"
-log_file="/tmp/fusionpanel-sprint13-e2e-${suffix}.log"
-evidence_file="/tmp/fusionpanel-sprint13-e2e-${suffix}-evidence.json"
+log_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint13-e2e-${suffix}.log"
+evidence_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint13-e2e-${suffix}-evidence.json"
 compose_invoked=0
 
 export FUSIONPANEL_S13_REPO_ROOT="$repo_root"
@@ -100,7 +100,7 @@ cp "$script_dir/Dockerfile.agent" "$agent_ctx/Dockerfile"
 cp "$script_dir/start-agent.sh" "$agent_ctx/start-agent.sh"
 
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/Cargo.toml" -p fusionpanel-api -p fusionpanel-cli
-RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --bin fusionpanel-agent
+RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --target-dir "$repo_root/target" --bin fusionpanel-agent
 npm --prefix "$repo_root/frontend" run build
 
 DOCKER_BUILDKIT=0 docker build --file "$api_ctx/Dockerfile" --tag "$FUSIONPANEL_S13_API_IMAGE" "$api_ctx"

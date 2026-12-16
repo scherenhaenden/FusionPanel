@@ -165,6 +165,40 @@ test('launches digest-pinned container, verifies lifecycle, isolation, restart i
   const items = Array.isArray(listJson) ? listJson : listJson.items || listJson.containers || [];
   const persisted = items.find((c) => c.name === persistentName);
   expect(persisted).toBeTruthy();
+  // Inspect the actual engine settings and an image-declared volume.
+  const runtime = persisted.runtime_id || persisted.container_id || persisted.name;
+  const inspectRuntime = () => JSON.parse(execFileSync('docker', ['inspect', runtime], {
+    encoding: 'utf8',
+  }))[0];
+  const initialInspect = inspectRuntime();
+  expect(initialInspect.HostConfig.NanoCpus).toBeGreaterThan(0);
+  expect(initialInspect.HostConfig.Memory).toBeGreaterThan(0);
+  expect(initialInspect.HostConfig.PidsLimit).toBeGreaterThan(0);
+  const volume = initialInspect.Mounts.find((mount) => mount.Destination === '/srv/data');
+  expect(volume?.Type).toBe('volume');
+  execFileSync('docker', ['exec', runtime, 'sh', '-c', "printf 'persisted-data' > /srv/data/marker"]);
+
+  for (const action of ['stop', 'start']) {
+    const response = await fetch(`${frontendUrl}/v1/containers/${persisted.id}/${action}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        'Idempotency-Key': `s45-volume-${action}-${suffix}`,
+      },
+    });
+    expect(response.ok).toBeTruthy();
+    if (action === 'stop') {
+      await expectHttpDown(workloadUrl);
+    } else {
+      await expect.poll(async () => {
+        try { return (await httpGet(workloadUrl)).status; } catch { return 0; }
+      }, { timeout: 30_000 }).toBe(200);
+    }
+  }
+  expect(inspectRuntime().Mounts.find((mount) => mount.Destination === '/srv/data')?.Name).toBe(volume.Name);
+  expect(execFileSync('docker', ['exec', runtime, 'cat', '/srv/data/marker'], {
+    encoding: 'utf8',
+  })).toBe('persisted-data');
 
   // Reject name/port collision
   const nameCollisionRes = await fetch(`${frontendUrl}/v1/containers`, {

@@ -11,6 +11,8 @@ RUN apt-get update \
 COPY index.html /srv/www/index.html
 RUN chmod 0444 /srv/www/index.html
 
+VOLUME ["/srv/data"]
+
 EXPOSE 8080
 STOPSIGNAL SIGKILL
 
