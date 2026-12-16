@@ -24,7 +24,7 @@ const composeFile = path.join(scratch, 'compose.yml');
 const commands = [
   ['config', '--quiet'], ['ps', '--all', '--quiet'], ['ps', '--status', 'running', '--quiet'],
   ['up', '--detach', '--wait', '--wait-timeout', '120'], ['stop', '--timeout', '30'],
-  ['start', '--wait', '--wait-timeout', '120'], ['down', '--remove-orphans'],
+  ['start'], ['ps', '--all', '--format', 'json'], ['down', '--remove-orphans'],
 ];
 const valid = new Set(commands.map(c => JSON.stringify(c)));
 const prefix = ['compose', '--env-file', '/dev/null', '--project-name', projectName, '--file', '/opt/fp-s43/compose.yml'];
