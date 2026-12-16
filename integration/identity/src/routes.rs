@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
 };
 use identity::{
-    password::PasswordManager, session::Session, types::TenantId, SqliteIdentityStore, UserStatus,
+    password::PasswordManager, session::Session, types::TenantId, IdentityBackend, UserStatus,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use tower_cookies::{Cookie, Cookies};
 
 #[derive(Clone)]
 pub struct AuthState {
-    pub store: Arc<Mutex<SqliteIdentityStore>>,
+    pub store: Arc<Mutex<dyn IdentityBackend>>,
 }
 
 #[derive(Deserialize)]

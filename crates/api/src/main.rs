@@ -20,6 +20,7 @@ mod files;
 mod ga_ext;
 mod ha_mig_ext;
 mod host_security_api;
+mod identity_backend;
 mod jobs_backend;
 mod limits_ext;
 mod mail;
@@ -49,7 +50,9 @@ use axum::{
     Json, Router,
 };
 use fusionpanel_control_store::ControlStore;
-use identity::{SessionId, SqliteIdentityStore};
+#[cfg(test)]
+use identity::SqliteIdentityStore;
+use identity::{IdentityBackend, SessionId};
 use integration_identity::{auth_routes, AuthState};
 use serde::Serialize;
 use std::{
@@ -66,7 +69,7 @@ use tower_cookies::CookieManagerLayer;
 #[derive(Clone)]
 struct AppState {
     admin_token: Arc<String>,
-    identity_store: Arc<Mutex<SqliteIdentityStore>>,
+    identity_store: Arc<Mutex<dyn IdentityBackend>>,
     control_store: Arc<Mutex<ControlStore>>,
     jobs_store: Arc<Mutex<crate::jobs_backend::ApiJobs>>,
     metrics_store: metrics::SharedMetricsStore,
@@ -146,7 +149,10 @@ fn extract_session_from_cookies(headers: &axum::http::HeaderMap) -> Option<Strin
     None
 }
 
-async fn validate_session_id(store: &Arc<Mutex<SqliteIdentityStore>>, session_id: &str) -> bool {
+async fn validate_session_id<B: IdentityBackend + ?Sized>(
+    store: &Arc<Mutex<B>>,
+    session_id: &str,
+) -> bool {
     let Ok(sid) = session_id.parse::<SessionId>() else {
         return false;
     };
@@ -382,12 +388,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let webhook_key = webhook_encryption_key()?;
     let alerts_store =
         observability::alert_store::AlertStore::new(Path::new(&db_path), webhook_key.as_deref())?;
-    let identity_store = SqliteIdentityStore::open(&db_path)?;
+    let identity_path = PathBuf::from(&db_path);
+    let identity_store =
+        tokio::task::spawn_blocking(move || identity_backend::configured(&identity_path))
+            .await
+            .map_err(|_| "identity backend initialization failed")??;
     let frontend_dir = resolve_frontend_dir();
 
     let state = AppState {
         admin_token: Arc::new(admin_token),
-        identity_store: Arc::new(Mutex::new(identity_store)),
+        identity_store,
         control_store: Arc::new(Mutex::new(control_store)),
         jobs_store: Arc::new(Mutex::new(jobs_store)),
         metrics_store: metrics::shared_store(),
