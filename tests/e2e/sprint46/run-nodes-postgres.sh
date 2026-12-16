@@ -46,4 +46,5 @@ PY
 PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp
 export FP_S46_NODES_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_NODES_PG_CA="$scratch/ca.der"
+export RUST_BACKTRACE=1
 cargo test --locked -p fusionpanel-api --bin fusionpanel-api postgres_nodes_api_tenant_fence_and_revocation -- --ignored --test-threads=1

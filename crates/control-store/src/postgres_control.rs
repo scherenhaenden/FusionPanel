@@ -64,8 +64,38 @@ impl ControlResourceBackend for ControlStore {
     }
 }
 
+// postgres::Client closes its connection with a synchronous runtime in Drop.
+// Move its destruction off Tokio threads, including on initialization errors.
+struct BlockingClient(Option<Client>);
+
+impl std::ops::Deref for BlockingClient {
+    type Target = Client;
+    fn deref(&self) -> &Client {
+        self.0.as_ref().expect("client exists until drop")
+    }
+}
+
+impl std::ops::DerefMut for BlockingClient {
+    fn deref_mut(&mut self) -> &mut Client {
+        self.0.as_mut().expect("client exists until drop")
+    }
+}
+
+impl Drop for BlockingClient {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                // Closing can perform I/O. Do not block the Tokio worker.
+                std::thread::spawn(move || drop(client));
+            } else {
+                drop(client);
+            }
+        }
+    }
+}
+
 pub struct PostgresControlStore {
-    client: Client,
+    client: BlockingClient,
     source: Uuid,
 }
 
@@ -115,7 +145,7 @@ impl PostgresControlStore {
         .map_err(|_| invalid("invalid PostgreSQL TLS configuration"))?
         .with_root_certificates(roots)
         .with_no_client_auth();
-        let mut client = config.connect(MakeRustlsConnect::new(tls))?;
+        let mut client = BlockingClient(Some(config.connect(MakeRustlsConnect::new(tls))?));
         client.batch_execute("
             CREATE TABLE IF NOT EXISTS fp_replica_state (
                 source_id UUID PRIMARY KEY, sequence BIGINT NOT NULL, resource_active BOOLEAN NOT NULL DEFAULT FALSE,
