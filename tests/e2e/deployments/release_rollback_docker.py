@@ -26,4 +26,20 @@ if args[0] == "run":
 else:
     if not args[-1].startswith("fp-s46-"):
         raise SystemExit("unrecognized fixture container")
+    if args[0] == "rm":
+        # Preserve evidence before the real driver removes an unhealthy candidate.
+        inspected = subprocess.run(prefix + ["container", "inspect", args[-1]],
+                                   capture_output=True, text=True, timeout=20)
+        if inspected.returncode == 0:
+            try:
+                info = json.loads(inspected.stdout)[0]
+                logs = subprocess.run(prefix + ["logs", "--tail", "20", args[-1]],
+                                      capture_output=True, text=True, timeout=20)
+                diagnostic = {"name": args[-1], "state": info.get("State"),
+                              "ports": info.get("NetworkSettings", {}).get("Ports"),
+                              "logs": (logs.stdout + logs.stderr)[-2000:]}
+                with (root / "container-diagnostics.log").open("a") as out:
+                    out.write(json.dumps(diagnostic) + "\n")
+            except (ValueError, KeyError, subprocess.TimeoutExpired):
+                pass
 os.execv(prefix[0], prefix + args)

@@ -154,6 +154,7 @@ int main(void) {
             (context / filename).write_bytes(data)
         run(["cc", "-static", "-Os", "-s", "-o", str(context / "service"),
              str(context / "service.c")], env)
+        (context / "service").chmod(0o755)
         tag = f"localhost/fp-s46-{os.environ['GITHUB_RUN_ID']}-{label}:fixture"
         run(podman_args() + ["build", "--network", "none", "--pull=never", "--memory",
                              "256m", "--cpu-quota", "100000", "--tag", tag, str(context)], env)
@@ -229,6 +230,11 @@ int main(void) {
         if len(names) != 1 or not names[0].startswith("fp-s46-"):
             raise RuntimeError("expected exactly one running release")
         print("PASS: real rootless container, HTTP proxy and release rollback", flush=True)
+    except subprocess.CalledProcessError:
+        diagnostics = ROOT / "container-diagnostics.log"
+        if diagnostics.exists():
+            print(diagnostics.read_text()[-8000:], file=sys.stderr, flush=True)
+        raise
     finally:
         server.shutdown()
         server.server_close()
