@@ -45,6 +45,8 @@ pub enum Operation {
     BackupRestore(BackupRestorePayload),
     #[serde(rename = "dns.zone.apply")]
     DnsZoneApply(DnsZoneApplyPayload),
+    #[serde(rename = "dns.zone.apply_bound")]
+    DnsZoneApplyBound(DnsZoneApplyBoundPayload),
     #[serde(rename = "dns.zone.delete")]
     DnsZoneDelete(DnsZoneDeletePayload),
     #[serde(rename = "dns.probe")]
@@ -328,6 +330,15 @@ pub struct DnsZoneApplyPayload {
     pub serial: u32,
     pub default_ttl: u32,
     pub records: Vec<DnsRecordSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DnsZoneApplyBoundPayload {
+    pub tenant_id: Uuid,
+    pub node_id: Uuid,
+    pub previous: DnsZoneApplyPayload,
+    pub desired: DnsZoneApplyPayload,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1227,6 +1238,7 @@ impl Request {
             Operation::BackupCreate(payload) => payload.validate(),
             Operation::BackupRestore(payload) => payload.validate(),
             Operation::DnsZoneApply(payload) => payload.validate(),
+            Operation::DnsZoneApplyBound(payload) => payload.validate(),
             Operation::DnsZoneDelete(payload) => payload.validate(),
             Operation::DnsProbe(payload) => payload.validate(),
             Operation::CronApply(payload) => payload.validate(),
@@ -1696,6 +1708,57 @@ impl DnsZoneApplyPayload {
         }
         for record in &self.records {
             record.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Validate the complete managed record set before reserving a bound write.
+pub fn validate_bound_dns_records(records: &[DnsRecordSpec]) -> Result<(), ValidationError> {
+    if records.len() > 200 {
+        return Err(ValidationError::InvalidDnsRecord);
+    }
+    let mut owners: BTreeMap<String, Vec<&DnsRecordSpec>> = BTreeMap::new();
+    for record in records {
+        record.validate()?;
+        if record.name != record.name.to_ascii_lowercase()
+            || (record.record_type == DnsRecordType::Txt && !record.value.is_ascii())
+            || (record.record_type == DnsRecordType::Cname
+                && matches!(record.name.as_str(), "@" | "ns1"))
+        {
+            return Err(ValidationError::InvalidDnsRecord);
+        }
+        let existing = owners.entry(record.name.clone()).or_default();
+        if existing.iter().any(|other| {
+            other.record_type == DnsRecordType::Cname
+                || record.record_type == DnsRecordType::Cname
+                || (other.record_type == record.record_type
+                    && other.value == record.value
+                    && other.priority == record.priority)
+        }) {
+            return Err(ValidationError::InvalidDnsRecord);
+        }
+        existing.push(record);
+    }
+    Ok(())
+}
+
+impl DnsZoneApplyBoundPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        self.previous.validate()?;
+        self.desired.validate()?;
+        validate_bound_dns_records(&self.previous.records)?;
+        validate_bound_dns_records(&self.desired.records)?;
+        if self.tenant_id.is_nil()
+            || self.node_id.is_nil()
+            || self.previous.zone_id != self.desired.zone_id
+            || self.previous.domain != self.desired.domain
+            || self.previous.default_ttl != self.desired.default_ttl
+            || self.previous.serial.checked_add(1) != Some(self.desired.serial)
+            || self.previous.records.len() > 200
+            || self.desired.records.len() > 200
+        {
+            return Err(ValidationError::InvalidDnsZoneId);
         }
         Ok(())
     }

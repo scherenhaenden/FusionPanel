@@ -117,6 +117,13 @@ pub struct DnsRecordMutation<'a> {
     pub priority: Option<u16>,
 }
 
+#[derive(Debug, Clone)]
+pub struct BoundDnsApplyReservation {
+    pub current: DnsOperationReservation,
+    pub previous: DnsZoneWithRecords,
+    pub node_id: Uuid,
+}
+
 fn dns_binding_conflict() -> StoreError {
     StoreError::Conflict {
         expected: 1,
@@ -278,6 +285,103 @@ impl ControlStore {
         };
         let records = load_zone_records(&self.conn, zone_id)?;
         Ok(Some(DnsZoneWithRecords { zone, records }))
+    }
+
+    /// Replace the managed records of a bound zone with an optimistic serial check.
+    pub fn reserve_bound_dns_apply(
+        &mut self,
+        key: &str,
+        fingerprint: &str,
+        zone_id: Uuid,
+        tenant: Uuid,
+        expected_serial: u32,
+        records: &[DnsRecordMutation<'_>],
+        now: &str,
+    ) -> Result<BoundDnsApplyReservation, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let zone = load_zone_tx(&tx, zone_id)?;
+        if zone.tenant_id != tenant || records.len() > 200 {
+            return Err(dns_binding_conflict());
+        }
+        let node: Option<String> = tx.query_row(
+            "SELECT b.node_id FROM dns_zone_node_bindings b JOIN nodes n ON n.node_id=b.node_id
+             WHERE b.zone_id=?1 AND b.tenant_id=?2 AND n.tenant_id=?2 AND n.eligible=1 AND n.revoked=0",
+            rusqlite::params![zone_id.to_string(), tenant.to_string()], |r| r.get(0),
+        ).optional()?;
+        let node = Uuid::parse_str(&node.ok_or_else(dns_binding_conflict)?)
+            .map_err(|e| StoreError::Parse(e.to_string()))?;
+        if let Some(current) =
+            find_existing_dns_operation(&tx, key, fingerprint, DnsOperation::ZoneApply)?
+        {
+            let previous: String = tx.query_row(
+                "SELECT previous_json FROM dns_bound_write_snapshots WHERE request_id=?1",
+                [current.request_id.to_string()],
+                |r| r.get(0),
+            )?;
+            let previous = serde_json::from_str(&previous)?;
+            tx.commit()?;
+            return Ok(BoundDnsApplyReservation {
+                current,
+                previous,
+                node_id: node,
+            });
+        }
+        if zone.state != DnsZoneState::Ready
+            || zone.serial != expected_serial
+            || zone.serial == u32::MAX
+        {
+            return Err(dns_binding_conflict());
+        }
+        let previous = DnsZoneWithRecords {
+            zone: zone.clone(),
+            records: load_zone_records(&tx, zone_id)?,
+        };
+        let mut current_zone = zone;
+        let request_id = bump_zone_for_apply(&tx, &mut current_zone, now)?;
+        tx.execute(
+            "DELETE FROM dns_records WHERE zone_id=?1",
+            [zone_id.to_string()],
+        )?;
+        for record in records {
+            tx.execute(
+                "INSERT INTO dns_records (record_id,zone_id,tenant_id,name,record_type,value,ttl,priority,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+                rusqlite::params![Uuid::new_v4().to_string(), zone_id.to_string(), tenant.to_string(),
+                    record.name, record.record_type, record.value, record.ttl, record.priority.map(i64::from), now],
+            )?;
+        }
+        let current_records = load_zone_records(&tx, zone_id)?;
+        let snapshot = DnsZoneWithRecords {
+            zone: current_zone.clone(),
+            records: current_records.clone(),
+        };
+        insert_dns_operation(
+            &tx,
+            key,
+            fingerprint,
+            DnsOperation::ZoneApply,
+            zone_id,
+            request_id,
+            &snapshot,
+        )?;
+        tx.execute(
+            "INSERT INTO dns_bound_write_snapshots(request_id,previous_json) VALUES (?1,?2)",
+            rusqlite::params![request_id.to_string(), serde_json::to_string(&previous)?],
+        )?;
+        tx.commit()?;
+        Ok(BoundDnsApplyReservation {
+            current: DnsOperationReservation {
+                zone: current_zone,
+                records: current_records,
+                request_id,
+                job_id: None,
+                idempotent_replay: false,
+            },
+            previous,
+            node_id: node,
+        })
     }
 
     pub fn reserve_dns_zone_create(
@@ -1181,6 +1285,74 @@ mod binding_tests {
         assert!(!store
             .dns_bound_node_is_eligible(zone, tenant, node)
             .unwrap());
+    }
+
+    #[test]
+    fn bound_apply_fences_tenant_serial_and_replays_original_snapshot() {
+        let mut store = ControlStore::new_in_memory().unwrap();
+        let tenant = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let node = store
+            .register_node(Uuid::new_v4(), "owned", "hash", "now")
+            .unwrap();
+        assert!(store.assign_unowned_node_tenant(node, tenant).unwrap());
+        let created = store
+            .reserve_dns_zone_create("create", "create", tenant, "example.test", 300, "now")
+            .unwrap();
+        let zone = created.zone.id;
+        store
+            .complete_dns_operation(
+                created.request_id,
+                DnsOperation::ZoneApply,
+                true,
+                None,
+                "now",
+            )
+            .unwrap();
+        store
+            .conn
+            .execute_batch("CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            .unwrap();
+        let job = Uuid::new_v4();
+        store
+            .conn
+            .execute(
+                "INSERT INTO jobs VALUES (?1, 'succeeded')",
+                [job.to_string()],
+            )
+            .unwrap();
+        store.set_dns_operation_job_id("create", job).unwrap();
+        store.bind_dns_zone_node(zone, tenant, node).unwrap();
+        let records = [DnsRecordMutation {
+            name: "www",
+            record_type: "A",
+            value: "192.0.2.20",
+            ttl: 300,
+            priority: None,
+        }];
+        assert!(store
+            .reserve_bound_dns_apply("bad", "bad", zone, foreign, 1, &records, "now")
+            .is_err());
+        let first = store
+            .reserve_bound_dns_apply("apply", "fp", zone, tenant, 1, &records, "now")
+            .unwrap();
+        assert_eq!(first.node_id, node);
+        assert_eq!(first.previous.zone.serial, 1);
+        assert!(first.previous.records.is_empty());
+        assert_eq!(first.current.zone.serial, 2);
+        assert_eq!(first.current.records.len(), 1);
+        let replay = store
+            .reserve_bound_dns_apply("apply", "fp", zone, tenant, 1, &records, "now")
+            .unwrap();
+        assert!(replay.current.idempotent_replay);
+        assert_eq!(replay.current.request_id, first.current.request_id);
+        assert_eq!(replay.previous.zone.serial, 1);
+        assert!(store
+            .reserve_bound_dns_apply("apply", "different", zone, tenant, 1, &records, "now")
+            .is_err());
+        assert!(store
+            .reserve_bound_dns_apply("stale", "stale", zone, tenant, 1, &records, "now")
+            .is_err());
     }
 
     #[test]
