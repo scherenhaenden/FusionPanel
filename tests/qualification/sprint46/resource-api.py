@@ -97,6 +97,38 @@ def main():
                f"password={os.environ['FP_S46_SERVICE_PASSWORD']} dbname=fp")
         base_env = dict(os.environ, FUSIONPANEL_ADMIN_TOKEN=token,
                         FUSIONPANEL_DATABASE_URL=str(db))
+        plugin_fixture = None
+        if os.environ.get("FP_S46_PLUGIN_TEST") == "1":
+            import runpy
+            import base64
+            import hashlib
+            fixture = runpy.run_path(str(Path(__file__).resolve().parents[1] / "sprint49/live-plugin.py"))
+            key = root / "plugin.key"
+            openssl("genpkey", "-algorithm", "ED25519", "-out", str(key))
+            public = subprocess.check_output(
+                ["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"]
+            )[-32:].hex()
+            policy = {"fixture": {"public_key_hex": public, "hooks": ["on_site_create"],
+                                  "ui_slots": ["dashboard"]}}
+            base_env.update(FUSIONPANEL_PLUGIN_TRUSTED_KEYS=json.dumps(policy),
+                            FUSIONPANEL_EXTERNAL_HOSTS="raw.githubusercontent.com")
+            def plugin_fixture():
+                wasm = fixture["sample_wasm"]()
+                ident = str(uuid.uuid4())
+                manifest = {
+                    "id": ident, "name": "PG fixture", "version": "1", "key_id": "fixture",
+                    "hooks": ["on_site_create"],
+                    "runtime": {"kind": "wasm", "sha256": hashlib.sha256(wasm).hexdigest()},
+                    "ui": [{"slot": "dashboard", "label": "Fixture"}],
+                }
+                payload = root / "manifest.json"
+                payload.write_bytes(json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode())
+                signature = subprocess.check_output([
+                    "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(payload)
+                ], stderr=subprocess.DEVNULL)
+                return ident, {"manifest": manifest, "signature_hex": signature.hex(),
+                               "wasm_base64": base64.b64encode(wasm).decode()}
+
         for key in ("FUSIONPANEL_POSTGRES_DSN", "FUSIONPANEL_POSTGRES_SOURCE_ID", "FUSIONPANEL_POSTGRES_CA_DER"):
             base_env.pop(key, None)
 
@@ -109,10 +141,10 @@ def main():
                     proc.kill()
                     proc.wait()
 
-        def request(port, path, body=None, tenant_id=tenant):
+        def request(port, path, body=None, tenant_id=tenant, method=None):
             req = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
                 data=None if body is None else json.dumps(body).encode(),
-                method="GET" if body is None else ("PUT" if "expected_revision" in body else "POST"),
+                method=method or ("GET" if body is None else ("PUT" if "expected_revision" in body else "POST")),
                 headers={"Authorization": "Bearer " + token, "X-FusionPanel-Tenant-ID": tenant_id,
                          "Content-Type": "application/json"})
             try:
@@ -171,6 +203,47 @@ def main():
             old_leader = wait_leader(first)
             _, second = start(pg_env)
             assert wait_leader(second)["owner"] == old_leader["owner"]
+            if plugin_fixture:
+                import datetime
+                plugin_id, bundle = plugin_fixture()
+                assert request(first, "/v1/plugins", bundle)[0] == 200
+                assert request(second, "/v1/plugins")[1]["plugins"][0]["id"] == plugin_id
+                assert request(second, "/v1/plugins", tenant_id=other)[1]["plugins"] == []
+                assert request(second, "/v1/plugins/" + plugin_id + "/invoke", {
+                    "hook": "on_site_create", "delivery_id": str(uuid.uuid4()), "event": {"test": True}
+                })[0] == 200
+                extensions = request(second, "/v1/plugin-extensions?slot=dashboard")[1]["extensions"]
+                assert any(item["plugin_id"] == plugin_id for item in extensions)
+                assert request(second, "/v1/control/resources/" + plugin_id)[0] == 200
+                with sqlite3.connect(db, timeout=10) as conn:
+                    assert conn.execute("SELECT COUNT(*) FROM resources WHERE resource_id=?", (plugin_id,)).fetchone()[0] == 0
+                    conn.execute(
+                        "INSERT INTO plugin_events(id,tenant_id,hook,event_json,occurred_at) VALUES(?,?,?,?,?)",
+                        ("fixture:" + str(uuid.uuid4()), tenant, "on_site_create", '{"test":true}',
+                         datetime.datetime.now(datetime.timezone.utc).isoformat()),
+                    )
+                for _ in range(100):
+                    with sqlite3.connect(db, timeout=10) as conn:
+                        rows = conn.execute("SELECT status FROM plugin_deliveries WHERE plugin_id=?", (plugin_id,)).fetchall()
+                    if rows and rows[0][0] == "completed":
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise AssertionError("PostgreSQL plugin dispatch did not complete")
+                catalog_id = str(uuid.uuid4())
+                feed = {"kind": "github", "owner": "scherenhaenden", "repository": "FusionPanel",
+                        "commit": "44e1db5cffbcff24c52d96a8927d915e3242810d",
+                        "path": "tests/qualification/sprint49/catalog.json"}
+                status, catalog = request(first, "/v1/catalog/" + catalog_id + "/sync", {"feed": feed})
+                assert status == 200 and catalog["entries"][0]["id"] == "fixture-app"
+                status, refreshed = request(second, "/v1/catalog/" + catalog_id + "/sync",
+                                             {"feed": feed, "expected_revision": catalog["revision"]}, method="POST")
+                assert status == 200 and refreshed["revision"] == catalog["revision"] + 1
+                assert request(second, "/v1/control/resources/" + catalog_id)[1]["revision"] == refreshed["revision"]
+                with sqlite3.connect(db, timeout=10) as conn:
+                    assert conn.execute("SELECT COUNT(*) FROM resources WHERE resource_id=?", (catalog_id,)).fetchone()[0] == 0
+                print("PASS signed plugin, dispatch, tenant isolation and catalog updates on PostgreSQL")
+
             resource = str(uuid.uuid4())
             body = {"id": resource, "ownership_mode": "PlatformManaged", "desired_state": {"value": 1}}
             assert request(first, "/v1/control/resources", body)[0] == 200

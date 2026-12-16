@@ -1,17 +1,20 @@
 //! Administrator-managed signed plugins and external catalog synchronization.
 use super::{
     node_jobs,
+    resource_api::PostgresResources,
     websites::{require_website_permission, website_authorization_context},
     AppState, ErrorResponse,
 };
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
     Json, Router,
 };
 use chrono::{DateTime, Utc};
-use fusionpanel_control_store::{OwnershipMode, PluginDelivery, PluginEvent, StoreError};
+use fusionpanel_control_store::{
+    ControlResourceBackend, OwnershipMode, PluginDelivery, PluginEvent, ResourceRecord,
+};
 use fusionpanel_plugin_runtime::{
     self as runtime, CatalogFeed, Hook, Runtime, SignedPlugin, UiSlot,
 };
@@ -29,6 +32,94 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/plugin-extensions", get(extensions))
         .route("/v1/catalog/{id}/sync", post(sync))
 }
+// Resource reads and writes must follow the same activated backend as the
+// control API. The plugin outbox remains in its existing SQLite repository.
+async fn resource_list(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    tenant: Uuid,
+) -> Result<Vec<ResourceRecord>, ErrorResponse> {
+    match pg {
+        Some(pg) => {
+            pg.clone()
+                .run(move |s| s.list_tenant_resources(tenant))
+                .await
+        }
+        None => state
+            .control_store
+            .lock()
+            .await
+            .list_tenant_resources(tenant)
+            .map_err(|_| node_jobs::internal_error()),
+    }
+}
+
+async fn resource_get(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    tenant: Uuid,
+    id: Uuid,
+) -> Result<ResourceRecord, ErrorResponse> {
+    match pg {
+        Some(pg) => {
+            pg.clone()
+                .run(move |s| s.get_tenant_resource(tenant, id))
+                .await
+        }
+        None => state
+            .control_store
+            .lock()
+            .await
+            .get_tenant_resource(tenant, id)
+            .map_err(|_| bad()),
+    }
+}
+
+async fn resource_create(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    tenant: Uuid,
+    id: Uuid,
+    data: Value,
+) -> Result<(), ErrorResponse> {
+    match pg {
+        Some(pg) => {
+            pg.clone()
+                .run(move |s| s.create_resource(tenant, id, OwnershipMode::PlatformManaged, data))
+                .await
+        }
+        None => state
+            .control_store
+            .lock()
+            .await
+            .create_resource(tenant, id, OwnershipMode::PlatformManaged, data)
+            .map_err(|_| node_jobs::internal_error()),
+    }
+}
+
+async fn resource_update(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    tenant: Uuid,
+    id: Uuid,
+    revision: u64,
+    data: Value,
+) -> Result<u64, ErrorResponse> {
+    match pg {
+        Some(pg) => {
+            pg.clone()
+                .run(move |s| s.update_tenant_desired_state(tenant, id, revision, data))
+                .await
+        }
+        None => state
+            .control_store
+            .lock()
+            .await
+            .update_tenant_desired_state(tenant, id, revision, data)
+            .map_err(|_| bad()),
+    }
+}
+
 fn bad() -> ErrorResponse {
     node_jobs::bad_request()
 }
@@ -84,6 +175,7 @@ fn hosts() -> BTreeSet<String> {
 async fn install(
     State(state): State<AppState>,
     headers: HeaderMap,
+    pg: Option<Extension<PostgresResources>>,
     Json(plugin): Json<SignedPlugin>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let tenant = tenant(&state, &headers).await?;
@@ -93,25 +185,23 @@ async fn install(
     let manifest = plugin.manifest.clone();
     let stored =
         json!({"kind":"signed_plugin", "bundle":plugin, "activated_at":Utc::now().to_rfc3339()});
-    state
-        .control_store
-        .lock()
-        .await
-        .create_resource(tenant, id, OwnershipMode::PlatformManaged, stored)
-        .map_err(|_| node_jobs::internal_error())?;
+    resource_create(
+        &state,
+        pg.as_ref().map(|Extension(p)| p),
+        tenant,
+        id,
+        stored,
+    )
+    .await?;
     Ok(Json(json!({"plugin":manifest, "state":"installed"})))
 }
 async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    pg: Option<Extension<PostgresResources>>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let tenant = tenant(&state, &headers).await?;
-    let records = state
-        .control_store
-        .lock()
-        .await
-        .list_tenant_resources(tenant)
-        .map_err(|_| node_jobs::internal_error())?;
+    let records = resource_list(&state, pg.as_ref().map(|Extension(p)| p), tenant).await?;
     let plugins: Vec<_> = records
         .iter()
         .filter(|r| r.desired_state["kind"] == "signed_plugin")
@@ -131,6 +221,7 @@ struct ExtensionQuery {
 async fn extensions(
     State(state): State<AppState>,
     headers: HeaderMap,
+    pg: Option<Extension<PostgresResources>>,
     Query(query): Query<ExtensionQuery>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
@@ -149,12 +240,12 @@ async fn extensions(
         }
         _ => return Err(bad()),
     }
-    let records = state
-        .control_store
-        .lock()
-        .await
-        .list_tenant_resources(context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?;
+    let records = resource_list(
+        &state,
+        pg.as_ref().map(|Extension(p)| p),
+        context.tenant_id.to_uuid(),
+    )
+    .await?;
     let mut result = Vec::new();
     for record in records {
         if result.len() >= 100 {
@@ -194,6 +285,7 @@ async fn invoke(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    pg: Option<Extension<PostgresResources>>,
     Json(req): Json<Invoke>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let tenant = tenant(&state, &headers).await?;
@@ -201,28 +293,30 @@ async fn invoke(
         return Err(bad());
     }
     let event = json!({"tenant_id":tenant,"data":req.event,"delivery_id":req.delivery_id});
-    execute_plugin(&state, tenant, id, req.hook, req.delivery_id, event).await?;
+    execute_plugin(
+        &state,
+        pg.as_ref().map(|Extension(p)| p),
+        tenant,
+        id,
+        req.hook,
+        req.delivery_id,
+        event,
+    )
+    .await?;
     Ok(Json(
         json!({"plugin_id":id,"delivery_id":req.delivery_id,"state":"completed"}),
     ))
 }
 async fn execute_plugin(
     state: &AppState,
+    pg: Option<&PostgresResources>,
     tenant: Uuid,
     id: Uuid,
     hook: Hook,
     delivery_id: Uuid,
     event: Value,
 ) -> Result<(), ErrorResponse> {
-    let resource = state
-        .control_store
-        .lock()
-        .await
-        .get_tenant_resource(tenant, id)
-        .map_err(|e| match e {
-            StoreError::NotFound(_) => bad(),
-            _ => node_jobs::internal_error(),
-        })?;
+    let resource = resource_get(state, pg, tenant, id).await?;
     if resource.desired_state["kind"] != "signed_plugin" {
         return Err(bad());
     }
@@ -275,6 +369,7 @@ async fn sync(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    pg: Option<Extension<PostgresResources>>,
     Json(req): Json<SyncRequest>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let tenant = tenant(&state, &headers).await?;
@@ -285,20 +380,22 @@ async fn sync(
         .await
         .map_err(|_| bad())?;
     let data = json!({"kind":"external_catalog", "feed":req.feed, "entries":entries});
-    let mut store = state.control_store.lock().await;
+    let pg = pg.as_ref().map(|Extension(p)| p);
     let revision = match req.expected_revision {
         Some(revision) => {
-            let old = store.get_tenant_resource(tenant, id).map_err(|_| bad())?;
+            let old = resource_get(&state, pg, tenant, id)
+                .await
+                .map_err(|_| bad())?;
             if old.desired_state["kind"] != "external_catalog" {
                 return Err(bad());
             }
-            store
-                .update_tenant_desired_state(tenant, id, revision, data.clone())
+            resource_update(&state, pg, tenant, id, revision, data.clone())
+                .await
                 .map_err(|_| bad())?
         }
         None => {
-            store
-                .create_resource(tenant, id, OwnershipMode::PlatformManaged, data.clone())
+            resource_create(&state, pg, tenant, id, data.clone())
+                .await
                 .map_err(|_| bad())?;
             1
         }
@@ -407,7 +504,11 @@ async fn recover_job(state: &AppState, job: &fusionpanel_jobs::Job) -> Result<()
         })
         .map_err(|_| ())
 }
-async fn tick(state: &AppState, cursor: &mut i64) -> Result<(), ()> {
+async fn tick(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    cursor: &mut i64,
+) -> Result<(), ()> {
     // Revisit old row IDs on each pass because queued jobs can finish out of
     // order. Event IDs make recovery idempotent across restarts and replicas.
     let jobs = state
@@ -433,10 +534,10 @@ async fn tick(state: &AppState, cursor: &mut i64) -> Result<(), ()> {
         let Some(hook) = parse_hook(&event.hook) else {
             continue;
         };
-        let mut store = state.control_store.lock().await;
-        let records = store
-            .list_tenant_resources(event.tenant_id)
+        let records = resource_list(state, pg, event.tenant_id)
+            .await
             .map_err(|_| ())?;
+        let mut store = state.control_store.lock().await;
         let deliveries: Vec<_> = records
             .iter()
             .filter(|r| active_at(r, &event.occurred_at, hook))
@@ -459,7 +560,7 @@ async fn tick(state: &AppState, cursor: &mut i64) -> Result<(), ()> {
         let Some(delivery) = delivery else {
             break;
         };
-        let success = deliver(state, &delivery).await.is_ok();
+        let success = deliver(state, pg, &delivery).await.is_ok();
         state
             .control_store
             .lock()
@@ -469,16 +570,20 @@ async fn tick(state: &AppState, cursor: &mut i64) -> Result<(), ()> {
     }
     Ok(())
 }
-async fn deliver(state: &AppState, d: &PluginDelivery) -> Result<(), ErrorResponse> {
+async fn deliver(
+    state: &AppState,
+    pg: Option<&PostgresResources>,
+    d: &PluginDelivery,
+) -> Result<(), ErrorResponse> {
     let hook = parse_hook(&d.hook).ok_or_else(bad)?;
     let event = json!({"tenant_id":d.tenant_id,"data":d.event,"delivery_id":d.id});
-    execute_plugin(state, d.tenant_id, d.plugin_id, hook, d.id, event).await
+    execute_plugin(state, pg, d.tenant_id, d.plugin_id, hook, d.id, event).await
 }
-pub(super) fn spawn_dispatcher(state: AppState) {
+pub(super) fn spawn_dispatcher(state: AppState, pg: Option<PostgresResources>) {
     tokio::spawn(async move {
         let mut cursor = 0;
         loop {
-            let _ = tick(&state, &mut cursor).await;
+            let _ = tick(&state, pg.as_ref(), &mut cursor).await;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     });
