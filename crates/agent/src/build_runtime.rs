@@ -31,6 +31,8 @@ struct Project {
     build_user: Option<String>,
     compose_file: Option<PathBuf>,
     preview_service: Option<String>,
+    #[serde(default)]
+    podman_preview: Option<crate::podman_host::PreviewSettings>,
 }
 fn protected_file(path: &Path) -> bool {
     path.is_absolute()
@@ -74,6 +76,31 @@ fn inventory() -> Result<Inventory, String> {
     {
         return Err("invalid inventory identities".into());
     }
+    // A Podman store and account must belong to one project only.
+    for p in inv
+        .projects
+        .iter()
+        .filter(|p| p.flavor.as_deref() == Some("podman-dockerfile"))
+    {
+        if p.builder.is_some()
+            || p.build_user.is_none()
+            || p.scratch.is_none()
+            || inv.projects.iter().any(|other| {
+                other.project_id != p.project_id
+                    && (other.build_user == p.build_user
+                        || other.scratch == p.scratch
+                        || other
+                            .podman_preview
+                            .as_ref()
+                            .zip(p.podman_preview.as_ref())
+                            .is_some_and(|(a, b)| a.host_port == b.host_port))
+            })
+        {
+            return Err(
+                "Podman requires a dedicated build account, scratch and preview port".into(),
+            );
+        }
+    }
     Ok(inv)
 }
 
@@ -87,6 +114,10 @@ pub struct HelperInput {
     flavor: String,
     builder: Option<String>,
     preview: Option<PreviewInput>,
+    #[serde(default)]
+    podman_preview: Option<crate::podman_host::PreviewSettings>,
+    #[serde(default)]
+    podman_preview_id: Option<Uuid>,
     #[serde(default)]
     cleanup: bool,
 }
@@ -273,6 +304,37 @@ async fn remove_preview(preview: &PreviewInput) -> Result<Value, String> {
 
 /// Entry point for the separately installed unprivileged build helper.
 pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
+    if input.flavor == "podman-dockerfile" {
+        if input.builder.is_some() || input.preview.is_some() {
+            return Err("invalid Podman helper configuration".into());
+        }
+        if input.cleanup {
+            return crate::podman_host::remove(
+                &input.scratch,
+                input.project_id,
+                input
+                    .podman_preview_id
+                    .ok_or("missing Podman preview identity")?,
+            )
+            .await;
+        }
+        let preview = match (input.podman_preview.as_ref(), input.podman_preview_id) {
+            (Some(settings), Some(id)) => Some((settings, id)),
+            (_, None) => None,
+            _ => return Err("Podman preview not configured".into()),
+        };
+        return crate::podman_host::build(&crate::podman_host::Config {
+            project_id: input.project_id,
+            git_url: &input.git_url,
+            revision: &input.revision,
+            scratch: &input.scratch,
+            preview,
+        })
+        .await;
+    }
+    if input.podman_preview.is_some() || input.podman_preview_id.is_some() {
+        return Err("unexpected Podman helper configuration".into());
+    }
     if input.cleanup {
         let preview = input
             .preview
@@ -341,7 +403,15 @@ async fn build_as_user(
     if !protected_file(helper) {
         return Err("trusted build helper not installed".into());
     }
-    let preview = if let Some(preview_id) = preview {
+    let flavor = project.flavor.ok_or("build flavor not configured")?;
+    let podman_preview_id = if flavor == "podman-dockerfile" {
+        preview
+    } else {
+        None
+    };
+    let preview = if flavor == "podman-dockerfile" {
+        None
+    } else if let Some(preview_id) = preview {
         Some(PreviewInput {
             compose_file: project
                 .compose_file
@@ -359,9 +429,19 @@ async fn build_as_user(
         git_url: project.git_url.ok_or("Git URL not configured")?,
         revision,
         scratch: project.scratch.ok_or("scratch not configured")?,
-        flavor: project.flavor.ok_or("build flavor not configured")?,
+        flavor,
         builder: project.builder,
         preview,
+        podman_preview: if podman_preview_id.is_some() {
+            Some(
+                project
+                    .podman_preview
+                    .ok_or("Podman preview not configured")?,
+            )
+        } else {
+            None
+        },
+        podman_preview_id,
         cleanup,
     };
     let encoded = serde_json::to_vec(&input).map_err(|_| "invalid helper input")?;
@@ -401,6 +481,9 @@ async fn build_as_user(
             return Err("build helper failed".into());
         }
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid build result")?;
+        if cleanup && value["preview_removed"] == true {
+            return Ok(value);
+        }
         if !value["image_id"].as_str().is_some_and(|s| {
             s.starts_with("sha256:")
                 && s.len() == 71
@@ -442,6 +525,20 @@ pub async fn dispatch(node: Uuid, payload: BuildHostPayload) -> Result<Value, St
         .into_iter()
         .find(|p| p.tenant_id == payload.tenant_id && p.project_id == payload.project_id)
         .ok_or("project not found in inventory")?;
+    if matches!(
+        &payload.action,
+        BuildHostAction::Build { .. } | BuildHostAction::BuildPreview { .. }
+    ) {
+        let flavor = project
+            .flavor
+            .as_deref()
+            .ok_or("build flavor not configured")?;
+        match payload.build_system.as_deref() {
+            Some(requested) if requested == flavor => {}
+            None if matches!(flavor, "nixpacks" | "buildpacks") => {}
+            _ => return Err("build system does not match protected inventory".into()),
+        }
+    }
     match payload.action {
         BuildHostAction::Build { revision } => build_as_user(project, revision, None, false).await,
         BuildHostAction::BuildPreview {

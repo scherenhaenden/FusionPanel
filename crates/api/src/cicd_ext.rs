@@ -296,7 +296,9 @@ async fn create_target(
         ));
     }
     if !is_supported_build_system(&build_system) {
-        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+        return Err(bad_request(
+            "build_system must be nixpacks, buildpacks or podman-dockerfile",
+        ));
     }
     if !is_supported_build_language(&language) {
         return Err(bad_request(
@@ -496,7 +498,9 @@ async fn trigger_build(
         .unwrap_or_else(|| target.branch.clone());
 
     if !is_supported_build_system(&build_system) {
-        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+        return Err(bad_request(
+            "build_system must be nixpacks, buildpacks or podman-dockerfile",
+        ));
     }
     if !is_supported_build_language(&language) {
         return Err(bad_request(
@@ -504,6 +508,11 @@ async fn trigger_build(
         ));
     }
 
+    if build_system == "podman-dockerfile" {
+        return Err(bad_request(
+            "Use the host build endpoint or signed webhook for Podman builds",
+        ));
+    }
     let outcome = simulate_build_execution(
         &target.name,
         &build_system,

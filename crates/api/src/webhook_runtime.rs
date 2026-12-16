@@ -189,6 +189,7 @@ pub(super) async fn enqueue(
         tenant_id: tenant,
         project_id: target.id,
         node_id: intent.node_id,
+        build_system: Some(target.build_system.clone()),
         action,
     };
     let request = Request {
@@ -262,6 +263,7 @@ pub(super) async fn enqueue_cleanup(
             tenant_id: tenant,
             project_id: intent.target_id,
             node_id: intent.node_id,
+            build_system: None,
             action: BuildHostAction::PreviewDown {
                 preview_id: preview,
             },
