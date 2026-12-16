@@ -64,7 +64,7 @@ jobs:
           docker run --detach --tty --name "$name" --privileged --cgroupns=private \
             --cpus=2 --memory=2g --pids-limit=512 \
             --tmpfs /run --tmpfs /run/lock \
-            "$name"
+            --volume /sys/kernel/security:/sys/kernel/security:rw "$name"
           ready=0
           for i in $(seq 1 60); do
             if test "$(docker inspect --format '{{.State.Running}}' "$name")" != true; then
