@@ -684,7 +684,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         .bearer_auth(&admin_token)
         .json(&json!({
             "name": "Measured outage target",
-            "url": format!("http://127.0.0.1:{target1_port}/health"),
+            "url": format!("http://127.0.0.1:{target1_port}/"),
             "expected_status": 200,
             "interval_seconds": 30,
             "timeout_millis": 1000,
