@@ -4,9 +4,10 @@
 //! Nginx snippets must be included in the intended location by the operator.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct DedicatedInterface(String);
@@ -24,12 +25,35 @@ impl DedicatedInterface {
 }
 
 fn run(program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new(program).args(args).output()
-        .map_err(|e| format!("{program}: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("{program} exited with {}", output.status));
+    // Use a file instead of a pipe so a verbose child cannot deadlock.
+    let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let stdout = output.try_clone().map_err(|e| e.to_string())?;
+    let mut child = Command::new(program).args(args)
+        .stdin(Stdio::null()).stdout(Stdio::from(stdout)).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("{program}: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => return Err(format!("{program} exited with {status}")),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} timed out"));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program}: {e}"));
+            }
+        }
     }
-    Ok(output.stdout)
+    output.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    output.take(1_048_577).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > 1_048_576 { return Err(format!("{program} output exceeds limit")); }
+    Ok(bytes)
 }
 
 fn root_kind(device: &DedicatedInterface) -> Result<(String, String), String> {
@@ -52,6 +76,23 @@ pub struct EgressLimit {
     pub burst_bytes: u64,
 }
 
+fn verify_class(device: &DedicatedInterface, limit: EgressLimit) -> Result<(), String> {
+    let bytes = run("tc", &["-j", "class", "show", "dev", &device.0])?;
+    let classes: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("invalid tc class output: {e}"))?;
+    let classes = classes.as_array().ok_or("invalid tc class list")?;
+    let class = classes.iter().find(|c| c["kind"] == "htb" && c["handle"] == "7f00:1")
+        .ok_or("managed HTB class missing")?;
+    // iproute2 reports HTB rates in bytes per second in JSON.
+    let rate = class["options"]["rate"].as_u64().ok_or("HTB rate unavailable")?;
+    let ceil = class["options"]["ceil"].as_u64().ok_or("HTB ceiling unavailable")?;
+    let expected = limit.rate_bps / 8;
+    if rate.abs_diff(expected) > 1 || ceil.abs_diff(expected) > 1 {
+        return Err("managed HTB rate differs from requested rate".into());
+    }
+    Ok(())
+}
+
 /// Apply an egress HTB limit. A previous managed limit is required to recover
 /// an existing managed qdisc. Foreign root qdiscs are never replaced.
 pub fn apply_egress(device: &DedicatedInterface, limit: EgressLimit,
@@ -68,16 +109,23 @@ pub fn apply_egress(device: &DedicatedInterface, limit: EgressLimit,
     {
         return Err("refusing to replace an unknown root qdisc".into());
     }
+    if let Some(previous) = previous_managed {
+        verify_class(device, previous)?;
+    }
     let install = |limit: EgressLimit| -> Result<(), String> {
         let rate = format!("{}bit", limit.rate_bps);
         let burst = limit.burst_bytes.to_string();
-        run("tc", &["qdisc", "replace", "dev", &device.0, "root",
-            "handle", "7f00:", "htb", "default", "1"])?;
         run("tc", &["class", "replace", "dev", &device.0, "parent", "7f00:",
             "classid", "7f00:1", "htb", "rate", &rate, "ceil", &rate,
             "burst", &burst])?;
-        Ok(())
+        verify_class(device, limit)
+
     };
+    if !managed {
+        // A failure here leaves the original root untouched.
+        run("tc", &["qdisc", "replace", "dev", &device.0, "root",
+            "handle", "7f00:", "htb", "default", "1"])?;
+    }
     if let Err(error) = install(limit) {
         let recovery = match previous_managed {
             Some(limit) => install(limit),
