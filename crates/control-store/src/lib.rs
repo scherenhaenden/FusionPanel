@@ -1091,6 +1091,9 @@ impl ControlStore {
 
         tx.execute_batch(
             r#"
+            CREATE TABLE IF NOT EXISTS dns_zone_node_bindings (
+                zone_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, node_id TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS plugin_events (
                 id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, hook TEXT NOT NULL,
                 event_json TEXT NOT NULL, occurred_at TEXT NOT NULL, expanded INTEGER NOT NULL DEFAULT 0
@@ -1320,8 +1323,20 @@ impl ControlStore {
         tenant_id: Option<Uuid>,
     ) -> Result<bool, StoreError> {
         let changed = self.conn.execute(
-            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2",
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2
+             AND NOT EXISTS (SELECT 1 FROM dns_zone_node_bindings WHERE node_id = ?2
+                             AND tenant_id IS NOT ?1)",
             params![tenant_id.map(|t| t.to_string()), node_id.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Assign an unowned node once. A tenant cannot take over an existing node.
+    pub fn assign_unowned_node_tenant(&self, node: Uuid, tenant: Uuid) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2 AND revoked = 0
+             AND (tenant_id IS NULL OR tenant_id = ?1)",
+            rusqlite::params![tenant.to_string(), node.to_string()],
         )?;
         Ok(changed == 1)
     }

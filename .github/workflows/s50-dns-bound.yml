@@ -1,0 +1,72 @@
+name: Sprint 50 bound DNS API and agent
+on:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'crates/api/src/dns.rs'
+      - 'crates/api/src/node_jobs.rs'
+      - 'crates/control-store/src/dns.rs'
+      - 'crates/control-store/src/lib.rs'
+      - 'tests/qualification/s50-dns-bound/**'
+      - '.github/workflows/s50-dns-bound.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s50-dns-bound-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  bound:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s50-dns-bound')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: /tmp/s50-bound-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Extract BIND without installing services
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10485760
+          mkdir -m 700 "$RUNNER_TEMP/s50-bound-bind"
+          cd "$RUNNER_TEMP/s50-bound-bind"
+          packages=(bind9 bind9-libs bind9-dnsutils)
+          for package in libfstrm0 liblmdb0 libmaxminddb0 libprotobuf-c1 liburcu8t64 libuv1t64 libjson-c5 libjemalloc2 libxml2; do
+            if apt-cache show "$package" >/dev/null 2>&1; then packages+=("$package"); fi
+          done
+          apt-get download "${packages[@]}"
+          mkdir extracted
+          for package in ./*.deb; do dpkg-deb -x "$package" extracted; done
+          libs=$(find "$PWD/extracted" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)
+          test -n "$libs"
+          for tool in "$PWD/extracted/usr/sbin/named" "$PWD/extracted/usr/bin/dig"; do
+            test -x "$tool"
+            missing=$(LD_LIBRARY_PATH="$libs" ldd "$tool" | grep 'not found' || true)
+            if test -n "$missing"; then echo "$missing"; exit 1; fi
+          done
+          echo "FP_BIND_ROOT=$PWD/extracted" >> "$GITHUB_ENV"
+          echo "FP_BIND_LIBS=$libs" >> "$GITHUB_ENV"
+      - name: Build and verify scoped Rust tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p fusionpanel-control-store --lib dns::binding_tests:: -- --test-threads=1
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Exercise real API, two agents and BIND
+        run: |
+          timeout 8m python3 tests/qualification/s50-dns-bound/live.py             "$CARGO_TARGET_DIR/debug/fusionpanel-api" "$CARGO_TARGET_DIR/debug/fusionpanel-agent"
+      - name: Remove task-owned artifacts
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/s50-bound-bind" "$CARGO_TARGET_DIR"
+          df -h "$RUNNER_TEMP"

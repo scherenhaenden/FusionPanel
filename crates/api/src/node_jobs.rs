@@ -35,6 +35,12 @@ struct RegisterNodeRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AssignNodeTenantRequest {
+    tenant_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetNodeEligibilityRequest {
     eligible: bool,
     #[serde(default)]
@@ -110,6 +116,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/nodes/{id}/signed-heartbeat",
             post(signed_heartbeat_node),
         )
+        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
@@ -283,6 +290,45 @@ async fn list_nodes(
         })
         .collect::<Vec<_>>();
     Ok(Json(json!({ "nodes": nodes })))
+}
+
+async fn assign_node_tenant(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<AssignNodeTenantRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if !authorized_admin(&state, &headers) {
+        return Err(unauthorized());
+    }
+    let node = parse_uuid(&id)?;
+    if body.tenant_id.is_nil() {
+        return Err(bad_request());
+    }
+    let store = state.control_store.lock().await;
+    if !store
+        .tenant_exists(body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Tenant not found",
+            },
+        });
+    }
+    if !store
+        .assign_unowned_node_tenant(node, body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Node is unavailable or already assigned",
+            },
+        });
+    }
+    Ok(Json(json!({"node_id": node, "tenant_id": body.tenant_id})))
 }
 
 async fn revoke_node(
