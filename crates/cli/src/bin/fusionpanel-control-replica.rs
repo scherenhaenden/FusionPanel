@@ -37,6 +37,11 @@ enum Action {
         #[arg(long)]
         confirm_cron_cutover: bool,
     },
+    /// Fence SQLite databases and activate the PostgreSQL database repository
+    ActivateDatabases {
+        #[arg(long)]
+        confirm_databases_cutover: bool,
+    },
     /// Fence SQLite nodes and activate the PostgreSQL node registry
     ActivateNodes {
         #[arg(long)]
@@ -55,6 +60,14 @@ fn run(args: Args) -> Result<(), &'static str> {
         }
     ) {
         return Err("explicit resource-only cutover confirmation required");
+    }
+    if matches!(
+        args.command,
+        Action::ActivateDatabases {
+            confirm_databases_cutover: false
+        }
+    ) {
+        return Err("explicit databases cutover confirmation required");
     }
     if matches!(
         args.command,
@@ -122,6 +135,12 @@ fn run(args: Args) -> Result<(), &'static str> {
                 "cron activation failed; inspect the SQLite fence and PostgreSQL state"
             })?;
             println!("source={} cron activated; configure all API instances before resuming cron operations", source.source_id());
+        }
+        Action::ActivateDatabases { .. } => {
+            source.activate_databases(&mut target).map_err(|_| {
+                "database activation failed; inspect the SQLite fence and PostgreSQL state"
+            })?;
+            println!("source={} databases activated; configure all API instances before resuming database operations", source.source_id());
         }
         Action::ActivateNodes { .. } => {
             source.activate_nodes(&mut target).map_err(|_| {
