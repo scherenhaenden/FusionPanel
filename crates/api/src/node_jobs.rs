@@ -34,6 +34,12 @@ struct RegisterNodeRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AssignNodeTenantRequest {
+    tenant_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetNodeEligibilityRequest {
     eligible: bool,
     #[serde(default)]
@@ -105,6 +111,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes", get(list_nodes))
         .route("/v1/nodes/register", post(register_node))
         .route("/v1/nodes/{id}/heartbeat", post(heartbeat_node))
+        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
@@ -283,6 +290,38 @@ async fn set_node_eligibility(
     })))
 }
 
+async fn assign_node_tenant(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    Json(body): Json<AssignNodeTenantRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    require_global_observability_admin(&state, &headers).await?;
+    let node = parse_uuid(&raw)?;
+    if node.is_nil() || body.tenant_id.is_nil() {
+        return Err(bad_request());
+    }
+    let store = state.control_store.lock().await;
+    if !store
+        .tenant_exists(body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(bad_request());
+    }
+    if !store
+        .assign_unowned_node_tenant(node, body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Node cannot be assigned",
+            },
+        });
+    }
+    Ok(Json(json!({"node_id":node,"tenant_id":body.tenant_id})))
+}
+
 async fn enqueue_job(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -293,7 +332,11 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
-        "transfer.stage" | "transfer.recover"
+        "transfer.stage"
+            | "transfer.recover"
+            | "transfer.relay.export"
+            | "transfer.relay.import"
+            | "transfer.relay.recover"
     ) {
         return Err(ErrorResponse {
             error: ErrorDetail {

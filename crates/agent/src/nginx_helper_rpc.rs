@@ -489,6 +489,9 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::SecretRotate(_)
         | Operation::TransferStage(_)
         | Operation::TransferRecover(_)
+        | Operation::TransferRelayExport(_)
+        | Operation::TransferRelayImport(_)
+        | Operation::TransferRelayRecover(_)
         | Operation::MigrationStage(_)
         | Operation::MigrationCutover(_)
         | Operation::MigrationRollback(_) => {

@@ -442,6 +442,7 @@ enum TypedOperation {
     SecurityPolicyRollback(Box<fusionpanel_agent_protocol::SecurityPolicyRollbackPayload>),
     SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
     TransferStage(fusionpanel_agent_protocol::TransferStagePayload, bool),
+    TransferRelay(fusionpanel_agent_protocol::TransferStagePayload, bool, bool),
     MigrationStage(Box<fusionpanel_agent_protocol::MigrationStagePayload>),
     MigrationCutover(Box<fusionpanel_agent_protocol::MigrationCutoverPayload>),
     MigrationRollback(Box<fusionpanel_agent_protocol::MigrationRollbackPayload>),
@@ -1160,6 +1161,24 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::TransferRelay(payload, export, recovery)) => {
+                match Uuid::parse_str(&node.node_id) {
+                    Ok(node_id) => match crate::transfer_staging::relay::execute(
+                        &payload, node_id, export, recovery,
+                    )
+                    .await
+                    {
+                        Ok(staged) => OperationOutcome::success_with_result(
+                            format!("transfer relay verified sha256={}", staged.sha256),
+                            json!({"transfer_id":staged.transfer_id,"sha256":staged.sha256,"cutover":false}),
+                        ),
+                        Err(_) => OperationOutcome::failure(
+                            "Transfer relay failed; inspect protected inventory and journal",
+                        ),
+                    },
+                    Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+                }
+            }
             Ok(TypedOperation::TransferStage(payload, recovery)) => {
                 match Uuid::parse_str(&node.node_id) {
                     Ok(node_id) => match tokio::task::spawn_blocking(move || {
@@ -1468,6 +1487,15 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::SecretRotate(payload) => {
             Ok(TypedOperation::SecretRotate(Box::new(payload)))
         }
+        ProtocolOperation::TransferRelayExport(payload) => {
+            Ok(TypedOperation::TransferRelay(payload, true, false))
+        }
+        ProtocolOperation::TransferRelayImport(payload) => {
+            Ok(TypedOperation::TransferRelay(payload, false, false))
+        }
+        ProtocolOperation::TransferRelayRecover(payload) => {
+            Ok(TypedOperation::TransferRelay(payload, false, true))
+        }
         ProtocolOperation::TransferStage(payload) => {
             Ok(TypedOperation::TransferStage(payload, false))
         }
@@ -1590,6 +1618,7 @@ fn execute_operation(
         | TypedOperation::SecurityPolicyRollback(_)
         | TypedOperation::SecretRotate(_)
         | TypedOperation::TransferStage(_, _)
+        | TypedOperation::TransferRelay(_, _, _)
         | TypedOperation::MigrationStage(_)
         | TypedOperation::MigrationCutover(_)
         | TypedOperation::MigrationRollback(_) => {

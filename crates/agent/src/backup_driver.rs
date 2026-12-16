@@ -477,7 +477,7 @@ async fn download_archive(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn s3_request(
+pub(crate) async fn s3_request(
     method: Method,
     endpoint: &str,
     bucket: &str,
@@ -487,6 +487,34 @@ async fn s3_request(
     prefix: Option<&str>,
     archive_key: &str,
     body: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    s3_request_bounded(
+        method,
+        endpoint,
+        bucket,
+        region,
+        access_key,
+        secret_key,
+        prefix,
+        archive_key,
+        body,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn s3_request_bounded(
+    method: Method,
+    endpoint: &str,
+    bucket: &str,
+    region: &str,
+    access_key: &str,
+    secret_key: &str,
+    prefix: Option<&str>,
+    archive_key: &str,
+    body: Vec<u8>,
+    max_response: Option<usize>,
 ) -> Result<Vec<u8>, String> {
     let base = endpoint.trim_end_matches('/');
     let key = match prefix.map(str::trim).filter(|p| !p.is_empty()) {
@@ -517,6 +545,7 @@ async fn s3_request(
     )?;
 
     let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| format!("failed to build S3 HTTP client: {e}"))?;
@@ -530,20 +559,26 @@ async fn s3_request(
         req = req.body(body);
     }
 
-    let resp = req
+    let mut resp = req
         .send()
         .await
-        .map_err(|e| format!("S3 request failed: {e}"))?;
+        .map_err(|_| "S3 request failed".to_string())?;
     let status = resp.status();
-    let resp_bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("failed reading S3 response body: {e}"))?;
     if !status.is_success() {
-        let text = String::from_utf8_lossy(&resp_bytes);
-        return Err(format!("S3 returned HTTP {status}: {text}"));
+        return Err(format!("S3 returned HTTP {status}"));
     }
-    Ok(resp_bytes.to_vec())
+    let limit = max_response.unwrap_or(usize::MAX);
+    if resp.content_length().is_some_and(|len| len > limit as u64) {
+        return Err("S3 response exceeds limit".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| "S3 response read failed")? {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
+            return Err("S3 response exceeds limit".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 #[allow(clippy::too_many_arguments)]

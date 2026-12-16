@@ -1255,6 +1255,15 @@ impl ControlStore {
         }
     }
 
+    /// Bind an unowned node once. A revoked or differently owned node cannot be reassigned.
+    pub fn assign_unowned_node_tenant(&self, node: Uuid, tenant: Uuid) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2 AND revoked = 0 AND (tenant_id IS NULL OR tenant_id = ?1)",
+            params![tenant.to_string(), node.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
     pub fn set_node_tenant(
         &mut self,
         node_id: Uuid,

@@ -1,0 +1,68 @@
+name: Sprint 49 authenticated S3 transfer relay
+on:
+  pull_request:
+    branches: [sprint-49]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s49-relay-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  relay:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s49-transfer-transport')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s49-relay-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check resources and start disposable MinIO
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          export MINIO_ROOT_USER=fpfixture MINIO_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          name="fp-s49-relay-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker run -d --name "$name" --label "fp.s49.relay=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --memory=512m --cpus=1 --security-opt=no-new-privileges -p 127.0.0.1::9000 \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD ghcr.io/coollabsio/minio@sha256:4f75fd76598afa23919555d1363e1fb13c632d9bcd4ce8edcf21d3cca2ed0579 server /data >/dev/null
+          port=$(docker port "$name" 9000/tcp | awk -F: '{print $NF}')
+          [[ "$port" =~ ^[0-9]+$ ]]
+          echo "FP_S49_RELAY_ENDPOINT=http://127.0.0.1:$port" >> "$GITHUB_ENV"
+          echo "FP_S49_RELAY_ACCESS=$MINIO_ROOT_USER" >> "$GITHUB_ENV"
+          echo "::add-mask::$MINIO_ROOT_PASSWORD"
+          echo "FP_S49_RELAY_SECRET=$MINIO_ROOT_PASSWORD" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 40); do
+            if curl -fsS "http://127.0.0.1:$port/minio/health/ready" >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Qualify real relay and API authorization
+        run: |
+          set -euo pipefail
+          python3 tests/qualification/s49-relay/bucket.py
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path crates/agent/Cargo.toml --all -- --check
+          cargo test --locked --manifest-path crates/agent/Cargo.toml --lib transfer_staging::relay::tests -- --include-ignored --test-threads=1
+          cargo test --locked -p fusionpanel-api relay_requires_owned_nodes_and_matching_completed_export -- --test-threads=1
+      - name: Remove only this run's resources
+        if: always()
+        run: |
+          set -euo pipefail
+          name="fp-s49-relay-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          owner=$(docker inspect -f '{{ index .Config.Labels "fp.s49.relay" }}' "$name" 2>/dev/null || true)
+          if [[ "$owner" = "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then docker rm -f -v "$name"; fi
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s49-relay-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
