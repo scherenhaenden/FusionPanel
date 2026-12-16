@@ -197,6 +197,32 @@ async fn get_compose_stack(
     Ok(Json(json!({ "stack": stack })))
 }
 
+// A stored Compose definition does not establish a running workload. Until
+// an authenticated agent operation reports the real runtime result, leave
+// the recorded state unchanged.
+async fn compose_runtime_unavailable(
+    state: &AppState,
+    stack_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<Json<Value>, ContainerError> {
+    let store = state.control_store.lock().await;
+    store
+        .get_compose_stack_for_tenant(stack_id, tenant_id)
+        .map_err(map_store_error)?
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
+    Err(json_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "compose_runtime_unavailable",
+        "Compose runtime operations require an agent integration",
+    ))
+}
+
 async fn deploy_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -208,14 +234,7 @@ async fn deploy_compose_stack(
     require_website_permission(&context, Permission::SiteUpdate, None)
         .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
-    let tenant_id = context.tenant_id.to_uuid();
-    let now = Utc::now().to_rfc3339();
-
-    let mut store = state.control_store.lock().await;
-    let stack = store
-        .transition_compose_stack_state(stack_id, tenant_id, "running", &now)
-        .map_err(map_store_error)?;
-    Ok(Json(json!({ "stack": stack })))
+    compose_runtime_unavailable(&state, stack_id, context.tenant_id.to_uuid()).await
 }
 
 async fn stop_compose_stack(
@@ -229,14 +248,7 @@ async fn stop_compose_stack(
     require_website_permission(&context, Permission::SiteUpdate, None)
         .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
-    let tenant_id = context.tenant_id.to_uuid();
-    let now = Utc::now().to_rfc3339();
-
-    let mut store = state.control_store.lock().await;
-    let stack = store
-        .transition_compose_stack_state(stack_id, tenant_id, "stopped", &now)
-        .map_err(map_store_error)?;
-    Ok(Json(json!({ "stack": stack })))
+    compose_runtime_unavailable(&state, stack_id, context.tenant_id.to_uuid()).await
 }
 
 async fn delete_compose_stack(
@@ -725,7 +737,7 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
 
-        // 4. Create valid multi-service stack -> deploy -> stop -> delete
+        // 4. Store a definition without claiming a runtime deployment
         let valid_yaml = "services:\n  web:\n    image: nginx:1.27\n    ports:\n      - \"8080:80\"\n    volumes:\n      - web_data:/usr/share/nginx/html\n  db:\n    image: postgres:16\n    volumes:\n      - pg_data:/var/lib/postgresql/data\nvolumes:\n  web_data:\n  pg_data:\n";
         let (s, created) = call_json(
             &router,
@@ -752,8 +764,8 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(s, StatusCode::OK);
-        assert_eq!(deployed["stack"]["state"], "running");
+        assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(deployed["error"]["code"], "compose_runtime_unavailable");
 
         let (s, stopped) = call_json(
             &router,
@@ -763,8 +775,18 @@ mod tests {
             None,
         )
         .await;
+        assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(stopped["error"]["code"], "compose_runtime_unavailable");
+        let (s, unchanged) = call_json(
+            &router,
+            "GET",
+            &format!("/v1/containers/compose/stacks/{stack_id}"),
+            &admin,
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(stopped["stack"]["state"], "stopped");
+        assert_eq!(unchanged["stack"]["state"], "created");
 
         let (s, _) = call_json(
             &router,

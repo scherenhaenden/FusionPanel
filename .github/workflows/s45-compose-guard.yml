@@ -1,0 +1,32 @@
+name: Sprint 45 Compose runtime guard
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s45-compose-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  guard:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s45-compose-runtime-guard-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Verify authorized Compose definitions never claim runtime success
+        run: cargo test --locked -p fusionpanel-api --lib e2e_compose_stack_lifecycle_and_unsafe_yaml_rejection
