@@ -1,0 +1,24 @@
+name: Sprint 45 signed APT metadata checks
+on:
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/s45-apt-metadata.yml'
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s45-runtime'
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 10
+    steps:
+      - name: Install tools inside the job container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git bash dpkg-dev apt-utils gnupg gpgv
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed fixture metadata and tamper rejection
+        run: bash packaging/tests/test_signed_apt_repo.sh
