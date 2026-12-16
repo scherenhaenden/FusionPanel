@@ -54,11 +54,10 @@ PYDIAG
 fi
 [[ "$rootless" == true ]] || { echo 'BLOCKED: Podman is not rootless'; exit 2; }
 echo 'Podman reports rootless=true'
-for tool in rootlesskit slirp4netns; do
-  if ! command -v "$tool" >/dev/null; then
-    echo "BLOCKED: K3s rootless prerequisite unavailable: $tool"; exit 2
-  fi
-done
+# Use only the runner's existing network helper. Do not install host packages.
+if ! command -v slirp4netns >/dev/null; then
+  echo 'BLOCKED: K3s rootless prerequisite unavailable: slirp4netns'; exit 2
+fi
 if ! timeout 20 systemd-run --user --scope --quiet --property=Delegate=yes \
     /bin/sh -c 'p=$(sed -n "s/^0:://p" /proc/self/cgroup); test -n "$p" && test -w "/sys/fs/cgroup$p/cgroup.subtree_control" && test -s "/sys/fs/cgroup$p/cgroup.controllers"' \
     >"$scratch/delegate.log" 2>&1; then
@@ -66,6 +65,33 @@ if ! timeout 20 systemd-run --user --scope --quiet --property=Delegate=yes \
   exit 2
 fi
 echo 'Delegated user scope available'
+if ! command -v rootlesskit >/dev/null; then
+  mkdir -p "$scratch/bin"
+  rootless_release=https://github.com/rootless-containers/rootlesskit/releases/download/v2.3.4
+  curl -fsSL --max-time 120 --max-filesize 30000000 \
+    "$rootless_release/rootlesskit-x86_64.tar.gz" -o "$scratch/rootlesskit.tar.gz"
+  # SHA256SUMS from the official v2.3.4 release, pinned in this fixture.
+  printf '%s  %s\n' 86639a7d1af2b37413cf98d390b4c38597b88d6ab48749985c0ea30b6fb9eed7 \
+    "$scratch/rootlesskit.tar.gz" | sha256sum --check --status
+  tar -xzf "$scratch/rootlesskit.tar.gz" -C "$scratch/bin" --no-same-owner --no-same-permissions rootlesskit
+  chmod 700 "$scratch/bin/rootlesskit"
+  export PATH="$scratch/bin:$PATH"
+  echo 'RootlessKit v2.3.4 downloaded to private scratch and checksum verified'
+fi
+# Check user/network namespace creation before downloading K3s. This creates
+# only transient namespaces and does not change host policy.
+if ! timeout --kill-after=5 25 rootlesskit --net=slirp4netns --disable-host-loopback \
+    /bin/true >"$scratch/rootlesskit.log" 2>&1; then
+  if grep -qiE 'apparmor|operation not permitted|permission denied' "$scratch/rootlesskit.log"; then
+    echo 'BLOCKED: RootlessKit user/network namespace denied by host policy or permissions'
+  elif grep -qiE 'newuidmap|newgidmap|uid.map|gid.map' "$scratch/rootlesskit.log"; then
+    echo 'BLOCKED: RootlessKit UID/GID mapping unavailable'
+  else
+    echo 'BLOCKED: RootlessKit slirp4netns namespace test failed or timed out'
+  fi
+  exit 2
+fi
+echo 'RootlessKit slirp4netns namespace test passed'
 base='https://github.com/k3s-io/k3s/releases/download/v1.32.0%2Bk3s1'
 curl -fsSL --max-time 180 --max-filesize 180000000 "$base/k3s" -o "$scratch/k3s"
 curl -fsSL --max-time 60 --max-filesize 65536 "$base/sha256sum-amd64.txt" -o "$scratch/checksums"

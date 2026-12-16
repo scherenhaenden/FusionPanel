@@ -1,8 +1,11 @@
 # Rootless K3s feasibility probe
 
 The hosted probe checks rootless Podman and a transient user systemd scope
-with cgroup v2 delegation. When prerequisites exist, it downloads the pinned
-K3s release and its published checksum to private scratch space, starts a
+with cgroup v2 delegation. If RootlessKit is absent, it downloads the official
+v2.3.4 x86_64 archive into private scratch and checks a pinned SHA-256 digest
+from the release's SHA256SUMS. The runner must already provide slirp4netns.
+A bounded RootlessKit namespace check precedes the K3s download. When
+prerequisites exist, it downloads the pinned K3s release and its published checksum to private scratch space, starts a
 single rootless K3s server within a resource-limited delegated scope, and
 requires a running workload, logs, scaling and deletion. It never uses sudo,
 privileged containers, package installation or host configuration changes.
