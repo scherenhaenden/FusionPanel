@@ -26,12 +26,25 @@ impl QuotaLimits {
 
 /// Runs a fixed executable without a shell. Injectable for boundary tests.
 pub trait QuotaCommand: Send + Sync {
+    fn read(&self, mount: &Path, uid: u32) -> Result<QuotaLimits, String>;
     fn set(&self, mount: &Path, uid: u32, limits: QuotaLimits) -> Result<(), String>;
 }
 
 pub struct SystemQuotaCommand;
 
 impl QuotaCommand for SystemQuotaCommand {
+    fn read(&self, mount: &Path, uid: u32) -> Result<QuotaLimits, String> {
+        let output = Command::new("/usr/sbin/repquota")
+            .env("LC_ALL", "C")
+            .args(["-n", "-v", "-u", "-O", "csv"])
+            .arg(mount)
+            .output()
+            .map_err(|e| format!("cannot run repquota: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("repquota failed with status {}", output.status));
+        }
+        parse_report(&String::from_utf8_lossy(&output.stdout), uid)
+    }
     fn set(&self, mount: &Path, uid: u32, limits: QuotaLimits) -> Result<(), String> {
         let output = Command::new("/usr/sbin/setquota")
             .args([
@@ -53,7 +66,7 @@ impl QuotaCommand for SystemQuotaCommand {
 }
 
 /// Apply limits to a non-root UID on an explicitly configured mount point.
-/// The caller must supply the previously observed limits for recovery.
+/// Read previous limits from the kernel before changing them.
 /// `allowed_mount` is trusted agent configuration, never request input.
 pub fn apply_user_quota(
     runner: &dyn QuotaCommand,
@@ -61,13 +74,13 @@ pub fn apply_user_quota(
     requested_mount: &Path,
     uid: u32,
     limits: QuotaLimits,
-    previous: QuotaLimits,
 ) -> Result<(), String> {
     if uid == 0 {
         return Err("refusing quota changes for root".into());
     }
     let mount = validate_mount(allowed_mount, requested_mount)?;
     limits.validate()?;
+    let previous = runner.read(&mount, uid)?;
     previous.validate()?;
     if let Err(error) = runner.set(&mount, uid, limits) {
         return match runner.set(&mount, uid, previous) {
@@ -79,7 +92,45 @@ pub fn apply_user_quota(
             )),
         };
     }
-    Ok(())
+    match runner.read(&mount, uid) {
+        Ok(observed) if observed == limits => Ok(()),
+        result => {
+            let reason = match result {
+                Ok(_) => "quota readback differs".to_string(),
+                Err(error) => format!("quota readback failed: {error}"),
+            };
+            match runner.set(&mount, uid, previous) {
+                Ok(()) => Err(format!("{reason}; previous limits reapplied")),
+                Err(error) => Err(format!("{reason}; rollback failed: {error}")),
+            }
+        }
+    }
+}
+
+fn parse_report(report: &str, uid: u32) -> Result<QuotaLimits, String> {
+    let name = format!("#{uid}");
+    let mut matches = report
+        .lines()
+        .filter(|line| line.split(',').next() == Some(name.as_str()));
+    let line = matches.next().ok_or("quota entry not found")?;
+    if matches.next().is_some() {
+        return Err("ambiguous quota entry".into());
+    }
+    let fields: Vec<_> = line.split(',').collect();
+    if fields.len() != 11 {
+        return Err("invalid quota report".into());
+    }
+    let number = |index: usize| {
+        fields[index]
+            .parse::<u64>()
+            .map_err(|_| "invalid quota limit".to_string())
+    };
+    Ok(QuotaLimits {
+        block_soft: number(4)?,
+        block_hard: number(5)?,
+        inode_soft: number(8)?,
+        inode_hard: number(9)?,
+    })
 }
 
 fn validate_mount(allowed: &Path, requested: &Path) -> Result<PathBuf, String> {
@@ -101,6 +152,14 @@ mod tests {
 
     struct Recorder(Mutex<Vec<QuotaLimits>>);
     impl QuotaCommand for Recorder {
+        fn read(&self, _: &Path, _: u32) -> Result<QuotaLimits, String> {
+            Ok(QuotaLimits {
+                block_soft: 1,
+                block_hard: 2,
+                inode_soft: 0,
+                inode_hard: 0,
+            })
+        }
         fn set(&self, _: &Path, _: u32, limits: QuotaLimits) -> Result<(), String> {
             let mut calls = self.0.lock().unwrap();
             calls.push(limits);
@@ -128,7 +187,7 @@ mod tests {
             ..old
         };
         let runner = Recorder(Mutex::new(Vec::new()));
-        assert!(apply_user_quota(&runner, &path, &path, 1000, new, old).is_err());
+        assert!(apply_user_quota(&runner, &path, &path, 1000, new).is_err());
         assert_eq!(*runner.0.lock().unwrap(), vec![new, old]);
     }
 
@@ -142,7 +201,7 @@ mod tests {
         };
         assert!(bad.validate().is_err());
         let runner = Recorder(Mutex::new(Vec::new()));
-        assert!(apply_user_quota(&runner, Path::new("/"), Path::new("/"), 0, bad, bad).is_err());
+        assert!(apply_user_quota(&runner, Path::new("/"), Path::new("/"), 0, bad).is_err());
         assert!(runner.0.lock().unwrap().is_empty());
     }
 }
