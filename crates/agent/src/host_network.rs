@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -169,27 +170,43 @@ pub fn apply_nginx_rate(include: &Path, bytes_per_second: u32) -> Result<(), Str
         return Err("absolute managed include and positive rate required".into());
     }
     let parent = include.parent().ok_or("missing include directory")?;
-    let old = match fs::read(include) {
-        Ok(bytes) => Some(bytes),
+    let old = match fs::symlink_metadata(include) {
+        Ok(meta) if meta.file_type().is_file() => {
+            let bytes = fs::read(include).map_err(|e| format!("read include: {e}"))?;
+            Some((bytes, meta.uid(), meta.gid(), meta.mode() & 0o7777))
+        }
+        Ok(_) => return Err("managed include must be a regular file".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("read include: {e}")),
+        Err(e) => return Err(format!("inspect include: {e}")),
     };
     let write = |bytes: &[u8]| -> Result<(), String> {
         let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        tmp.write_all(bytes).and_then(|_| tmp.as_file().sync_all()).map_err(|e| e.to_string())?;
+        tmp.write_all(bytes).map_err(|e| e.to_string())?;
+        if let Some((_, uid, gid, mode)) = &old {
+            let meta = tmp.as_file().metadata().map_err(|e| e.to_string())?;
+            if meta.uid() != *uid || meta.gid() != *gid {
+                chown(tmp.path(), Some(*uid), Some(*gid)).map_err(|e| format!("preserve include ownership: {e}"))?;
+            }
+            tmp.as_file().set_permissions(fs::Permissions::from_mode(*mode)).map_err(|e| e.to_string())?;
+        } else {
+            tmp.as_file().set_permissions(fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+        }
+        tmp.as_file().sync_all().map_err(|e| e.to_string())?;
         tmp.persist(include).map_err(|e| e.to_string())?;
         Ok(())
     };
     write(format!("limit_rate {bytes_per_second};\n").as_bytes())?;
     let result = run("nginx", &["-t"]).and_then(|_| run("nginx", &["-s", "reload"]));
     if let Err(error) = result {
-        let restore = match old {
-            Some(bytes) => write(&bytes),
+        let restore = match &old {
+            Some((bytes, ..)) => write(bytes),
             None => fs::remove_file(include).map_err(|e| e.to_string()),
         };
-        return Err(match restore {
-            Ok(()) => format!("nginx validation or reload failed; file restored: {error}"),
-            Err(e) => format!("nginx failed: {error}; restoring file failed: {e}"),
+        let recovery = restore.and_then(|_| run("nginx", &["-t"]))
+            .and_then(|_| run("nginx", &["-s", "reload"]));
+        return Err(match recovery {
+            Ok(_) => format!("nginx failed; restored configuration validated and reload requested: {error}"),
+            Err(e) => format!("nginx failed: {error}; recovery failed: {e}"),
         });
     }
     Ok(())
