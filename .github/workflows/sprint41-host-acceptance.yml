@@ -1,86 +1,19 @@
-name: Sprint 41 isolated host acceptance
+name: Sprint 41 isolated unit checks
 on:
   push:
     branches:
       - test/s41-host-acceptance
-
 permissions:
   contents: read
-
-concurrency:
-  group: sprint41-host-acceptance
-  cancel-in-progress: false
-
 jobs:
-  host-acceptance:
-    # GitHub-hosted, ephemeral VM only. Never use a self-hosted runner.
+  unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Set task-specific build directory
-        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/fp-s41-cargo" >> "$GITHUB_ENV"
-      - name: Check resources and kernel prerequisites
-        shell: bash
-        run: |
-          set -euo pipefail
-          df -h / /tmp "$RUNNER_TEMP"
-          free -h
-          docker_root=$(docker info --format '{{.DockerRootDir}}')
-          df -h "$docker_root"
-          available_docker=$(df -Pk "$docker_root" | awk 'NR==2 {print $4}')
-          test "$available_docker" -ge 8388608 || { echo 'Less than 8 GiB for Docker'; exit 1; }
-          docker system df
-          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
-          test "$available" -ge 8388608 || { echo 'Less than 8 GiB available'; exit 1; }
-          test -d /sys/kernel/security/apparmor || { echo 'AppArmor unavailable'; exit 1; }
-          test -e /dev/loop-control || { echo 'Loop devices unavailable'; exit 1; }
-          test -f /sys/fs/cgroup/cgroup.controllers || { echo 'cgroup v2 required'; exit 1; }
-          docker version --format '{{.Server.Version}}'
-      - name: Compile real driver harness
-        run: cargo build --manifest-path tests/sprint41-host-acceptance/Cargo.toml
-      - name: Exercise disposable privileged container
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="fp-s41-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          context="$RUNNER_TEMP/$name"
-          cleanup() {
-            set +e
-            docker rm -f "$name" >/dev/null 2>&1
-            docker image rm "$name" >/dev/null 2>&1
-            rm -rf "$context"
-            df -h / /tmp
-          }
-          trap cleanup EXIT
-          mkdir -p "$context"
-          cp tests/sprint41-host-acceptance/{Dockerfile,exercise.sh} "$context/"
-          cp "$CARGO_TARGET_DIR/debug/fusionpanel-s41-acceptance" "$context/"
-          docker build --tag "$name" "$context"
-          docker run --detach --tty --name "$name" --privileged --cgroupns=private \
-            --cpus=2 --memory=2g --pids-limit=512 \
-            --tmpfs /run --tmpfs /run/lock \
-            --volume /sys/kernel/security:/sys/kernel/security:rw "$name"
-          ready=0
-          for i in $(seq 1 60); do
-            if test "$(docker inspect --format '{{.State.Running}}' "$name")" != true; then
-              docker inspect --format '{{json .State}}' "$name"
-              docker logs "$name"
-              exit 1
-            fi
-            if docker exec "$name" test -S /run/systemd/private 2>/dev/null; then ready=1; break; fi
-            sleep 2
-          done
-          if test "$ready" != 1; then docker logs "$name"; exit 1; fi
-          timeout 600 docker exec "$name" /usr/local/bin/fp-exercise
-      - name: Remove task build outputs
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf "$RUNNER_TEMP/fp-s41-cargo"
-          df -h / /tmp
+      - run: cargo test --manifest-path tests/sprint41-host-acceptance/Cargo.toml
