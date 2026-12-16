@@ -539,25 +539,39 @@ fn certificate_ready(cert: &Value, secret: &str, host: &str, issuer: &str) -> bo
         return false;
     }
     let generation = cert["metadata"]["generation"].as_i64();
-    cert["status"]["conditions"].as_array().is_some_and(|conditions| {
-        conditions.iter().any(|condition| {
-            condition["type"].as_str() == Some("Ready")
-                && condition["status"].as_str() == Some("True")
-                && condition["observedGeneration"].as_i64().is_none_or(|observed| {
-                    generation.is_some_and(|current| observed >= current)
-                })
+    cert["status"]["conditions"]
+        .as_array()
+        .is_some_and(|conditions| {
+            conditions.iter().any(|condition| {
+                condition["type"].as_str() == Some("Ready")
+                    && condition["status"].as_str() == Some("True")
+                    && condition["observedGeneration"]
+                        .as_i64()
+                        .is_none_or(|observed| {
+                            generation.is_some_and(|current| observed >= current)
+                        })
+            })
         })
-    })
 }
 
 async fn wait_for_certificate(c: &Cluster, name: &str, host: &str) -> Result<(), String> {
     let secret = format!("{name}-tls");
-    let issuer = c.cluster_issuer.as_deref().ok_or("missing cluster issuer")?;
+    let issuer = c
+        .cluster_issuer
+        .as_deref()
+        .ok_or("missing cluster issuer")?;
     let work = async {
         loop {
             let raw = kubectl(
                 c,
-                &["get", "certificate", &secret, "--ignore-not-found", "-o", "json"],
+                &[
+                    "get",
+                    "certificate",
+                    &secret,
+                    "--ignore-not-found",
+                    "-o",
+                    "json",
+                ],
                 None,
             )
             .await?;
@@ -750,15 +764,45 @@ mod tests {
                 "issuerRef": {"name": "issuer", "kind": "ClusterIssuer"}},
             "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 2}]}
         });
-        assert!(certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
-        assert!(!certificate_ready(&cert, "other-tls", "site.example", "issuer"));
-        assert!(!certificate_ready(&cert, "fp-site-tls", "other.example", "issuer"));
-        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "other"));
+        assert!(certificate_ready(
+            &cert,
+            "fp-site-tls",
+            "site.example",
+            "issuer"
+        ));
+        assert!(!certificate_ready(
+            &cert,
+            "other-tls",
+            "site.example",
+            "issuer"
+        ));
+        assert!(!certificate_ready(
+            &cert,
+            "fp-site-tls",
+            "other.example",
+            "issuer"
+        ));
+        assert!(!certificate_ready(
+            &cert,
+            "fp-site-tls",
+            "site.example",
+            "other"
+        ));
         cert["status"]["conditions"][0]["observedGeneration"] = json!(1);
-        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
+        assert!(!certificate_ready(
+            &cert,
+            "fp-site-tls",
+            "site.example",
+            "issuer"
+        ));
         cert["status"]["conditions"][0]["observedGeneration"] = json!(2);
         cert["status"]["conditions"][0]["status"] = json!("False");
-        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
+        assert!(!certificate_ready(
+            &cert,
+            "fp-site-tls",
+            "site.example",
+            "issuer"
+        ));
     }
 
     #[test]
