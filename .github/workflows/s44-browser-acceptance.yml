@@ -1,0 +1,66 @@
+name: Sprint 44 browser acceptance
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/api/**'
+      - 'crates/cli/**'
+      - 'frontend/**'
+      - 'tests/e2e/sprint44/**'
+      - 'tests/e2e/browser/package*.json'
+      - '.github/workflows/s44-browser-acceptance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s44-browser-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      FP_S44_IMAGE: fp-s44-fixture:${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm disposable runner
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API and CLI
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Install browser
+        working-directory: tests/e2e/browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build isolated SSH fixture
+        run: docker build --label "fp.s44.owner=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -t "$FP_S44_IMAGE" tests/e2e/sprint44
+      - name: Run real browser acceptance
+        run: node tests/e2e/sprint44/run.mjs
+      - name: Remove only this run's fixture image
+        if: always()
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          owner=$(docker image inspect -f '{{ index .Config.Labels "fp.s44.owner" }}' "$FP_S44_IMAGE" 2>/dev/null || true)
+          if [ "$owner" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then
+            docker image rm "$FP_S44_IMAGE"
+          fi
