@@ -20,6 +20,7 @@ pub mod migration_telemetry_host;
 pub mod mode;
 pub mod nginx_helper_rpc;
 pub mod protocol;
+pub mod podman_host;
 pub mod security_driver;
 pub mod wordpress_driver;
 pub mod worker;

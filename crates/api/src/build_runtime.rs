@@ -61,10 +61,11 @@ async fn execute(
             "Preview operations are managed through signed webhooks",
         ));
     }
-    let payload = BuildHostPayload {
+    let mut payload = BuildHostPayload {
         tenant_id: tenant,
         project_id: project,
         node_id: body.node_id,
+        build_system: None,
         action: body.action,
     };
     payload
@@ -77,13 +78,11 @@ async fn execute(
         .ok_or_else(|| error("bad_request", "Idempotency key required"))?;
     {
         let store = state.control_store.lock().await;
-        if store
+        let target = store
             .get_cicd_git_target(tenant, project)
             .map_err(|_| node_jobs::internal_error())?
-            .is_none()
-        {
-            return Err(error("not_found", "Git target not found"));
-        }
+            .ok_or_else(|| error("not_found", "Git target not found"))?;
+        payload.build_system = Some(target.build_system);
         if store
             .get_node_tenant(payload.node_id)
             .map_err(|_| node_jobs::internal_error())?

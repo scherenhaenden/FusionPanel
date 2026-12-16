@@ -104,6 +104,8 @@ pub struct BuildHostPayload {
     /// CI/CD target ID, used as the protected inventory project key.
     pub project_id: Uuid,
     pub node_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_system: Option<String>,
     pub action: BuildHostAction,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -119,6 +121,13 @@ pub enum BuildHostAction {
 }
 impl BuildHostPayload {
     pub fn validate(&self) -> Result<(), ValidationError> {
+        if self
+            .build_system
+            .as_deref()
+            .is_some_and(|s| !matches!(s, "nixpacks" | "buildpacks" | "podman-dockerfile"))
+        {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
         if self.tenant_id.is_nil() || self.project_id.is_nil() || self.node_id.is_nil() {
             return Err(ValidationError::InvalidBuildOperation);
         }
@@ -3600,6 +3609,7 @@ mod build_host_validation_tests {
             tenant_id: Uuid::new_v4(),
             project_id: Uuid::new_v4(),
             node_id: Uuid::new_v4(),
+            build_system: None,
             action: BuildHostAction::Build {
                 revision: "a".repeat(40),
             },

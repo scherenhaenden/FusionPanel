@@ -11,7 +11,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const SUPPORTED_BUILD_SYSTEMS: &[&str] = &["nixpacks", "buildpacks"];
+pub const SUPPORTED_BUILD_SYSTEMS: &[&str] = &["nixpacks", "buildpacks", "podman-dockerfile"];
 pub const SUPPORTED_BUILD_LANGUAGES: &[&str] = &["nodejs", "python", "rust", "go", "static"];
 
 pub fn is_supported_build_system(s: &str) -> bool {
