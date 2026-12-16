@@ -476,10 +476,18 @@ where
             }
             let value: Value =
                 serde_json::from_slice(&manifest).map_err(|_| "invalid OCI manifest")?;
+            if value["schemaVersion"].as_u64() != Some(2)
+                || value["mediaType"].as_str() != Some("application/vnd.oci.image.manifest.v1+json")
+            {
+                return Err("unsupported OCI manifest".into());
+            }
             let layers = value
                 .get("layers")
                 .and_then(Value::as_array)
                 .ok_or("OCI layers missing")?;
+            if layers.len() > 128 {
+                return Err("too many OCI layers".into());
+            }
             let matches: Vec<_> = layers
                 .iter()
                 .filter(|v| v["mediaType"] == "application/vnd.fusionpanel.catalog.v1+json")
@@ -492,10 +500,17 @@ where
                 .and_then(|s| s.strip_prefix("sha256:"))
                 .filter(|s| digest_hex(s))
                 .ok_or("invalid OCI layer digest")?;
+            let size = matches[0]["size"]
+                .as_u64()
+                .filter(|size| *size > 0 && *size <= MAX_FEED as u64)
+                .ok_or("invalid OCI catalog layer size")?;
             let bytes = fetch_url(format!(
                 "https://{registry}/v2/{repository}/blobs/sha256:{digest}"
             ))
             .await?;
+            if bytes.len() as u64 != size {
+                return Err("OCI layer size mismatch".into());
+            }
             if hex::encode(Sha256::digest(&bytes)) != digest {
                 return Err("OCI layer digest mismatch".into());
             }

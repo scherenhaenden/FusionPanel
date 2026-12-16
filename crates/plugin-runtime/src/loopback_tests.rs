@@ -195,9 +195,10 @@ async fn oci_catalog_fetches_over_tls_and_rejects_changed_layers() {
     ]))
     .unwrap();
     let layer_digest = hex::encode(Sha256::digest(&catalog));
-    let manifest = serde_json::to_vec(&serde_json::json!({"layers":[{
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion":2, "mediaType":"application/vnd.oci.image.manifest.v1+json", "layers":[{
         "mediaType":"application/vnd.fusionpanel.catalog.v1+json",
-        "digest":format!("sha256:{layer_digest}")
+        "size":catalog.len(), "digest":format!("sha256:{layer_digest}")
     }]}))
     .unwrap();
     let manifest_digest = hex::encode(Sha256::digest(&manifest));
@@ -216,8 +217,21 @@ async fn oci_catalog_fetches_over_tls_and_rejects_changed_layers() {
     };
     let entries = sync_catalog_with(&feed, fetch_local).await.unwrap();
     assert_eq!(entries[0].id, "sample");
-    std::fs::write(fixture.dir.join("catalog"), b"[]").unwrap();
+    let mut changed = catalog.clone();
+    changed[0] ^= 1;
+    std::fs::write(fixture.dir.join("catalog"), &changed).unwrap();
     assert!(sync_catalog_with(&feed, fetch_local).await.is_err());
+    std::fs::write(fixture.dir.join("catalog"), &catalog).unwrap();
+    let mut invalid: Value = serde_json::from_slice(&manifest).unwrap();
+    invalid["layers"][0]["size"] = serde_json::json!(catalog.len() + 1);
+    let invalid = serde_json::to_vec(&invalid).unwrap();
+    std::fs::write(fixture.dir.join("manifest"), &invalid).unwrap();
+    let invalid_feed = CatalogFeed::Oci {
+        registry: "registry.test".into(),
+        repository: "sample".into(),
+        manifest_sha256: hex::encode(Sha256::digest(&invalid)),
+    };
+    assert!(sync_catalog_with(&invalid_feed, fetch_local).await.is_err());
     assert!(sync_catalog(&feed, &BTreeSet::new()).await.is_err());
 }
 
@@ -249,4 +263,53 @@ fn signed_manifest_rejects_tampering_and_unapproved_hooks() {
     assert!(verify_plugin(&plugin, &keys, &BTreeSet::new()).is_err());
     plugin.manifest.name = "Changed".into();
     assert!(verify_plugin(&plugin, &keys, &hooks).is_err());
+}
+
+/// Hosted-only integration against a real OCI Distribution registry over a
+/// loopback TLS proxy. The test transport cannot be selected in production.
+#[tokio::test]
+#[ignore = "requires hosted OCI registry fixture"]
+async fn hosted_oci_registry_catalog() {
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let origin = std::env::var("FP_S49_OCI_TLS_ORIGIN").expect("fixture origin");
+    let parsed = reqwest::Url::parse(&origin).expect("fixture URL");
+    assert_eq!(parsed.scheme(), "https");
+    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+    let cert = std::fs::read(std::env::var("FP_S49_OCI_CA").expect("fixture CA")).unwrap();
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .add_root_certificate(reqwest::Certificate::from_pem(&cert).unwrap())
+        .build()
+        .unwrap();
+    let fetch_local = |url: String| {
+        let path = url
+            .strip_prefix("https://registry.fixture")
+            .expect("fixture registry");
+        let local = format!("{origin}{path}");
+        let client = client.clone();
+        async move { fetch_with_client(&client, &local, MAX_FEED).await }
+    };
+    let feed = |key| CatalogFeed::Oci {
+        registry: "registry.fixture".into(),
+        repository: "fusionpanel/catalog".into(),
+        manifest_sha256: std::env::var(key).expect("fixture manifest digest"),
+    };
+    let valid = feed("FP_S49_OCI_VALID");
+    let entries = sync_catalog_with(&valid, fetch_local).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, "fixture-app");
+    assert!(
+        sync_catalog_with(&feed("FP_S49_OCI_WRONG_TYPE"), fetch_local)
+            .await
+            .is_err()
+    );
+    // The production transport must continue to reject an unapproved host.
+    assert!(sync_catalog(&valid, &BTreeSet::new()).await.is_err());
 }
