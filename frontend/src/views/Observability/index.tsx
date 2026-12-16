@@ -44,6 +44,8 @@ export const ObservabilityView: React.FC = () => {
   const [nodes, setNodes] = useState<NodeRecord[]>([]);
   const [containers, setContainers] = useState<ContainerRecord[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState('');
+  const [liveTraffic, setLiveTraffic] = useState<{ rx: number; tx: number } | null>(null);
+  const [trafficStatus, setTrafficStatus] = useState('Connecting');
   const [historyMinutes, setHistoryMinutes] = useState(60);
   const [historyBucket, setHistoryBucket] = useState(60);
   const [metricHistory, setMetricHistory] = useState<MetricHistoryPoint[]>([]);
@@ -135,6 +137,31 @@ export const ObservabilityView: React.FC = () => {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    setLiveTraffic(null);
+    if (!selectedNodeId || typeof EventSource === 'undefined') return;
+    setTrafficStatus('Connecting');
+    const stream = new EventSource(`/v1/realtime/network/${encodeURIComponent(selectedNodeId)}`);
+    const scopes = new Map<string, { rx_kbps: number; tx_kbps: number }>();
+    stream.onopen = () => setTrafficStatus('Connected');
+    stream.onerror = () => setTrafficStatus('Disconnected');
+    stream.addEventListener('network', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          samples: { scope_kind: string; scope_name: string; rx_kbps: number; tx_kbps: number }[];
+        };
+        for (const sample of data.samples) {
+          scopes.set(`${sample.scope_kind}/${sample.scope_name}`, sample);
+        }
+        const totals = [...scopes.values()].reduce((sum, item) => ({
+          rx: sum.rx + item.rx_kbps, tx: sum.tx + item.tx_kbps,
+        }), { rx: 0, tx: 0 });
+        setLiveTraffic(totals);
+      } catch { setTrafficStatus('Invalid stream data'); }
+    });
+    return () => stream.close();
+  }, [selectedNodeId]);
 
   useEffect(() => {
     if (!selectedNodeId) {
@@ -637,6 +664,9 @@ export const ObservabilityView: React.FC = () => {
             </div>
           </div>
 
+          {selectedNodeId && <p role="status" className="text-sm text-gray-600 dark:text-gray-300">
+            Live network traffic · {trafficStatus}{liveTraffic && ` · RX ${liveTraffic.rx.toFixed(1)} kbps · TX ${liveTraffic.tx.toFixed(1)} kbps`}
+          </p>}
           {metricHistory.length === 0 ? (
             <p className="text-sm text-gray-500 dark:text-gray-400">No historical metric points for this window.</p>
           ) : (
