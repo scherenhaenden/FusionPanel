@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use nodes::wireguard_mesh::{WireGuardNode, WireGuardMeshConfigurator, WireGuardError};
+use nodes::wireguard_mesh::{WireGuardError, WireGuardMeshConfigurator, WireGuardNode};
 
 #[test]
 fn test_add_remove_node() {
@@ -79,7 +79,9 @@ fn test_generate_config_mesh() {
     configurator.add_node(node1).unwrap();
     configurator.add_node(node2).unwrap();
 
-    configurator.set_psk("node1", "node2", "psk123".into()).unwrap();
+    configurator
+        .set_psk("node1", "node2", "psk123".into())
+        .unwrap();
 
     let config1 = configurator.generate_config("node1").unwrap();
 
@@ -126,7 +128,10 @@ fn test_invalid_node_addition() {
         persistent_keepalive: None,
     };
 
-    assert!(matches!(configurator.add_node(invalid_node1), Err(WireGuardError::InvalidConfig(_))));
+    assert!(matches!(
+        configurator.add_node(invalid_node1),
+        Err(WireGuardError::InvalidConfig(_))
+    ));
 
     let invalid_node2 = WireGuardNode {
         id: "node".into(),
@@ -139,13 +144,19 @@ fn test_invalid_node_addition() {
         persistent_keepalive: None,
     };
 
-    assert!(matches!(configurator.add_node(invalid_node2), Err(WireGuardError::InvalidConfig(_))));
+    assert!(matches!(
+        configurator.add_node(invalid_node2),
+        Err(WireGuardError::InvalidConfig(_))
+    ));
 }
 
 #[test]
 fn test_generate_config_missing_node() {
     let configurator = WireGuardMeshConfigurator::new();
-    assert!(matches!(configurator.generate_config("unknown"), Err(WireGuardError::NodeNotFound(_))));
+    assert!(matches!(
+        configurator.generate_config("unknown"),
+        Err(WireGuardError::NodeNotFound(_))
+    ));
 }
 
 #[test]
@@ -187,5 +198,7 @@ fn test_psk_validation() {
         Err(WireGuardError::InvalidConfig(_))
     ));
 
-    assert!(configurator.set_psk("node1", "node2", "valid_psk".into()).is_ok());
+    assert!(configurator
+        .set_psk("node1", "node2", "valid_psk".into())
+        .is_ok());
 }

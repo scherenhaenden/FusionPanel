@@ -70,14 +70,19 @@ impl NodeAffinity {
         if selector.node_selector_terms.is_empty() {
             return true;
         }
-        selector.node_selector_terms.iter().any(|term| self.evaluate_node_selector_term(node, term))
+        selector
+            .node_selector_terms
+            .iter()
+            .any(|term| self.evaluate_node_selector_term(node, term))
     }
 
     fn evaluate_node_selector_term(&self, node: &NodeInfo, term: &NodeSelectorTerm) -> bool {
         if term.match_expressions.is_empty() {
             return true;
         }
-        term.match_expressions.iter().all(|req| self.evaluate_match_expression(node, req))
+        term.match_expressions
+            .iter()
+            .all(|req| self.evaluate_match_expression(node, req))
     }
 
     fn evaluate_match_expression(&self, node: &NodeInfo, req: &LabelSelectorRequirement) -> bool {

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use chrono::{DateTime, Datelike, Utc};
-use std::collections::{HashSet};
+use std::collections::HashSet;
 use thiserror::Error;
 
 #[derive(Error, Debug, PartialEq)]
@@ -19,7 +19,12 @@ pub struct GfsRetentionPolicy {
 }
 
 impl GfsRetentionPolicy {
-    pub fn new(daily: usize, weekly: usize, monthly: usize, yearly: usize) -> Result<Self, GfsError> {
+    pub fn new(
+        daily: usize,
+        weekly: usize,
+        monthly: usize,
+        yearly: usize,
+    ) -> Result<Self, GfsError> {
         Ok(Self {
             keep_daily: daily,
             keep_weekly: weekly,

@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 
+use crate::error::BackupError;
+use chrono::{DateTime, Datelike, Utc};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use chrono::{DateTime, Datelike, Utc};
-use serde::{Deserialize, Serialize};
-use crate::error::BackupError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InodeKey {
@@ -190,7 +190,8 @@ impl HardlinkSnapshotInventory {
             let mut seen_days = HashSet::new();
 
             for (idx, snap) in self.snapshots.iter().enumerate() {
-                let diff_days = (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
+                let diff_days =
+                    (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
                 if diff_days >= 0 && diff_days <= daily_days as i64 {
                     let day_key = snap.summary.created_at.date_naive();
                     if seen_days.insert(day_key) {
@@ -205,7 +206,8 @@ impl HardlinkSnapshotInventory {
             let mut seen_weeks = HashSet::new();
 
             for (idx, snap) in self.snapshots.iter().enumerate() {
-                let diff_days = (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
+                let diff_days =
+                    (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
                 if diff_days >= 0 && diff_days <= (weekly_weeks as i64 * 7) {
                     let iso_week = snap.summary.created_at.iso_week();
                     let week_key = (iso_week.year(), iso_week.week());
@@ -221,7 +223,8 @@ impl HardlinkSnapshotInventory {
             let mut seen_months = HashSet::new();
 
             for (idx, snap) in self.snapshots.iter().enumerate() {
-                let diff_days = (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
+                let diff_days =
+                    (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
                 if diff_days >= 0 && diff_days <= (monthly_months as i64 * 31) {
                     let month_key = (
                         snap.summary.created_at.year(),
@@ -239,7 +242,8 @@ impl HardlinkSnapshotInventory {
             let keep_last_limit = policy.keep_last.unwrap_or(0);
 
             for (idx, snap) in self.snapshots.iter().enumerate() {
-                let diff_days = (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
+                let diff_days =
+                    (reference_time.date_naive() - snap.summary.created_at.date_naive()).num_days();
                 if diff_days > max_age as i64 && idx >= keep_last_limit {
                     retained_indices.remove(&idx);
                 }
@@ -269,7 +273,9 @@ impl HardlinkSnapshotInventory {
             if !retained_indices.contains(&idx) {
                 for file in &snap.files {
                     if !retained_inodes.contains(&file.inode) {
-                        prune_unique_inodes.entry(file.inode.clone()).or_insert(file.size);
+                        prune_unique_inodes
+                            .entry(file.inode.clone())
+                            .or_insert(file.size);
                     }
                 }
             }
@@ -309,7 +315,8 @@ impl HardlinkSnapshotInventory {
         if !dry_run {
             // Remove pruned snapshots from memory
             let pruned_set: HashSet<&PathBuf> = pruned_snapshots.iter().collect();
-            self.snapshots.retain(|s| !pruned_set.contains(&s.summary.path));
+            self.snapshots
+                .retain(|s| !pruned_set.contains(&s.summary.path));
         }
 
         Ok(PruningResult {

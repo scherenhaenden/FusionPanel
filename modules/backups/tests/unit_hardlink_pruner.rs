@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 
-use backups::{
-    HardlinkRetentionPolicy, HardlinkSnapshotInventory,
-};
+use backups::{HardlinkRetentionPolicy, HardlinkSnapshotInventory};
 use chrono::{Duration, Utc};
 use std::fs::{self, File};
 use std::io::Write;

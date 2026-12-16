@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod affinity_evaluator;
+pub mod gossip_membership;
 pub mod heartbeat_health;
 pub mod heartbeat_ring;
 pub mod node_eviction;
@@ -10,7 +11,6 @@ pub mod state;
 pub mod task_retry;
 pub mod tls_expiry;
 pub mod tls_key_exchange;
-pub mod gossip_membership;
 pub use gossip_membership::*;
 
 pub use task_retry::*;

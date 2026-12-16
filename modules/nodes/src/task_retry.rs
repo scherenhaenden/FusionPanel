@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ErrorClassification {
@@ -21,8 +21,13 @@ pub enum TaskState {
     Pending,
     InProgress,
     Completed,
-    Retrying { attempt: u32, next_retry_at: DateTime<Utc> },
-    DeadLetterQueue { error: TaskError },
+    Retrying {
+        attempt: u32,
+        next_retry_at: DateTime<Utc>,
+    },
+    DeadLetterQueue {
+        error: TaskError,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,7 +78,9 @@ impl Task {
                     let backoff = self.calculate_backoff(attempt, jitter_factor);
                     self.state = TaskState::Retrying {
                         attempt: attempt + 1,
-                        next_retry_at: now + chrono::Duration::from_std(backoff).unwrap_or(chrono::Duration::zero()),
+                        next_retry_at: now
+                            + chrono::Duration::from_std(backoff)
+                                .unwrap_or(chrono::Duration::zero()),
                     };
                 }
             }
