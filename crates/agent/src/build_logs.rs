@@ -277,7 +277,7 @@ mod hosted_browser {
         assert!(script.is_absolute() && script.is_file());
         let mut command = Command::new("/usr/bin/python3");
         command.arg(script);
-        let (sender, mut receiver) = mpsc::channel(32);
+        let (sender, mut receiver) = mpsc::channel::<BuildLog>(32);
         let forward = async {
             let mut stdout = false;
             let mut stderr = false;
