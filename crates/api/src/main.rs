@@ -28,6 +28,7 @@ mod limits_ext;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
+mod plugins;
 mod telemetry;
 mod websites;
 mod wordpress;
@@ -325,6 +326,7 @@ fn app(state: AppState) -> Router {
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
+        .merge(plugins::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
         .merge(compliance_ext::routes())
