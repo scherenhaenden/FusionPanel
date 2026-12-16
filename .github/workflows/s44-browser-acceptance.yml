@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'crates/api/**'
+      - 'crates/agent/**'
       - 'crates/cli/**'
       - 'frontend/**'
       - 'tests/e2e/sprint44/**'
@@ -23,7 +24,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.head_ref == 'feat/s44-runtime' || github.head_ref == 'sprint-44'))
+      (github.head_ref == 'feat/s44-runtime' || github.head_ref == 'sprint-44' || github.head_ref == 'test/s44-agent-sse'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -45,6 +46,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build API and CLI
         run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Build user-space agent
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
       - name: Build frontend
         working-directory: frontend
         run: |
