@@ -1,0 +1,312 @@
+//! Managed PHP-FPM pools and fixed WP-CLI operations for trusted site inventory.
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+const MARKER: &str = "; Managed by FusionPanel\n";
+const NGINX_MARKER: &str = "# Managed by FusionPanel\n";
+
+/// All paths and identities come from root-managed local inventory, never requests.
+pub struct PhpPoolTarget {
+    pub site_id: Uuid,
+    pub user: String,
+    pub nginx_user: String,
+    pub pool_directory: PathBuf,
+    pub nginx_include: PathBuf,
+    pub fpm_binary: PathBuf,
+    pub fpm_service: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum WordPressAction {
+    VerifyCoreChecksums,
+    RedisEnable,
+    RedisDisable,
+    CacheFlush,
+}
+
+pub trait HostCommandRunner {
+    fn run(&self, program: &Path, args: &[&str]) -> Result<Vec<u8>, String>;
+}
+
+pub struct SystemHostCommandRunner;
+impl HostCommandRunner for SystemHostCommandRunner {
+    fn run(&self, program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("command start failed: {e}"))?;
+        let stdout = child.stdout.take().ok_or("command output unavailable")?;
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let result = stdout.take(1_048_577).read_to_end(&mut out).map(|_| out);
+            let _ = sender.send(result);
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25))
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(match result {
+                        Err(e) => format!("command wait failed: {e}"),
+                        _ => "command timed out".into(),
+                    });
+                }
+            }
+        };
+        let out = receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| "command output timed out")?
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("command exited with {status}"));
+        }
+        if out.len() > 1_048_576 {
+            return Err("command output exceeds limit".into());
+        }
+        Ok(out)
+    }
+}
+
+fn unix_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name != "root"
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn trusted_path(path: &Path, directory: bool) -> Result<(), String> {
+    if !path.is_absolute() || fs::canonicalize(path).map_err(|e| e.to_string())? != path {
+        return Err("trusted path must be canonical and absolute".into());
+    }
+    let target = fs::metadata(path).map_err(|e| e.to_string())?;
+    if (directory && !target.is_dir()) || (!directory && !target.is_file()) {
+        return Err("unexpected trusted path type".into());
+    }
+    for part in path.ancestors() {
+        let meta = fs::symlink_metadata(part).map_err(|e| e.to_string())?;
+        if meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("trusted path must be root-owned and not writable by others".into());
+        }
+    }
+    Ok(())
+}
+
+fn previous_file(path: &Path, marker: &str) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if meta.is_file()
+                && meta.uid() == 0
+                && meta.mode() & 0o022 == 0
+                && meta.len() <= 1_048_576 =>
+        {
+            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            if !bytes.starts_with(marker.as_bytes()) {
+                return Err("refusing to overwrite unmanaged file".into());
+            }
+            Ok(Some(bytes))
+        }
+        Ok(_) => Err("managed target must be a protected regular file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing parent")?)
+        .map_err(|e| e.to_string())?;
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))
+        .map_err(|e| e.to_string())?;
+    tmp.write_all(bytes)
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn restore(path: &Path, previous: &Option<Vec<u8>>) -> Result<(), String> {
+    match previous {
+        Some(bytes) => replace(path, bytes),
+        None => match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        },
+    }
+}
+
+/// Install a per-site socket pool and the operator-included Nginx FastCGI snippet.
+/// The include must already be referenced by the correct virtual host location.
+pub fn apply_php_pool(
+    target: &PhpPoolTarget,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    if target.site_id.is_nil()
+        || !unix_name(&target.user)
+        || !unix_name(&target.nginx_user)
+        || !target.fpm_service.starts_with("php")
+        || !target.fpm_service.ends_with("-fpm.service")
+        || !target
+            .fpm_service
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+    {
+        return Err("invalid PHP pool identity or service".into());
+    }
+    trusted_path(&target.pool_directory, true)?;
+    trusted_path(&target.fpm_binary, false)?;
+    trusted_path(
+        target
+            .nginx_include
+            .parent()
+            .ok_or("missing Nginx include parent")?,
+        true,
+    )?;
+    let pool = target
+        .pool_directory
+        .join(format!("fusionpanel-{}.conf", target.site_id));
+    let socket = format!("/run/php/fusionpanel-{}.sock", target.site_id);
+    let pool_text = format!("{MARKER}[fp-{}]\nuser = {}\ngroup = {}\nlisten = {socket}\nlisten.owner = {}\nlisten.group = {}\nlisten.mode = 0660\npm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 10s\n", target.site_id, target.user, target.user, target.nginx_user, target.nginx_user);
+    let nginx_text = format!("{NGINX_MARKER}fastcgi_pass unix:{socket};\n");
+    let old_pool = previous_file(&pool, MARKER)?;
+    let old_nginx = previous_file(&target.nginx_include, NGINX_MARKER)?;
+    replace(&pool, pool_text.as_bytes())?;
+    if let Err(error) = replace(&target.nginx_include, nginx_text.as_bytes()) {
+        return match restore(&pool, &old_pool) {
+            Ok(()) => Err(error),
+            Err(e) => Err(format!("{error}; pool restore failed: {e}")),
+        };
+    }
+    let binary = target
+        .fpm_binary
+        .to_str()
+        .ok_or("invalid PHP binary path")?;
+    let service = target.fpm_service.as_str();
+    let result = runner
+        .run(Path::new(binary), &["-t"])
+        .and_then(|_| runner.run(Path::new("/usr/sbin/nginx"), &["-t"]))
+        .and_then(|_| runner.run(Path::new("/usr/bin/systemctl"), &["reload", service]))
+        .and_then(|_| {
+            runner.run(
+                Path::new("/usr/bin/systemctl"),
+                &["reload", "nginx.service"],
+            )
+        });
+    if let Err(error) = result {
+        let restored_pool = restore(&pool, &old_pool);
+        let restored_nginx = restore(&target.nginx_include, &old_nginx);
+        if restored_pool.is_err() || restored_nginx.is_err() {
+            return Err(format!(
+                "PHP configuration failed: {error}; file restoration failed"
+            ));
+        }
+        let reloaded = runner
+            .run(Path::new("/usr/bin/systemctl"), &["reload", service])
+            .and_then(|_| {
+                runner.run(
+                    Path::new("/usr/bin/systemctl"),
+                    &["reload", "nginx.service"],
+                )
+            });
+        return Err(match reloaded {
+            Ok(_) => format!(
+                "PHP configuration failed; previous files restored and reload requested: {error}"
+            ),
+            Err(e) => format!(
+                "PHP configuration failed: {error}; previous files restored but reload failed: {e}"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Run only enumerated WP-CLI actions as the site's OS user. Redis commands
+/// require the Redis object-cache plugin to be installed in the site.
+pub fn wordpress_action(
+    user: &str,
+    uid: u32,
+    root: &Path,
+    wp_binary: &Path,
+    action: WordPressAction,
+    runner: &dyn HostCommandRunner,
+) -> Result<(), String> {
+    if !unix_name(user)
+        || uid == 0
+        || !root.is_absolute()
+        || fs::canonicalize(root).map_err(|e| e.to_string())? != root
+        || !root.is_dir()
+    {
+        return Err("invalid WordPress site identity or root".into());
+    }
+    let meta = fs::metadata(root).map_err(|e| e.to_string())?;
+    if meta.uid() != uid {
+        return Err("WordPress root owner does not match site UID".into());
+    }
+    trusted_path(wp_binary, false)?;
+    let actual_uid = runner.run(Path::new("/usr/bin/id"), &["-u", user])?;
+    if std::str::from_utf8(&actual_uid)
+        .map_err(|_| "invalid UID output")?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        != Some(uid)
+    {
+        return Err("WordPress user does not match site UID".into());
+    }
+    let root = root.to_str().ok_or("invalid WordPress root")?;
+    let wp = wp_binary.to_str().ok_or("invalid WP-CLI path")?;
+    let path_arg = format!("--path={root}");
+    let mut args = vec!["-u", user, "--", wp, &path_arg];
+    match action {
+        WordPressAction::VerifyCoreChecksums => args.extend(["core", "verify-checksums"]),
+        WordPressAction::RedisEnable => args.extend(["redis", "enable"]),
+        WordPressAction::RedisDisable => args.extend(["redis", "disable"]),
+        WordPressAction::CacheFlush => args.extend(["cache", "flush"]),
+    }
+    runner
+        .run(Path::new("/usr/sbin/runuser"), &args)
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unsafe_user_names() {
+        for name in ["root", "", "-u", "a;id", "a\nb", "../site"] {
+            assert!(!unix_name(name));
+        }
+        assert!(unix_name("fp_site_123"));
+    }
+    #[test]
+    fn unmanaged_files_are_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pool.conf");
+        fs::write(&file, b"unmanaged").unwrap();
+        assert!(previous_file(&file, MARKER).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"unmanaged");
+    }
+}
