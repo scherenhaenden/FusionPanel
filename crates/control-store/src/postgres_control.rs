@@ -5,10 +5,9 @@
 #![forbid(unsafe_code)]
 
 use crate::{ControlStore, OwnershipMode, ResourceRecord, StoreError};
-use native_tls::TlsConnector;
 use postgres::{Client, Config, Transaction};
-use postgres_native_tls::MakeTlsConnector;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use tokio_postgres_rustls::MakeRustlsConnect;
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -78,8 +77,7 @@ pub struct LeaderLease {
 }
 
 impl PostgresControlStore {
-    /// Require TLS with platform certificate verification. Configure the OS trust
-    /// store for private CAs. Credentials are never included in our errors.
+    /// Require TLS with public WebPKI certificate verification.
     pub fn connect(dsn: &str, source: Uuid) -> Result<Self> {
         if source.is_nil() {
             return Err(invalid("source ID is required"));
@@ -89,10 +87,12 @@ impl PostgresControlStore {
             .map_err(|_| invalid("invalid PostgreSQL connection configuration"))?;
         config.ssl_mode(postgres::config::SslMode::Require);
         config.connect_timeout(Duration::from_secs(10));
-        let tls = TlsConnector::builder()
-            .build()
-            .map_err(|_| invalid("TLS initialization failed"))?;
-        let mut client = config.connect(MakeTlsConnector::new(tls))?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let tls = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut client = config.connect(MakeRustlsConnect::new(tls))?;
         client.batch_execute("
             CREATE TABLE IF NOT EXISTS fp_replica_state (
                 source_id UUID PRIMARY KEY, sequence BIGINT NOT NULL, resource_active BOOLEAN NOT NULL DEFAULT FALSE,
