@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+exec docker exec -i -e MYSQL_PWD "${FP_S47_DB_CONTAINER:?}" mariadb "$@"
