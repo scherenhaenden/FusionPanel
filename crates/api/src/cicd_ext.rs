@@ -477,8 +477,10 @@ async fn trigger_build(
         return Err(bad_request("commit_sha must be at least 7 characters"));
     }
 
-    let store = state.control_store.lock().await;
-    let target = store
+    let target = state
+        .control_store
+        .lock()
+        .await
         .get_cicd_git_target(tenant_id, target_id)
         .map_err(map_store_err)?
         .ok_or_else(|| not_found("Git target not found"))?;
@@ -508,11 +510,19 @@ async fn trigger_build(
         ));
     }
 
-    if build_system == "podman-dockerfile" {
-        return Err(bad_request(
-            "Use the host build endpoint or signed webhook for Podman builds",
-        ));
+    if target.build_system == "podman-dockerfile" || build_system == "podman-dockerfile" {
+        require_website_permission(&context, Permission::SiteDeploy, None)?;
+        if target.build_system != build_system
+            || language != target.language
+            || req.fail_phase.is_some()
+        {
+            return Err(bad_request(
+                "Host builds must use the configured target without simulated failures",
+            ));
+        }
+        return super::webhook_runtime::enqueue_manual(&state, &target, commit_sha, branch).await;
     }
+    let store = state.control_store.lock().await;
     let outcome = simulate_build_execution(
         &target.name,
         &build_system,
