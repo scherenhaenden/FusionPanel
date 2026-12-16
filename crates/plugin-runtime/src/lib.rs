@@ -287,9 +287,45 @@ pub async fn deliver_webhook(
     delivery_id: Uuid,
     event: &Value,
 ) -> Result<(), String> {
+    webhook_permission(secret, hook, allowed, delivery_id)?;
+    let url = checked_url(url)?;
+    let client = external_client(&url, hosts).await?;
+    send_webhook(
+        &client,
+        url.as_str(),
+        secret,
+        hook,
+        allowed,
+        delivery_id,
+        event,
+    )
+    .await
+}
+
+fn webhook_permission(
+    secret: &[u8],
+    hook: Hook,
+    allowed: &[Hook],
+    delivery_id: Uuid,
+) -> Result<(), String> {
     if !allowed.contains(&hook) || secret.len() < 32 || delivery_id.is_nil() {
         return Err("invalid webhook permission or credentials".into());
     }
+    Ok(())
+}
+
+// The caller must first enforce checked_url and external_client. Tests use a
+// private loopback TLS client to exercise the same signing and HTTP path.
+async fn send_webhook(
+    client: &reqwest::Client,
+    url: &str,
+    secret: &[u8],
+    hook: Hook,
+    allowed: &[Hook],
+    delivery_id: Uuid,
+    event: &Value,
+) -> Result<(), String> {
+    webhook_permission(secret, hook, allowed, delivery_id)?;
     let body = serde_json::to_vec(
         &serde_json::json!({"hook":hook,"event":event,"delivery_id":delivery_id}),
     )
@@ -304,8 +340,6 @@ pub async fn deliver_webhook(
     let mut signed = format!("{timestamp}.{delivery_id}.").into_bytes();
     signed.extend_from_slice(&body);
     let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret), &signed);
-    let url = checked_url(url)?;
-    let client = external_client(&url, hosts).await?;
     let response = client
         .post(url)
         .header("content-type", "application/json")
@@ -353,6 +387,14 @@ fn segment(s: &str) -> bool {
 async fn fetch(url: &str, hosts: &BTreeSet<String>, limit: usize) -> Result<Vec<u8>, String> {
     let url = checked_url(url)?;
     let client = external_client(&url, hosts).await?;
+    fetch_with_client(&client, url.as_str(), limit).await
+}
+
+async fn fetch_with_client(
+    client: &reqwest::Client,
+    url: &str,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     let response = client
         .get(url)
         .header(
@@ -370,6 +412,23 @@ pub async fn sync_catalog(
     feed: &CatalogFeed,
     hosts: &BTreeSet<String>,
 ) -> Result<Vec<CatalogEntry>, String> {
+    sync_catalog_with(
+        feed,
+        |url| async move { fetch(&url, hosts, MAX_FEED).await },
+    )
+    .await
+}
+
+// Transport injection remains private. Production always resolves through
+// fetch, which enforces the public address and host allowlists.
+async fn sync_catalog_with<F, Fut>(
+    feed: &CatalogFeed,
+    fetch_url: F,
+) -> Result<Vec<CatalogEntry>, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<u8>, String>>,
+{
     let bytes = match feed {
         CatalogFeed::GitHub {
             owner,
@@ -383,13 +442,9 @@ pub async fn sync_catalog(
             {
                 return Err("invalid Git catalog reference".into());
             }
-            fetch(
-                &format!(
-                    "https://raw.githubusercontent.com/{owner}/{repository}/{commit}/catalog.json"
-                ),
-                hosts,
-                MAX_FEED,
-            )
+            fetch_url(format!(
+                "https://raw.githubusercontent.com/{owner}/{repository}/{commit}/catalog.json"
+            ))
             .await?
         }
         CatalogFeed::Oci {
@@ -403,11 +458,9 @@ pub async fn sync_catalog(
             {
                 return Err("invalid OCI catalog reference".into());
             }
-            let manifest = fetch(
-                &format!("https://{registry}/v2/{repository}/manifests/sha256:{manifest_sha256}"),
-                hosts,
-                MAX_FEED,
-            )
+            let manifest = fetch_url(format!(
+                "https://{registry}/v2/{repository}/manifests/sha256:{manifest_sha256}"
+            ))
             .await?;
             if hex::encode(Sha256::digest(&manifest)) != *manifest_sha256 {
                 return Err("OCI manifest digest mismatch".into());
@@ -430,11 +483,9 @@ pub async fn sync_catalog(
                 .and_then(|s| s.strip_prefix("sha256:"))
                 .filter(|s| digest_hex(s))
                 .ok_or("invalid OCI layer digest")?;
-            let bytes = fetch(
-                &format!("https://{registry}/v2/{repository}/blobs/sha256:{digest}"),
-                hosts,
-                MAX_FEED,
-            )
+            let bytes = fetch_url(format!(
+                "https://{registry}/v2/{repository}/blobs/sha256:{digest}"
+            ))
             .await?;
             if hex::encode(Sha256::digest(&bytes)) != digest {
                 return Err("OCI layer digest mismatch".into());
@@ -511,3 +562,6 @@ mod tests {
         .is_err());
     }
 }
+
+#[cfg(test)]
+mod loopback_tests;
