@@ -263,6 +263,19 @@ impl JobStore {
     }
 
     /// List all running jobs (useful for explicit reconciliation).
+    /// Bounded recovery cursor for durable plugin lifecycle events.
+    pub fn succeeded_after(
+        &self,
+        cursor: i64,
+        limit: u32,
+    ) -> Result<Vec<(i64, Job)>, JobStoreError> {
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled, rowid FROM jobs WHERE rowid > ?1 AND state='succeeded' AND kind='agent_operation' ORDER BY rowid LIMIT ?2")?;
+        let rows = stmt.query_map(params![cursor, limit.clamp(1, 100)], |row| {
+            Ok((row.get::<_, i64>(10)?, Self::row_to_job(row)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn list_running(&self) -> Result<Vec<Job>, JobStoreError> {
         let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE state = ?1")?;
         let rows = stmt.query_map([JobState::Running.as_str()], Self::row_to_job)?;

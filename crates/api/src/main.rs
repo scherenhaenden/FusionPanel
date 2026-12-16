@@ -30,6 +30,7 @@ mod net_db_ext;
 mod node_jobs;
 mod otel_ext;
 mod php_ext;
+mod plugins;
 mod telemetry;
 mod websites;
 mod wordpress;
@@ -328,6 +329,7 @@ fn app(state: AppState) -> Router {
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
+        .merge(plugins::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
         .merge(host_security_api::routes())
@@ -392,6 +394,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     alerts::spawn_uptime_monitor(state.clone());
+    plugins::spawn_dispatcher(state.clone());
     let app = app(state);
 
     let listener = TcpListener::bind(&listen_addr).await?;
