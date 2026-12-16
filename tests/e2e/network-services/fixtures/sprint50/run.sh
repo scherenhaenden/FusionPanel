@@ -37,7 +37,7 @@ cleanup() {
         echo "DNSSEC fixture diagnostics" >&2
         docker logs --tail 35 "$signed" 2>&1 || true
         echo "Mail service diagnostics" >&2
-        docker exec "$mail" sh -c 'grep -Ei "warning|fatal|error|TLS|SSL" /var/log/mail.log | tail -40 || true' >&2 || true
+        docker exec "$mail" sh -c 'tail -30 /tmp/opendkim-fixture.log 2>/dev/null || true; grep -Ei "warning|fatal|error|TLS|SSL" /var/log/mail.log | tail -8 || true' >&2 || true
     fi
     for name in "$mail" "$dns" "$signed"; do
         if test "$(docker container inspect --format '{{index .Config.Labels "fusionpanel.s50.fixture"}}' "$name" 2>/dev/null || true)" = "$id"; then
@@ -135,8 +135,16 @@ docker exec -i "$mail" sh -ec '
     chmod 644 "$root/KeyTable" "$root/SigningTable"
     kill "$(cat /run/opendkim/opendkim.pid)"
     sleep 1
-    /usr/sbin/opendkim -x /etc/opendkim.conf
 ' < "$scratch/dkim-private.pem"
+docker exec -d "$mail" sh -c 'exec /usr/sbin/opendkim -f -x /etc/opendkim.conf > /tmp/opendkim-fixture.log 2>&1'
+ready=0
+for _ in $(seq 1 15); do
+    if docker exec "$mail" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8891), 1).close()' >/dev/null 2>&1; then
+        ready=1; break
+    fi
+    sleep 1
+done
+test "$ready" = 1 || { echo "OpenDKIM did not start" >&2; exit 1; }
 docker exec "$signed" sh /tmp/verify-dnssec.sh
 docker exec "$mail" postconf mail_version
 docker exec "$mail" dovecot --version
