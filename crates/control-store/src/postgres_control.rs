@@ -131,6 +131,17 @@ impl PostgresControlStore {
                 desired_state JSONB NOT NULL, observed_state JSONB,
                 PRIMARY KEY (source_id, resource_id)
             );
+            CREATE TABLE IF NOT EXISTS fp_nodes_state (
+                source_id UUID PRIMARY KEY, active BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            CREATE TABLE IF NOT EXISTS fp_control_nodes (
+                source_id UUID NOT NULL, node_id UUID NOT NULL, name TEXT NOT NULL,
+                token_hash TEXT NOT NULL, created_at TEXT NOT NULL, last_heartbeat TEXT NOT NULL,
+                revoked BOOLEAN NOT NULL, revoked_at TEXT, eligible BOOLEAN NOT NULL,
+                scope TEXT NOT NULL, tenant_id UUID,
+                PRIMARY KEY(source_id,node_id), UNIQUE(source_id,name)
+            );
+            CREATE INDEX IF NOT EXISTS fp_control_nodes_tenant ON fp_control_nodes(source_id,tenant_id);
             CREATE TABLE IF NOT EXISTS fp_leader_leases (
                 name TEXT PRIMARY KEY, owner UUID NOT NULL, token BIGINT NOT NULL CHECK (token > 0),
                 expires_at TIMESTAMPTZ NOT NULL
@@ -860,4 +871,7 @@ mod tests {
     }
 }
 
+mod nodes;
 mod restore;
+
+pub(crate) use nodes::NodeUpdate;

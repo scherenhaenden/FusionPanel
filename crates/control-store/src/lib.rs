@@ -252,10 +252,14 @@ pub enum StoreError {
     MailOperationInProgress,
     #[error("GA qualification gate blocked: {0}")]
     GaGateBlocked(String),
+
+    #[error("Node backend unavailable or not safely activated")]
+    NodeBackend,
 }
 
 pub struct ControlStore {
     conn: Connection,
+    node_backend: Option<std::sync::Mutex<PostgresControlStore>>,
 }
 
 impl ControlStore {
@@ -265,13 +269,19 @@ impl ControlStore {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::run_migrations(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            node_backend: None,
+        })
     }
 
     pub fn new_in_memory() -> Result<Self, StoreError> {
         let mut conn = Connection::open_in_memory()?;
         Self::run_migrations(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            node_backend: None,
+        })
     }
 
     fn run_migrations(conn: &mut Connection) -> Result<(), StoreError> {
@@ -1084,6 +1094,81 @@ impl ControlStore {
         Ok(())
     }
 
+    /// Enable only after verifying the persistent SQLite fence and PG source identity.
+    pub fn enable_postgres_nodes(
+        &mut self,
+        mut pg: PostgresControlStore,
+    ) -> Result<(), StoreError> {
+        pg.verify_nodes_source(&self.conn)
+            .map_err(|_| StoreError::NodeBackend)?;
+        self.node_backend = Some(std::sync::Mutex::new(pg));
+        Ok(())
+    }
+
+    /// A fenced source must never silently resume using SQLite node reads.
+    pub fn nodes_fenced(&self) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_fp_nodes_fence')",
+            [], |r| r.get(0),
+        )?)
+    }
+
+    fn with_pg_nodes<T>(
+        &self,
+        f: impl FnOnce(&mut PostgresControlStore) -> Result<T, PgControlError>,
+    ) -> Result<T, StoreError> {
+        let run = || {
+            let mut pg = self
+                .node_backend
+                .as_ref()
+                .ok_or(StoreError::NodeBackend)?
+                .lock()
+                .map_err(|_| StoreError::NodeBackend)?;
+            f(&mut pg).map_err(|error| match error {
+                PgControlError::Store(error) => error,
+                _ => StoreError::NodeBackend,
+            })
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            Ok(_) => Err(StoreError::NodeBackend),
+            Err(_) => run(),
+        }
+    }
+
+    /// Resolve tenant existence against the active resource repository.
+    pub fn node_tenant_exists(&self, tenant: Uuid) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            if let Some(exists) = self.with_pg_nodes(|pg| pg.node_tenant_known(tenant))? {
+                return Ok(exists);
+            }
+        }
+        self.tenant_exists(tenant)
+    }
+
+    /// Update heartbeat only if the presented credential is still current.
+    pub fn touch_node_authenticated(
+        &mut self,
+        id: Uuid,
+        hash: &str,
+        now: &str,
+    ) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_update(
+                    id,
+                    postgres_control::NodeUpdate::AuthenticatedTouch(hash, now),
+                )
+            });
+        }
+        Ok(self.conn.execute(
+            "UPDATE nodes SET last_heartbeat=?3 WHERE node_id=?1 AND token_hash=?2 AND revoked=0",
+            params![id.to_string(), hash, now],
+        )? == 1)
+    }
+
     pub fn register_node(
         &mut self,
         proposed_node_id: Uuid,
@@ -1102,41 +1187,56 @@ impl ControlStore {
         scope: &str,
         now: &str,
     ) -> Result<Uuid, StoreError> {
+        self.register_node_for_tenant(proposed_node_id, name, token_hash, scope, now, None)
+    }
+
+    /// Register or rotate a node without changing its tenant ownership.
+    pub fn register_node_for_tenant(
+        &mut self,
+        proposed_node_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scope: &str,
+        now: &str,
+        tenant: Option<Uuid>,
+    ) -> Result<Uuid, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_register(proposed_node_id, name, token_hash, scope, now, tenant)
+            });
+        }
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing: Option<(String, i64)> = tx
-            .query_row(
-                "SELECT node_id, revoked FROM nodes WHERE name = ?1 ORDER BY created_at, node_id LIMIT 1",
-                [name],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-
-        if let Some((existing_id, revoked)) = existing {
-            if revoked != 0 {
+        let existing: Option<(String, i64, Option<String>)> = tx.query_row(
+            "SELECT node_id,revoked,tenant_id FROM nodes WHERE name=?1 ORDER BY created_at,node_id LIMIT 1",
+            [name], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional()?;
+        if let Some((existing_id, revoked, owner)) = existing {
+            if revoked != 0 || owner != tenant.map(|id| id.to_string()) {
                 return Err(StoreError::WebsiteConflict);
             }
-            let existing_id = Uuid::parse_str(&existing_id)
-                .map_err(|error| StoreError::Parse(error.to_string()))?;
+            let id = Uuid::parse_str(&existing_id).map_err(|e| StoreError::Parse(e.to_string()))?;
             tx.execute(
-                "UPDATE nodes SET token_hash = ?1, last_heartbeat = ?2, scope = ?3 WHERE node_id = ?4",
-                params![token_hash, now, scope, existing_id.to_string()],
+                "UPDATE nodes SET token_hash=?1,last_heartbeat=?2,scope=?3 WHERE node_id=?4",
+                params![token_hash, now, scope, id.to_string()],
             )?;
             tx.commit()?;
-            return Ok(existing_id);
+            return Ok(id);
         }
-
         tx.execute(
-            "INSERT INTO nodes (node_id, name, token_hash, created_at, last_heartbeat, revoked, revoked_at, eligible, scope)
-             VALUES (?1, ?2, ?3, ?4, ?4, 0, NULL, 1, ?5)",
-            params![proposed_node_id.to_string(), name, token_hash, now, scope],
+            "INSERT INTO nodes(node_id,name,token_hash,created_at,last_heartbeat,revoked,revoked_at,eligible,scope,tenant_id)
+             VALUES(?1,?2,?3,?4,?4,0,NULL,1,?5,?6)",
+            params![proposed_node_id.to_string(),name,token_hash,now,scope,tenant.map(|id| id.to_string())],
         )?;
         tx.commit()?;
         Ok(proposed_node_id)
     }
 
     pub fn list_nodes(&self) -> Result<Vec<NodeRecord>, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| pg.node_list(None));
+        }
         let mut statement = self.conn.prepare(
             "SELECT node_id, name, created_at, last_heartbeat, revoked, revoked_at, eligible, scope
              FROM nodes ORDER BY created_at, node_id",
@@ -1172,7 +1272,23 @@ impl ControlStore {
         Ok(nodes)
     }
 
+    pub fn list_nodes_for_tenant(&self, tenant: Uuid) -> Result<Vec<NodeRecord>, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| pg.node_list(Some(tenant)));
+        }
+        let mut result = Vec::new();
+        for node in self.list_nodes()? {
+            if self.get_node_tenant(node.node_id)? == Some(Some(tenant)) {
+                result.push(node);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn node_token_hash(&self, node_id: Uuid) -> Result<Option<String>, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| pg.node_hash(node_id));
+        }
         Ok(self
             .conn
             .query_row(
@@ -1184,6 +1300,11 @@ impl ControlStore {
     }
 
     pub fn revoke_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_update(node_id, postgres_control::NodeUpdate::Revoke(now))
+            });
+        }
         let changed = self.conn.execute(
             "UPDATE nodes SET revoked = 1, revoked_at = ?1, eligible = 0 WHERE node_id = ?2",
             params![now, node_id.to_string()],
@@ -1197,6 +1318,14 @@ impl ControlStore {
         eligible: bool,
         scope: Option<&str>,
     ) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_update(
+                    node_id,
+                    postgres_control::NodeUpdate::Eligibility(eligible, scope),
+                )
+            });
+        }
         let changed = self.conn.execute(
             "UPDATE nodes SET eligible = ?1, scope = COALESCE(?2, scope) WHERE node_id = ?3 AND revoked = 0",
             params![if eligible { 1 } else { 0 }, scope, node_id.to_string()],
@@ -1205,6 +1334,9 @@ impl ControlStore {
     }
 
     pub fn node_exists(&self, node_id: Uuid) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return Ok(self.with_pg_nodes(|pg| pg.node_tenant(node_id))?.is_some());
+        }
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM nodes WHERE node_id = ?1)",
             [node_id.to_string()],
@@ -1213,6 +1345,11 @@ impl ControlStore {
     }
 
     pub fn touch_node(&mut self, node_id: Uuid, now: &str) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_update(node_id, postgres_control::NodeUpdate::Touch(now))
+            });
+        }
         let changed = self.conn.execute(
             "UPDATE nodes SET last_heartbeat = ?1 WHERE node_id = ?2",
             params![now, node_id.to_string()],
@@ -1223,6 +1360,9 @@ impl ControlStore {
     /// Returns `None` if the node does not exist, `Some(None)` if global/shared,
     /// or `Some(Some(tenant_id))` if bound to a specific tenant.
     pub fn get_node_tenant(&self, node_id: Uuid) -> Result<Option<Option<Uuid>>, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| pg.node_tenant(node_id));
+        }
         let row: Option<Option<String>> = self
             .conn
             .query_row(
@@ -1247,6 +1387,11 @@ impl ControlStore {
         node_id: Uuid,
         tenant_id: Option<Uuid>,
     ) -> Result<bool, StoreError> {
+        if self.node_backend.is_some() {
+            return self.with_pg_nodes(|pg| {
+                pg.node_update(node_id, postgres_control::NodeUpdate::Tenant(tenant_id))
+            });
+        }
         let changed = self.conn.execute(
             "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2",
             params![tenant_id.map(|t| t.to_string()), node_id.to_string()],

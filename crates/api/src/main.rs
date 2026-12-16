@@ -376,6 +376,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Ensure core control-store schema migrations are applied on the shared SQLite file
     let control_store = ControlStore::new(Path::new(&db_path))?;
+    let control_store = tokio::task::spawn_blocking(move || {
+        let mut store = control_store;
+        node_jobs::configure_nodes(&mut store)?;
+        Ok::<_, &'static str>(store)
+    })
+    .await
+    .map_err(|_| "node backend initialization failed")??;
     let job_path = PathBuf::from(&db_path);
     let jobs_store =
         tokio::task::spawn_blocking(move || jobs_backend::ApiJobs::configured(&job_path))
