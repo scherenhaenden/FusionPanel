@@ -702,13 +702,19 @@ mod tests {
         .unwrap_err();
         assert!(replay.uncertain);
         assert_eq!(docker.commands.lock().unwrap().len(), count);
-        assert!(!docker
-            .commands
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|args| args.first().is_some_and(|arg| arg == "rm")
-                && args.last() == Some(&rev1.container_name)));
+        let commands = docker.commands.lock().unwrap();
+        for name in [&rev1.container_name, &rev2.container_name] {
+            // Each revision is cleared once before staging. Neither is
+            // removed after the uncertain switch or during replay.
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|args| args.first().is_some_and(|arg| arg == "rm")
+                        && args.last() == Some(name))
+                    .count(),
+                1
+            );
+        }
     }
 
     #[tokio::test]
