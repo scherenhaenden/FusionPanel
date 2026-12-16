@@ -1,0 +1,103 @@
+name: Sprint 44 database grants and restore
+on:
+  pull_request:
+    branches: [sprint-44]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s44-database-restore-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  live-drivers:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'test/s44-database-restore')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: s44-postgres-fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: s44-mariadb-fixture
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s44-db-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+      FUSIONPANEL_PG_HOST: 127.0.0.1
+      FUSIONPANEL_PG_PORT: "5432"
+      FUSIONPANEL_PG_USER: postgres
+      FUSIONPANEL_PG_PASSWORD: s44-postgres-fixture
+      FUSIONPANEL_MARIADB_HOST: 127.0.0.1
+      FUSIONPANEL_MARIADB_PORT: "3306"
+      FUSIONPANEL_MARIADB_USER: root
+      FUSIONPANEL_MARIADB_PASSWORD: s44-mariadb-fixture
+      FP_S44_LIVE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check disposable runner and disk
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Start isolated S3 service and client bridges
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/s44-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 700 "$dir" "$dir/bin"
+          for name in psql pg_dump mysql mariadb mariadb-dump; do
+            ln -s "$GITHUB_WORKSPACE/tests/qualification/s44-database/client.py" "$dir/bin/$name"
+          done
+          echo "$dir/bin" >> "$GITHUB_PATH"
+          export MINIO_ROOT_USER=fpfixture MINIO_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          name="fp-s44-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker run -d --name "$name" --label "fp.s44.owner=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --memory=512m --cpus=1 --security-opt=no-new-privileges -p 127.0.0.1::9000 \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD minio/minio:RELEASE.2024-12-18T13-15-44Z server /data >/dev/null
+          port=$(docker port "$name" 9000/tcp | awk -F: '{print $NF}')
+          [[ "$port" =~ ^[0-9]+$ ]]
+          echo "FP_S44_S3_ENDPOINT=http://127.0.0.1:$port" >> "$GITHUB_ENV"
+          echo "FP_S44_S3_ACCESS=$MINIO_ROOT_USER" >> "$GITHUB_ENV"
+          echo "::add-mask::$MINIO_ROOT_PASSWORD"
+          echo "FP_S44_S3_SECRET=$MINIO_ROOT_PASSWORD" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 40); do
+            if curl -fsS "http://127.0.0.1:$port/minio/health/ready" >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Create bucket and exercise actual grants and restore drivers
+        env:
+          FP_PG_CONTAINER: ${{ job.services.postgres.id }}
+          FP_MARIA_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          python3 tests/qualification/s44-database/bucket.py
+          cargo fmt --manifest-path crates/agent/Cargo.toml --all -- --check
+          cargo test --locked --manifest-path crates/agent/Cargo.toml --test s44_database_restore_live -- --ignored --exact hosted_database_grants_and_local_remote_restore --test-threads=1 --nocapture
+      - name: Remove only this run's fixture
+        if: always()
+        run: |
+          set -euo pipefail
+          name="fp-s44-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          owner=$(docker inspect -f '{{ index .Config.Labels "fp.s44.owner" }}' "$name" 2>/dev/null || true)
+          if [[ "$owner" = "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then docker rm -f -v "$name"; fi
+          dir="$RUNNER_TEMP/s44-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ -d "$dir" && ! -L "$dir" ]]; then rm -rf -- "$dir"; fi
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/s44-db-cargo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
