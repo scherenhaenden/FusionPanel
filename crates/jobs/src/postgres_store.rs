@@ -230,13 +230,14 @@ impl PostgresJobStore {
     /// Copy while SQLite writers continue in WAL mode, then briefly lock writers
     /// to replay changed job IDs and install the persistent source fence.
     pub fn migrate_online_sqlite(&self, source: &mut JobStore) -> Result<()> {
-        self.migrate_online_with_snapshot_hook(source, || {})
+        self.migrate_online_with_snapshot_hook(source, || {}, || Ok(()))
     }
 
     fn migrate_online_with_snapshot_hook(
         &self,
         source: &mut JobStore,
         after_snapshot: impl FnOnce(),
+        before_activation: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let journal: String = source
             .conn
@@ -323,6 +324,7 @@ impl PostgresJobStore {
             cutover.execute_batch(&format!("DROP TRIGGER {name}"))?;
         }
         cutover.commit()?;
+        before_activation()?;
         tx.execute(
             "UPDATE fp_job_backend SET active=TRUE,migration_source=$1 WHERE singleton",
             &[&source_id],
@@ -787,6 +789,49 @@ mod online_tests {
 
     #[test]
     #[ignore = "requires isolated TLS PostgreSQL fixture"]
+    fn online_migration_recovers_after_fenced_source() {
+        let dsn = std::env::var("FP_S46_JOBS_RECOVERY_PG_DSN").expect("fixture DSN required");
+        let ca = std::fs::read(std::env::var("FP_S46_JOBS_PG_CA").expect("fixture CA required"))
+            .unwrap();
+        struct SourceFile(std::path::PathBuf);
+        impl Drop for SourceFile {
+            fn drop(&mut self) {
+                for suffix in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{suffix}", self.0.display()));
+                }
+            }
+        }
+        let file =
+            SourceFile(std::env::temp_dir().join(format!("fp-recovery-{}.sqlite", Uuid::new_v4())));
+        let mut source = JobStore::new(&file.0).unwrap();
+        let raw = rusqlite::Connection::open(&file.0).unwrap();
+        raw.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        let id = source.create("work", &json!({"recovery":true})).unwrap();
+        let pg = PostgresJobStore::connect_with_ca(&dsn, std::slice::from_ref(&ca)).unwrap();
+        // Simulate process failure after SQLite commits its fence but before PG commits.
+        assert!(
+            pg.migrate_online_with_snapshot_hook(
+                &mut source,
+                || {},
+                || Err(Error::MigrationConflict),
+            )
+            .is_err()
+        );
+        assert!(source.create("work", &json!({})).is_err());
+        assert_eq!(source.get(&id).unwrap().payload, json!({"recovery":true}));
+        assert!(matches!(pg.list(), Err(Error::BackendInactive)));
+        drop(pg);
+
+        // A new connection can retry only because PG rolled back its copy.
+        let reopened = PostgresJobStore::connect_with_ca(&dsn, &[ca]).unwrap();
+        reopened.migrate_online_sqlite(&mut source).unwrap();
+        reopened.verify_fenced_source(&source).unwrap();
+        assert_eq!(reopened.get(&id).unwrap().payload, json!({"recovery":true}));
+        assert!(source.create("work", &json!({})).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires isolated TLS PostgreSQL fixture"]
     fn online_migration_replays_concurrent_writes() {
         let dsn = std::env::var("FP_S46_JOBS_ONLINE_PG_DSN").expect("fixture DSN required");
         let ca = std::fs::read(std::env::var("FP_S46_JOBS_PG_CA").expect("fixture CA required"))
@@ -831,7 +876,7 @@ mod online_tests {
                 rusqlite::params![id, Utc::now().to_rfc3339()],
             ).unwrap();
             inserted = Some(id);
-        }).unwrap();
+        }, || Ok(())).unwrap();
         pg.verify_fenced_source(&source).unwrap();
         assert_eq!(pg.get(&changed).unwrap().payload, json!({"n":2}));
         assert!(matches!(pg.get(&deleted), Err(Error::NotFound(_))));
