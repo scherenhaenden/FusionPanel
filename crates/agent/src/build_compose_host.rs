@@ -77,6 +77,46 @@ pub(crate) fn protected_file(path: &Path) -> bool {
             std::fs::symlink_metadata(p).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0)
         })
 }
+/// Verify the daemon behind the dedicated account's socket is rootless.
+/// A socket pathname alone does not establish the daemon's security mode.
+pub(crate) async fn require_rootless_build_daemon(uid: u32) -> Result<(), String> {
+    use std::os::unix::fs::FileTypeExt;
+    if uid == 0 {
+        return Err("build account must be unprivileged".into());
+    }
+    let runtime = PathBuf::from(format!("/run/user/{uid}"));
+    let socket = runtime.join("docker.sock");
+    let dir = std::fs::symlink_metadata(&runtime).map_err(|_| "missing build runtime directory")?;
+    let meta = std::fs::symlink_metadata(&socket).map_err(|_| "missing rootless Docker socket")?;
+    if !dir.is_dir()
+        || dir.uid() != uid
+        || dir.mode() & 0o077 != 0
+        || !meta.file_type().is_socket()
+        || meta.uid() != uid
+        || meta.mode() & 0o007 != 0
+    {
+        return Err("untrusted build runtime socket".into());
+    }
+    let options = run(
+        "docker",
+        &["info", "--format", "{{json .SecurityOptions}}"],
+        Duration::from_secs(30),
+    )
+    .await?;
+    if !rootless_security_options(&options) {
+        return Err("build Docker daemon is not rootless".into());
+    }
+    Ok(())
+}
+
+fn rootless_security_options(raw: &str) -> bool {
+    serde_json::from_str::<Vec<String>>(raw).is_ok_and(|options| {
+        options
+            .iter()
+            .any(|option| option.split(',').any(|part| part == "name=rootless"))
+    })
+}
+
 fn revision_valid(revision: &str) -> bool {
     matches!(revision.len(), 40 | 64) && revision.bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -135,6 +175,7 @@ pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String>
     if uid == 0 || !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
         return Err("build requires an unprivileged account and private scratch directory".into());
     }
+    require_rootless_build_daemon(uid).await?;
     if let BuildFlavor::Buildpacks { builder } = &config.flavor {
         let Some((name, digest)) = builder.rsplit_once('@') else {
             return Err("builder must be pinned by digest".into());
@@ -723,7 +764,19 @@ pub async fn serve_wake_proxy(
 
 #[cfg(test)]
 mod compose_status_tests {
-    use super::{compose_ready, parse_request};
+    use super::{compose_ready, parse_request, rootless_security_options};
+
+    #[test]
+    fn rootless_daemon_requires_explicit_security_option() {
+        assert!(rootless_security_options(
+            r#"["name=seccomp,profile=builtin","name=rootless"]"#
+        ));
+        assert!(!rootless_security_options(
+            r#"["name=seccomp","name=cgroupns"]"#
+        ));
+        assert!(!rootless_security_options(r#"["name=not-rootless"]"#));
+        assert!(!rootless_security_options("invalid"));
+    }
 
     #[test]
     fn wake_proxy_validates_traceparent_and_strips_credentials() {

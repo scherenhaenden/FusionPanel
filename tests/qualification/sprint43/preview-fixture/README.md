@@ -46,3 +46,11 @@ external DNS and ingress verification remain operator responsibilities.
 The hosted workflow proves real API signing, targeting, deduplication and
 failure persistence. The transactional test covers persistence only. Neither
 provisions a rootless builder or proves a live Git-to-image-to-preview run.
+
+The build helper verifies the private user socket and the daemon's
+`name=rootless` security option before invoking the builder or removing a
+preview. The hosted rootless-guard workflow records prerequisite availability
+without installing software or changing host namespaces. Its parser test
+qualifies the guard only. A successful release requires a separately
+provisioned rootless builder and remains blocked until that environment is
+available for a real Git-to-image-to-Compose run.
