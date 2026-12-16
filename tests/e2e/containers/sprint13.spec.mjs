@@ -105,7 +105,7 @@ test('launches digest-pinned container, verifies lifecycle, isolation, restart i
   await page.getByRole('link', { name: 'Containers' }).click();
   await page.getByRole('button', { name: /Deploy App|Launch Container|Create Container/i }).click();
   await page.getByLabel('Container Name').fill(primaryName);
-  await page.getByLabel('Image').fill(imageRef);
+  await page.getByRole('textbox', { name: 'Image', exact: true }).fill(imageRef);
   await page.getByLabel(/Host Port/i).fill(String(workloadPort));
   await page.getByLabel(/Container Port/i).fill('8080');
   await page.getByRole('dialog').getByRole('button', { name: /Deploy Container|Launch|Create/i }).click();
@@ -138,7 +138,7 @@ test('launches digest-pinned container, verifies lifecycle, isolation, restart i
   // 5. Launch persistent workload, then verify collision and foreign-tenant rejection
   await page.getByRole('button', { name: /Deploy App|Launch Container|Create Container/i }).click();
   await page.getByLabel('Container Name').fill(persistentName);
-  await page.getByLabel('Image').fill(imageRef);
+  await page.getByRole('textbox', { name: 'Image', exact: true }).fill(imageRef);
   await page.getByLabel(/Host Port/i).fill(String(workloadPort));
   await page.getByLabel(/Container Port/i).fill('8080');
   await page.getByRole('dialog').getByRole('button', { name: /Deploy Container|Launch|Create/i }).click();
