@@ -1,0 +1,30 @@
+name: Sprint 45 hosted VM capability probe
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s45-vm-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect unprivileged VM prerequisites
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          for tool in qemu-system-x86_64 qemu-img cloud-localds xorriso genisoimage curl; do
+            if command -v "$tool" >/dev/null; then
+              echo "$tool available"
+            else
+              echo "$tool unavailable"
+            fi
+          done
+          if test -r /dev/kvm && test -w /dev/kvm; then
+            echo 'KVM device accessible'
+          else
+            echo 'KVM device unavailable'
+          fi
+          df -h / /tmp
