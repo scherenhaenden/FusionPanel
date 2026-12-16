@@ -608,7 +608,7 @@ pub fn sign_powerdns_zone(
     }
     let mut backup: Option<PathBuf> = None;
     let mut swapped = false;
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         no_sqlite_sidecars(&config.database)?;
         let _lock = lock_single_zone(&config.database, &config.domain)?;
         no_sqlite_sidecars(&config.database)?;
