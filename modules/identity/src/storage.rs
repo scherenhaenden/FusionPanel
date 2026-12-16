@@ -10,7 +10,7 @@ use crate::types::{SessionId, TenantId, User, UserId, UserStatus};
 
 /// SQLite persistence backend for identity, sessions, and role bindings.
 pub struct SqliteIdentityStore {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl SqliteIdentityStore {
