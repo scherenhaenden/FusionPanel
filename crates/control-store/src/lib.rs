@@ -295,7 +295,7 @@ impl ControlStore {
         }
 
         if user_version < 2 {
-            tx.execute(
+            tx.execute_batch(
                 r#"
                 CREATE TABLE nodes (
                     node_id TEXT PRIMARY KEY,
@@ -306,7 +306,6 @@ impl ControlStore {
                 );
                 CREATE INDEX idx_nodes_name ON nodes (name);
                 "#,
-                [],
             )?;
             tx.pragma_update(None, "user_version", 2)?;
         }
