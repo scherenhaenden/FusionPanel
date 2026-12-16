@@ -149,7 +149,8 @@ async fn append_audit_chain(
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::TenantManageUsers, None)?;
-    if req.actor.trim().is_empty() || req.action.trim().is_empty() || req.resource.trim().is_empty() {
+    if req.actor.trim().is_empty() || req.action.trim().is_empty() || req.resource.trim().is_empty()
+    {
         return Err(bad_request("actor, action, and resource are required"));
     }
     let now = Utc::now().to_rfc3339();
@@ -375,7 +376,13 @@ async fn ingest_site_csp_report(
     };
 
     let report = store
-        .record_site_csp_report(context.tenant_id.to_uuid(), site_id, &spec, disposition, &now)
+        .record_site_csp_report(
+            context.tenant_id.to_uuid(),
+            site_id,
+            &spec,
+            disposition,
+            &now,
+        )
         .map_err(|_| internal_error("Failed to record CSP violation report"))?;
     Ok((StatusCode::CREATED, Json(json!({ "report": report }))))
 }
@@ -391,7 +398,11 @@ async fn list_site_csp_reports(
     let store = state.control_store.lock().await;
     ensure_site_owned(&store, site_id, context.tenant_id.to_uuid())?;
     let reports = store
-        .list_site_csp_reports(context.tenant_id.to_uuid(), site_id, query.limit.unwrap_or(50))
+        .list_site_csp_reports(
+            context.tenant_id.to_uuid(),
+            site_id,
+            query.limit.unwrap_or(50),
+        )
         .map_err(|_| internal_error("Failed to list CSP violation reports"))?;
     Ok(Json(json!({ "reports": reports })))
 }
@@ -450,7 +461,10 @@ async fn register_release_provenance(
     let provenance = store
         .register_release_provenance(context.tenant_id.to_uuid(), &spec, &now)
         .map_err(|_| internal_error("Failed to register release provenance"))?;
-    Ok((StatusCode::CREATED, Json(json!({ "provenance": provenance }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "provenance": provenance })),
+    ))
 }
 
 async fn preflight_release_provenance(
@@ -547,7 +561,12 @@ async fn generate_agpl_bundle(
 
     let store = state.control_store.lock().await;
     let bundle = store
-        .generate_agpl_compliance_bundle(context.tenant_id.to_uuid(), &spec, &now, &offer_valid_until)
+        .generate_agpl_compliance_bundle(
+            context.tenant_id.to_uuid(),
+            &spec,
+            &now,
+            &offer_valid_until,
+        )
         .map_err(|_| internal_error("Failed to generate AGPL compliance bundle"))?;
     Ok((StatusCode::CREATED, Json(json!({ "bundle": bundle }))))
 }
@@ -683,7 +702,10 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(cfg["config"]["syslog_auth_token_configured"], true);
-        assert_eq!(cfg["config"]["syslog_auth_token_redacted"], "***redacted***");
+        assert_eq!(
+            cfg["config"]["syslog_auth_token_redacted"],
+            "***redacted***"
+        );
         assert!(!cfg.to_string().contains("super-secret-syslog-token-999"));
 
         // Export batch
