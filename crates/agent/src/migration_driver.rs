@@ -122,8 +122,6 @@ fn load(plan: Uuid) -> Result<HostConfig, MigrationDriverError> {
         .find(|(id, _)| *id == plan)
         .map(|(_, c)| c)
         .ok_or_else(|| fail("plan missing from trusted inventory"))?;
-    protected(&config.source_archive, false)?;
-    protected(&config.target_root, true)?;
     protected(&config.previous_root, true)?;
     protected(&config.state_directory, true)?;
     protected(&config.nginx_include, false)?;
@@ -287,6 +285,8 @@ pub async fn execute_migration_stage(
         .validate()
         .map_err(|_| fail("invalid stage request"))?;
     let config = load(payload.plan_id)?;
+    protected(&config.source_archive, false)?;
+    protected(&config.target_root, true)?;
     if payload.domain != config.domain
         || Path::new(&payload.source_archive_path) != config.source_archive
         || Path::new(&payload.target_document_root) != config.target_root
@@ -323,7 +323,7 @@ pub async fn execute_migration_stage(
         }
         return Ok(result(
             payload.plan_id,
-            "independent_target_staged",
+            "source_archive_staged",
             Some(j.archive_sha256),
             false,
             false,
@@ -365,7 +365,7 @@ pub async fn execute_migration_stage(
     match staged {
         Ok(hash) => Ok(result(
             payload.plan_id,
-            "independent_target_staged",
+            "source_archive_staged",
             Some(hash),
             false,
             false,
@@ -475,6 +475,7 @@ pub async fn execute_migration_cutover(
         .validate()
         .map_err(|_| fail("invalid cutover request"))?;
     let config = load(payload.plan_id)?;
+    protected(&config.target_root, true)?;
     if payload.domain != config.domain
         || Path::new(&payload.target_document_root) != config.target_root
         || Path::new(&payload.previous_document_root) != config.previous_root
