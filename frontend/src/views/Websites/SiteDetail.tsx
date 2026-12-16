@@ -1,6 +1,6 @@
 import { t } from '../../localization';
 import React, { useEffect, useState } from 'react';
-import { SiteTerminal } from '../../components/SiteTerminal';
+const SiteTerminal = React.lazy(() => import('../../components/SiteTerminal').then((module) => ({ default: module.SiteTerminal })));
 import {
   ApplyWebsiteTlsRequest,
   WebsiteRecord,
@@ -144,7 +144,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
       <button type="button" className="mb-4 rounded border px-3 py-2 text-sm" onClick={() => setTerminalOpen(!terminalOpen)}>
         {terminalOpen ? 'Close SSH terminal' : 'Open SSH terminal'}
       </button>
-      {terminalOpen && <SiteTerminal key={site.id} siteId={site.id} />}
+      {terminalOpen && <React.Suspense fallback={<p>Loading terminal…</p>}><SiteTerminal key={site.id} siteId={site.id} /></React.Suspense>}
       <dl className="grid gap-4 sm:grid-cols-2">
         <div>
           <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Domain</dt>
