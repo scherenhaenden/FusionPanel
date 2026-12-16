@@ -207,8 +207,14 @@ mod tests {
         assert_eq!(initial["target_release_version"], "1.0.0");
 
         // 3. Premature signoff must fail with 409 Conflict
-        let (status, premature) =
-            call(&router, "POST", "/v1/ga/signoff", Some(&admin), Some(json!({}))).await;
+        let (status, premature) = call(
+            &router,
+            "POST",
+            "/v1/ga/signoff",
+            Some(&admin),
+            Some(json!({})),
+        )
+        .await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(premature["error"]["code"], "conflict");
 
@@ -226,8 +232,14 @@ mod tests {
         assert_eq!(soak["slo_passed"], true);
 
         // Still 409 because DR drill and security sweep haven't passed yet
-        let (status, _) =
-            call(&router, "POST", "/v1/ga/signoff", Some(&admin), Some(json!({}))).await;
+        let (status, _) = call(
+            &router,
+            "POST",
+            "/v1/ga/signoff",
+            Some(&admin),
+            Some(json!({})),
+        )
+        .await;
         assert_eq!(status, StatusCode::CONFLICT);
 
         // 5. Run multi-region DR drill
