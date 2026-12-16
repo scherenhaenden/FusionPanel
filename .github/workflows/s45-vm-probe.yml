@@ -35,8 +35,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           base=$(mktemp -d /tmp/fp-s45-vm.XXXXXX)
           trap 'rm -rf -- "$base"' EXIT
-          mkdir -p "$base/archives/partial" "$base/root"
-          apt-get --download-only -o "Dir::Cache::archives=$base/archives" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" -y --no-install-recommends install qemu-system-x86 qemu-utils genisoimage
+          mkdir -p "$base/archives/partial" "$base/root" "$base/lists/partial"
+          apt-get -o "Dir::State::lists=$base/lists" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" update
+          apt-get --download-only -o "Dir::State::lists=$base/lists" -o "Dir::Cache::archives=$base/archives" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" -y --no-install-recommends install qemu-system-x86 qemu-utils genisoimage
           for deb in "$base"/archives/*.deb; do dpkg-deb -x "$deb" "$base/root"; done
           export LD_LIBRARY_PATH="$base/root/usr/lib/x86_64-linux-gnu:$base/root/lib/x86_64-linux-gnu"
           "$base/root/usr/bin/qemu-system-x86_64" --version
