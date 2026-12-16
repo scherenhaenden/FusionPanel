@@ -70,7 +70,7 @@ jobs:
           name="fp-s44-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker run -d --name "$name" --label "fp.s44.owner=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --memory=512m --cpus=1 --security-opt=no-new-privileges -p 127.0.0.1::9000 \
-            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD minio/minio:RELEASE.2024-12-18T13-15-44Z server /data >/dev/null
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD ghcr.io/coollabsio/minio@sha256:4f75fd76598afa23919555d1363e1fb13c632d9bcd4ce8edcf21d3cca2ed0579 server /data >/dev/null
           port=$(docker port "$name" 9000/tcp | awk -F: '{print $NF}')
           [[ "$port" =~ ^[0-9]+$ ]]
           echo "FP_S44_S3_ENDPOINT=http://127.0.0.1:$port" >> "$GITHUB_ENV"
