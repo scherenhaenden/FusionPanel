@@ -42,4 +42,33 @@ if gpgv --keyring "$tmp/apt/fusionpanel-archive-keyring.gpg" "$tmp/apt/dists/sta
   echo 'Unexpectedly accepted a modified Release file' >&2
   exit 1
 fi
-echo 'PASS: signed APT metadata, fingerprint rejection and tamper rejection'
+# Use an isolated APT state and a file-only source. No installation or host
+# configuration is changed. The actual APT client must authenticate the
+# repository and verify the downloaded package against the signed index.
+mkdir -p "$tmp/apt-client"/{lists/partial,archives/partial,empty,downloads}
+touch "$tmp/apt-client/status"
+printf 'deb [arch=amd64 signed-by=%s] file:%s stable main\n' \
+  "$tmp/apt/fusionpanel-archive-keyring.gpg" "$tmp/apt" > "$tmp/apt-client/sources.list"
+apt_opts=(
+  -o "Dir::Etc::main=/dev/null" -o "Dir::Etc::parts=$tmp/apt-client/empty"
+  -o "Dir::Etc::sourcelist=$tmp/apt-client/sources.list"
+  -o "Dir::Etc::sourceparts=$tmp/apt-client/empty"
+  -o "Dir::State::status=$tmp/apt-client/status"
+  -o "Dir::State::lists=$tmp/apt-client/lists"
+  -o "Dir::Cache::archives=$tmp/apt-client/archives"
+  -o "APT::Sandbox::User=$(id -un)" -o "APT::Update::Error-Mode=any"
+  -o "Acquire::Languages=none"
+)
+apt-get "${apt_opts[@]}" update
+(
+  cd "$tmp/apt-client/downloads"
+  apt-get "${apt_opts[@]}" download fusionpanel
+  cmp "$deb" fusionpanel_1.2.3_amd64.deb
+  rm -- fusionpanel_1.2.3_amd64.deb
+  printf x >> "$tmp/apt/pool/main/f/fusionpanel/fusionpanel_1.2.3_amd64.deb"
+  if apt-get "${apt_opts[@]}" download fusionpanel; then
+    echo 'APT unexpectedly accepted a modified package' >&2
+    exit 1
+  fi
+)
+echo 'PASS: signed APT metadata, client download, fingerprint and tamper rejection'
