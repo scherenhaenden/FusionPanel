@@ -34,6 +34,7 @@ mod net_db_ext;
 mod node_jobs;
 mod otel_ext;
 mod php_ext;
+mod plugins;
 mod resource_api;
 mod telemetry;
 mod websites;
@@ -330,6 +331,7 @@ fn app(state: AppState) -> Router {
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
+        .merge(plugins::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
         .merge(host_security_api::routes())
@@ -413,6 +415,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = tokio::task::spawn_blocking(resource_api::PostgresResources::from_env)
         .await
         .map_err(|_| "resource backend initialization failed")??;
+    plugins::spawn_dispatcher(state.clone());
     let app = app(state);
     let app = if let Some(backend) = backend {
         backend.spawn_maintenance();
