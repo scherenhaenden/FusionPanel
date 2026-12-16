@@ -273,12 +273,12 @@ pub fn update_wordpress_with_runner(
     base_dir: &Path,
     runner: &dyn WordPressRuntimeRunner,
     payload: &WordPressUpdatePayload,
-) -> Result<WordPressOperationResult, (WordPressDriverError, WordPressOperationResult)> {
+) -> Result<WordPressOperationResult, (WordPressDriverError, Box<WordPressOperationResult>)> {
     let root = wordpress_root(base_dir, &payload.document_root);
     let prev_manifest = load_manifest(&root).map_err(|e| {
         (
             WordPressDriverError::new("wordpress_manifest_missing", e),
-            WordPressOperationResult {
+            Box::new(WordPressOperationResult {
                 instance_id: payload.instance_id,
                 runtime_version: payload.current_version.clone(),
                 container_name: payload.container_name.clone(),
@@ -286,7 +286,7 @@ pub fn update_wordpress_with_runner(
                 restore_point_id: Some(payload.restore_point_id),
                 wp_admin_url: None,
                 rolled_back: false,
-            },
+            }),
         )
     })?;
 
@@ -316,7 +316,7 @@ pub fn update_wordpress_with_runner(
     if let Err(e) = write_secret_file(&prev_cfg_path, &new_cfg) {
         return Err((
             WordPressDriverError::new("wordpress_config_failed", e),
-            WordPressOperationResult {
+            Box::new(WordPressOperationResult {
                 instance_id: payload.instance_id,
                 runtime_version: prev_manifest.runtime_version,
                 container_name: payload.container_name.clone(),
@@ -324,7 +324,7 @@ pub fn update_wordpress_with_runner(
                 restore_point_id: Some(payload.restore_point_id),
                 wp_admin_url: None,
                 rolled_back: true,
-            },
+            }),
         ));
     }
 
@@ -369,7 +369,7 @@ pub fn update_wordpress_with_runner(
                     prev_manifest.runtime_version
                 ),
             ),
-            WordPressOperationResult {
+            Box::new(WordPressOperationResult {
                 instance_id: payload.instance_id,
                 runtime_version: prev_manifest.runtime_version,
                 container_name: payload.container_name.clone(),
@@ -377,7 +377,7 @@ pub fn update_wordpress_with_runner(
                 restore_point_id: Some(payload.restore_point_id),
                 wp_admin_url: Some(format!("https://{}/wp-admin/", payload.domain)),
                 rolled_back: true,
-            },
+            }),
         ));
     }
 
@@ -435,7 +435,7 @@ pub async fn execute_wordpress_install(
 
 pub async fn execute_wordpress_update(
     payload: &WordPressUpdatePayload,
-) -> Result<WordPressOperationResult, (WordPressDriverError, WordPressOperationResult)> {
+) -> Result<WordPressOperationResult, (WordPressDriverError, Box<WordPressOperationResult>)> {
     let payload = payload.clone();
     tokio::task::spawn_blocking(move || {
         let runner = DockerWordPressRunner;
@@ -445,7 +445,7 @@ pub async fn execute_wordpress_update(
     .map_err(|e| {
         (
             WordPressDriverError::new("wordpress_join_failed", e.to_string()),
-            WordPressOperationResult {
+            Box::new(WordPressOperationResult {
                 instance_id: Uuid::nil(),
                 runtime_version: String::new(),
                 container_name: String::new(),
@@ -453,7 +453,7 @@ pub async fn execute_wordpress_update(
                 restore_point_id: None,
                 wp_admin_url: None,
                 rolled_back: false,
-            },
+            }),
         )
     })?
 }
