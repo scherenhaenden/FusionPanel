@@ -718,7 +718,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         }
         assert!(
             Instant::now() < deadline,
-            "initial healthy probe not recorded"
+            "initial healthy probe not recorded: {checks}"
         );
         sleep(Duration::from_millis(100)).await;
     }
