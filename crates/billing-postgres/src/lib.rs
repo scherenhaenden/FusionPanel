@@ -8,8 +8,17 @@ use postgres::{Client, Transaction};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod directory;
+pub mod migration;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("billing PostgreSQL cutover is not active")]
+    NotActive,
+    #[error("billing migration failed")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("billing migration I/O failed")]
+    Io(#[from] std::io::Error),
     #[error("invalid billing input")]
     Invalid,
     #[error("billing resource not found")]
@@ -69,11 +78,25 @@ fn meter_from_key(value: &str) -> Result<Meter, Error> {
 // rows. Hash collisions only cause additional serialization.
 fn lock_tenant(tx: &mut Transaction<'_>, tenant: Uuid) -> Result<(), Error> {
     id(tenant)?;
+    tx.query_one("SELECT pg_advisory_xact_lock_shared(476183, 0)", &[])?;
+    ensure_active(tx)?;
     tx.query_one(
         "SELECT pg_advisory_xact_lock(476182, hashtext($1::text))",
         &[&tenant.to_string()],
     )?;
     Ok(())
+}
+
+fn ensure_active(client: &mut impl postgres::GenericClient) -> Result<(), Error> {
+    let active: bool = client.query_one(
+        "SELECT EXISTS(SELECT 1 FROM fp_billing_v1.migration WHERE singleton AND state='active')",
+        &[],
+    )?.get(0);
+    if active {
+        Ok(())
+    } else {
+        Err(Error::NotActive)
+    }
 }
 
 fn audit(
@@ -113,61 +136,6 @@ impl BillingPostgres {
         let mut tx = self.client.transaction()?;
         tx.query_one("SELECT pg_advisory_xact_lock(476182, 0)", &[])?;
         tx.batch_execute(include_str!("schema.sql"))?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Establish the tenant/reseller scope before subscribing. Existing status
-    /// is never overwritten by a repeated registration.
-    pub fn register_reseller(
-        &mut self,
-        tenant: Uuid,
-        reseller: Uuid,
-        sites: i64,
-        databases: i64,
-        disk_gb: i64,
-    ) -> Result<(), Error> {
-        id(reseller)?;
-        if sites < 0 || databases < 0 || disk_gb < 0 {
-            return Err(Error::Invalid);
-        }
-        let mut tx = self.client.transaction()?;
-        lock_tenant(&mut tx, tenant)?;
-        let inserted = tx.execute(
-            "INSERT INTO fp_billing_v1.resellers (tenant,id,status,sites,databases,disk_gb)
-             VALUES ($1,$2,'active',$3,$4,$5) ON CONFLICT DO NOTHING",
-            &[&tenant, &reseller, &sites, &databases, &disk_gb],
-        )?;
-        if inserted == 0 {
-            return Err(Error::Conflict);
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Update the trusted usage projection without changing billing status.
-    pub fn update_reseller_usage(
-        &mut self,
-        tenant: Uuid,
-        reseller: Uuid,
-        sites: i64,
-        databases: i64,
-        disk_gb: i64,
-    ) -> Result<(), Error> {
-        id(reseller)?;
-        if sites < 0 || databases < 0 || disk_gb < 0 {
-            return Err(Error::Invalid);
-        }
-        let mut tx = self.client.transaction()?;
-        lock_tenant(&mut tx, tenant)?;
-        if tx.execute(
-            "UPDATE fp_billing_v1.resellers SET sites=$3,databases=$4,disk_gb=$5
-             WHERE tenant=$1 AND id=$2",
-            &[&tenant, &reseller, &sites, &databases, &disk_gb],
-        )? != 1
-        {
-            return Err(Error::NotFound);
-        }
         tx.commit()?;
         Ok(())
     }
@@ -484,6 +452,7 @@ impl BillingPostgres {
     }
 
     pub fn billing_invoice(&mut self, tenant: Uuid, invoice: Uuid) -> Result<Invoice, Error> {
+        ensure_active(&mut self.client)?;
         id(tenant)?;
         id(invoice)?;
         let row = self
@@ -497,29 +466,12 @@ impl BillingPostgres {
         decode_invoice(&row)
     }
 
-    /// Read the billing-owned reseller projection. This does not enforce
-    /// suspension in the control plane until the caller integrates it.
-    pub fn reseller_billing_status(
-        &mut self,
-        tenant: Uuid,
-        reseller: Uuid,
-    ) -> Result<String, Error> {
-        id(tenant)?;
-        id(reseller)?;
-        self.client
-            .query_opt(
-                "SELECT status FROM fp_billing_v1.resellers WHERE tenant=$1 AND id=$2",
-                &[&tenant, &reseller],
-            )?
-            .map(|r| r.get(0))
-            .ok_or(Error::NotFound)
-    }
-
     pub fn billing_subscription(
         &mut self,
         tenant: Uuid,
         reseller: Uuid,
     ) -> Result<Subscription, Error> {
+        ensure_active(&mut self.client)?;
         id(tenant)?;
         id(reseller)?;
         let row = self.client.query_opt(
@@ -654,6 +606,7 @@ impl BillingPostgres {
     }
 
     pub fn billing_sample_targets(&mut self, after: &str) -> Result<Vec<(Uuid, Uuid)>, Error> {
+        ensure_active(&mut self.client)?;
         let rows = self.client.query(
             "SELECT tenant,reseller FROM fp_billing_v1.subscriptions
              WHERE tenant::text || ':' || reseller::text > $1 ORDER BY tenant,reseller LIMIT 100",
@@ -663,6 +616,7 @@ impl BillingPostgres {
     }
 
     pub fn reconcile_due_billing(&mut self, now: i64) -> Result<usize, Error> {
+        ensure_active(&mut self.client)?;
         if now < 0 {
             return Err(Error::Invalid);
         }
@@ -684,6 +638,7 @@ impl BillingPostgres {
         tenant: Uuid,
         reseller: Uuid,
     ) -> Result<Vec<serde_json::Value>, Error> {
+        ensure_active(&mut self.client)?;
         id(tenant)?;
         id(reseller)?;
         let rows = self.client.query(
@@ -785,7 +740,7 @@ fn reconcile(
         &[&tenant, &reseller],
     )?.ok_or(Error::NotFound)?;
     let previous: String = row.get(0);
-    let mut owns: bool = row.get(1);
+    let _owns: bool = row.get(1);
     let counts = tx.query_one(
         "SELECT COUNT(*),COUNT(*) FILTER (WHERE grace_until<=$3)
          FROM fp_billing_v1.invoices WHERE tenant=$1 AND reseller=$2 AND status='failed'",
@@ -800,31 +755,10 @@ fn reconcile(
     } else {
         "active"
     };
-    // Resolve the subscription first so the reactivation trigger can guard
-    // manual changes to the reseller projection.
     tx.execute(
-        "UPDATE fp_billing_v1.subscriptions SET status=$3
+        "UPDATE fp_billing_v1.subscriptions SET status=$3,owns_suspension=false
          WHERE tenant=$1 AND reseller=$2",
         &[&tenant, &reseller, &status],
-    )?;
-    if status == "suspended" && previous != "suspended" {
-        owns = tx.execute(
-            "UPDATE fp_billing_v1.resellers SET status='suspended'
-             WHERE tenant=$1 AND id=$2 AND status='active'",
-            &[&tenant, &reseller],
-        )? == 1;
-    } else if status != "suspended" && owns {
-        tx.execute(
-            "UPDATE fp_billing_v1.resellers SET status='active'
-             WHERE tenant=$1 AND id=$2 AND status='suspended'",
-            &[&tenant, &reseller],
-        )?;
-        owns = false;
-    }
-    tx.execute(
-        "UPDATE fp_billing_v1.subscriptions SET owns_suspension=$3
-         WHERE tenant=$1 AND reseller=$2",
-        &[&tenant, &reseller, &owns],
     )?;
     if previous != status {
         let action = match status {

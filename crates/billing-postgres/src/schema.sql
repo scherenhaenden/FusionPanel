@@ -1,11 +1,26 @@
 CREATE SCHEMA IF NOT EXISTS fp_billing_v1;
 CREATE TABLE IF NOT EXISTS fp_billing_v1.resellers (
- tenant uuid NOT NULL, id uuid NOT NULL,
- status text NOT NULL CHECK (status IN ('active','suspended','disabled')),
+ tenant uuid NOT NULL, id uuid NOT NULL, parent uuid,
+ name text NOT NULL, tier bigint NOT NULL CHECK (tier > 0),
+ contact_email text NOT NULL,
+ max_sites bigint NOT NULL CHECK (max_sites >= 0),
+ max_databases bigint NOT NULL CHECK (max_databases >= 0),
+ max_disk_gb bigint NOT NULL CHECK (max_disk_gb >= 0),
+ max_bandwidth_gb bigint NOT NULL CHECK (max_bandwidth_gb >= 0),
  sites bigint NOT NULL CHECK (sites >= 0),
  databases bigint NOT NULL CHECK (databases >= 0),
  disk_gb bigint NOT NULL CHECK (disk_gb >= 0),
- PRIMARY KEY (tenant,id)
+ bandwidth_gb bigint NOT NULL CHECK (bandwidth_gb >= 0),
+ status text NOT NULL CHECK (status IN ('active','suspended')),
+ created_at text NOT NULL, updated_at text NOT NULL,
+ PRIMARY KEY (tenant,id),
+ FOREIGN KEY (tenant,parent) REFERENCES fp_billing_v1.resellers(tenant,id)
+ DEFERRABLE INITIALLY DEFERRED
+);
+CREATE TABLE IF NOT EXISTS fp_billing_v1.migration (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ migration_id uuid NOT NULL, digest text NOT NULL,
+ state text NOT NULL CHECK (state IN ('imported','active'))
 );
 CREATE TABLE IF NOT EXISTS fp_billing_v1.plans (
  tenant uuid NOT NULL, id uuid NOT NULL, name text NOT NULL,
@@ -47,18 +62,3 @@ CREATE TABLE IF NOT EXISTS fp_billing_v1.audit (
  action text NOT NULL, resource text NOT NULL, actor text NOT NULL, occurred bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS billing_audit_scope ON fp_billing_v1.audit(tenant,reseller,occurred);
-CREATE OR REPLACE FUNCTION fp_billing_v1.prevent_billing_reactivation()
-RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- IF NEW.status='active' AND EXISTS (
-  SELECT 1 FROM fp_billing_v1.subscriptions
-  WHERE tenant=NEW.tenant AND reseller=NEW.id AND status='suspended'
- ) THEN
-  RAISE EXCEPTION 'billing suspension must be resolved first';
- END IF;
- RETURN NEW;
-END;
-$$;
-DROP TRIGGER IF EXISTS prevent_billing_reactivation ON fp_billing_v1.resellers;
-CREATE TRIGGER prevent_billing_reactivation BEFORE UPDATE OF status ON fp_billing_v1.resellers
- FOR EACH ROW EXECUTE FUNCTION fp_billing_v1.prevent_billing_reactivation();

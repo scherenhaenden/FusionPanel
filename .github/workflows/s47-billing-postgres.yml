@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ledger:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/s47-billing-postgres'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/s47-billing-postgres' || github.head_ref == 'feat/s47-billing-migration')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
