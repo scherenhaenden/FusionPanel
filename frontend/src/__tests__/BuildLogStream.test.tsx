@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { BuildLogStream } from '../components/BuildLogStream';
 
@@ -52,4 +52,23 @@ it('preserves the existing build stream and closes on change', () => {
   view.rerender(<BuildLogStream jobId="job-2" />);
   expect(source.close).toHaveBeenCalled();
   expect(TestEventSource.instances[1].url).toBe('/v1/realtime/build-jobs/job-2');
+});
+
+
+it('reconnects a closed stream and replaces replayed logs without duplication', () => {
+  render(<BuildLogStream jobId="job-1" />);
+  const first = TestEventSource.instances[0];
+  act(() => {
+    first.emit('build-job', { state: 'running', done: false, logs: [{ sequence: 1, text: 'first' }] });
+    first.onerror?.();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect logs' }));
+  expect(first.close).toHaveBeenCalled();
+  const second = TestEventSource.instances[1];
+  expect(second.url).toBe(first.url);
+  act(() => second.emit('build-job', { state: 'succeeded', done: true, logs: [
+    { sequence: 1, text: 'first' }, { sequence: 2, text: ' second' },
+  ] }));
+  expect(screen.getByText('first second')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Reconnect logs' })).not.toBeInTheDocument();
 });

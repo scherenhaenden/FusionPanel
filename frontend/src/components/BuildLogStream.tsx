@@ -9,11 +9,14 @@ type BuildLogStreamProps = {
 export const BuildLogStream: React.FC<BuildLogStreamProps> = ({ id, jobId, onDone }) => {
   const [text, setText] = useState('');
   const [connection, setConnection] = useState('Connecting');
+  const [attempt, setAttempt] = useState(0);
+  const [disconnected, setDisconnected] = useState(false);
   const doneCallback = useRef(onDone);
   useEffect(() => { doneCallback.current = onDone; }, [onDone]);
   useEffect(() => {
     setText('');
     setConnection('Connecting');
+    setDisconnected(false);
     if ((!id && !jobId) || typeof EventSource === 'undefined') {
       setConnection('Streaming unavailable');
       return;
@@ -23,8 +26,8 @@ export const BuildLogStream: React.FC<BuildLogStreamProps> = ({ id, jobId, onDon
       : `/v1/realtime/builds/${encodeURIComponent(id!)}`;
     const stream = new EventSource(url);
     let lastSequence = 0;
-    stream.onopen = () => setConnection('Connected');
-    stream.onerror = () => setConnection('Disconnected');
+    stream.onopen = () => { setDisconnected(false); setConnection('Connected'); };
+    stream.onerror = () => { setDisconnected(true); setConnection('Disconnected'); };
     stream.addEventListener('build', (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as { reset: boolean; text: string };
@@ -47,6 +50,7 @@ export const BuildLogStream: React.FC<BuildLogStreamProps> = ({ id, jobId, onDon
           }
         }
         setText((previous) => (previous + additions.join('')).slice(-65536));
+        setDisconnected(false);
         setConnection(data.state);
         if (data.done) {
           stream.close();
@@ -55,6 +59,8 @@ export const BuildLogStream: React.FC<BuildLogStreamProps> = ({ id, jobId, onDon
       } catch { setConnection('Invalid stream data'); }
     });
     return () => stream.close();
-  }, [id, jobId]);
-  return <div><p role="status">{connection}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap">{text}</pre></div>;
+  }, [id, jobId, attempt]);
+  return <div><p role="status">{connection}</p>{disconnected && (
+    <button type="button" className="underline" onClick={() => setAttempt((value) => value + 1)}>Reconnect logs</button>
+  )}<pre className="max-h-80 overflow-auto whitespace-pre-wrap">{text}</pre></div>;
 };
