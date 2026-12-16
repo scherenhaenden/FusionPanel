@@ -222,17 +222,13 @@ fn round_2(v: f64) -> f64 {
 
 fn is_safe_ssrf_target(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
-    if lower == "localhost"
+    !(lower == "localhost"
         || lower.starts_with("127.")
         || lower.starts_with("10.")
         || lower.starts_with("169.254.")
         || lower.starts_with("192.168.")
         || lower == "::1"
-        || lower.starts_with("fe80:")
-    {
-        return false;
-    }
-    true
+        || lower.starts_with("fe80:"))
 }
 
 fn is_safe_relative_path(path: &str) -> bool {
