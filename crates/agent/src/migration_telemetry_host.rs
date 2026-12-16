@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
@@ -53,6 +53,12 @@ fn protected_file(path: &Path, secret: bool) -> Result<(), String> {
     if !meta.is_file() || meta.permissions().mode() & if secret { 0o077 } else { 0o022 } != 0 {
         return Err("SSH credential file permissions are unsafe".into());
     }
+    for ancestor in path.ancestors().skip(1) {
+        let parent = std::fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
+        if parent.mode() & 0o022 != 0 || (parent.uid() != 0 && parent.uid() != meta.uid()) {
+            return Err("SSH credential parent directory is not protected".into());
+        }
+    }
     Ok(())
 }
 
@@ -95,6 +101,14 @@ impl CloudPanelConnection {
                 "ConnectTimeout=10",
                 "-o",
                 "RequestTTY=no",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "ClearAllForwardings=yes",
+                "-o",
+                "PermitLocalCommand=no",
             ])
             .arg("-o")
             .arg(format!("UserKnownHostsFile={known_hosts}"))
@@ -107,6 +121,8 @@ impl CloudPanelConnection {
             .arg("--")
             .arg(&self.host)
             .arg(remote)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -161,8 +177,12 @@ pub async fn extract_cloudpanel_sites(
     }
     let query = format!("SELECT {} FROM site LIMIT 1001", selected.join(","));
     let data = connection.query(&query).await?;
-    let rows: Vec<serde_json::Map<String, Value>> =
-        serde_json::from_slice(&data).map_err(|_| "invalid CloudPanel site response")?;
+    // sqlite3's JSON mode emits no bytes for an empty result set.
+    let rows: Vec<serde_json::Map<String, Value>> = if data.iter().all(u8::is_ascii_whitespace) {
+        Vec::new()
+    } else {
+        serde_json::from_slice(&data).map_err(|_| "invalid CloudPanel site response")?
+    };
     if rows.len() > 1000 {
         return Err("CloudPanel site count exceeds limit".into());
     }
@@ -330,6 +350,12 @@ async fn send_otlp(base: &str, signal: &str, traceparent: &str, body: Value) -> 
 pub async fn export_network_telemetry(base: &str, inbound: &str) -> Result<String, String> {
     let parent = TraceParent::parse(inbound)?;
     let counters = read_network_counters()?;
+    if counters
+        .iter()
+        .any(|c| c.received_bytes > i64::MAX as u64 || c.transmitted_bytes > i64::MAX as u64)
+    {
+        return Err("network counter exceeds OTLP signed integer range".into());
+    }
     let now = unix_nanos()?;
     let span_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
     let traceparent = format!("00-{}-{span_id}-{}", parent.trace_id, parent.flags);
