@@ -9,6 +9,7 @@ df -h / /tmp
 test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 12582912
 mkdir -p "$base"/{archives/partial,lists/partial,root,seed,payload}
 cleanup() {
+  if [[ -d "$base/gnupg" ]]; then GNUPGHOME="$base/gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; fi
   if [[ "$base" == /tmp/fp-s45-debian-vm-"${GITHUB_RUN_ID}"-"${GITHUB_RUN_ATTEMPT}" && ! -L "$base" ]]; then
     rm -rf -- "$base"
   fi
@@ -16,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 apt_options=(-o "Dir::State::lists=$base/lists" -o "Dir::Cache::archives=$base/archives" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
 apt-get "${apt_options[@]}" update
-apt-get --download-only "${apt_options[@]}" -y --no-install-recommends install --reinstall qemu-system-x86 qemu-system-common qemu-system-data qemu-utils seabios genisoimage
+apt-get --download-only "${apt_options[@]}" -y --no-install-recommends install --reinstall qemu-system-x86 qemu-system-common qemu-system-data qemu-utils seabios genisoimage apt-utils
 for deb in "$base"/archives/*.deb; do dpkg-deb -x "$deb" "$base/root"; done
 export LD_LIBRARY_PATH="$base/root/usr/lib/x86_64-linux-gnu:$base/root/lib/x86_64-linux-gnu"
 export QEMU_MODULE_DIR="$base/root/usr/lib/x86_64-linux-gnu/qemu"
@@ -29,7 +30,18 @@ iso="$base/root/usr/bin/genisoimage"
 env -u LD_LIBRARY_PATH -u QEMU_MODULE_DIR timeout 45m bash tests/qualification/sprint45/build-user-package.sh "$base/build"
 deb=$(find "$base/build/out" -maxdepth 1 -name '*.deb' -print -quit)
 test -n "$deb"
-cp "$deb" "$base/payload/fusionpanel.deb"
+# Build the actual signed APT repository with an ephemeral, task-local key.
+# The guest receives only its public key and repository.
+export GNUPGHOME="$base/gnupg"
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+  'FusionPanel disposable VM <fixture@example.invalid>' ed25519 sign 1d >/dev/null 2>&1
+fingerprint=$(gpg --batch --with-colons --list-secret-keys 2>/dev/null | awk -F: '$1=="fpr" {print $10; exit}')
+test -n "$fingerprint"
+env -u LD_LIBRARY_PATH -u QEMU_MODULE_DIR PATH="$base/root/usr/bin:$PATH" \
+  bash packaging/build-apt-repo.sh "$deb" "$base/payload/repo" stable "$fingerprint"
+gpgconf --kill gpg-agent
+test ! -e "$base/payload/gnupg"
 
 # Pin the official Debian Bookworm image and its published SHA-512.
 release=20261209-2687
@@ -60,7 +72,18 @@ for dependency in ca-certificates libc6 openssl passwd systemd; do
 done
 mkdir -p /mnt/fp
 mount -o ro -L FUSIONPKG /mnt/fp
-dpkg -i /mnt/fp/fusionpanel.deb >&3 2>&1
+# Restrict APT to the signed, read-only fixture repository. No network is present.
+mkdir -p /tmp/fp-apt/{lists/partial,archives/partial,empty,log}
+printf 'deb [arch=amd64 signed-by=/mnt/fp/repo/fusionpanel-archive-keyring.gpg] file:/mnt/fp/repo stable main\n' > /tmp/fp-apt/sources.list
+apt_opts=(-o Dir::Etc::main=/dev/null -o "Dir::Etc::parts=/tmp/fp-apt/empty"
+  -o "Dir::Etc::sourcelist=/tmp/fp-apt/sources.list" -o "Dir::Etc::sourceparts=/tmp/fp-apt/empty"
+  -o "Dir::Etc::trusted=/dev/null" -o "Dir::Etc::trustedparts=/tmp/fp-apt/empty"
+  -o "Dir::State::lists=/tmp/fp-apt/lists" -o "Dir::Cache::archives=/tmp/fp-apt/archives"
+  -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o "Dir::Log=/tmp/fp-apt/log"
+  -o APT::Update::Error-Mode=any -o Acquire::Languages=none
+  -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false)
+apt-get "${apt_opts[@]}" update >&3 2>&1
+apt-get "${apt_opts[@]}" -y --no-install-recommends install fusionpanel >&3 2>&1
 check() {
   for unit in fusionpanel.service fusionpanel-agent.service fusionpanel-nginx-helper.service; do
     systemctl is-active --quiet "$unit"
@@ -82,7 +105,7 @@ check() {
 check
 systemctl restart fusionpanel-nginx-helper.service fusionpanel.service fusionpanel-agent.service
 check
-dpkg -i /mnt/fp/fusionpanel.deb >&3 2>&1
+apt-get "${apt_opts[@]}" -y --reinstall --no-install-recommends install fusionpanel >&3 2>&1
 check
 dpkg --remove fusionpanel >&3 2>&1
 test ! -x /usr/bin/fusionpanel-api
@@ -123,4 +146,4 @@ if [ "$status" -ne 0 ] || ! grep -aq 'FP_S45_DEBIAN_VM_PASS' "$base/serial.log";
   echo "VM did not qualify, QEMU status=$status"
   exit 1
 fi
-echo 'PASS Debian Bookworm VM package install, systemd services, CLI, restart, reinstall and removal'
+echo 'PASS Debian Bookworm VM signed APT package install, systemd services, CLI, restart, reinstall and removal'
