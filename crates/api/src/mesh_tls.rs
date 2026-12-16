@@ -4,7 +4,7 @@ use axum::{
     extract::Request,
     http::{header::AUTHORIZATION, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::IntoResponse,
     Router,
 };
 use hyper_util::{rt::TokioIo, server::conn::auto::Builder, service::TowerToHyperService};

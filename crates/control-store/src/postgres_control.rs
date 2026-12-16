@@ -79,6 +79,11 @@ pub struct LeaderLease {
 impl PostgresControlStore {
     /// Require TLS with public WebPKI certificate verification.
     pub fn connect(dsn: &str, source: Uuid) -> Result<Self> {
+        Self::connect_with_ca(dsn, source, &[])
+    }
+
+    /// Add operator-provided DER trust anchors for a private PostgreSQL CA.
+    pub fn connect_with_ca(dsn: &str, source: Uuid, ca_der: &[Vec<u8>]) -> Result<Self> {
         if source.is_nil() {
             return Err(invalid("source ID is required"));
         }
@@ -89,6 +94,10 @@ impl PostgresControlStore {
         config.connect_timeout(Duration::from_secs(10));
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        for cert in ca_der {
+            roots.add(rustls::pki_types::CertificateDer::from(cert.clone()))
+                .map_err(|_| invalid("invalid PostgreSQL CA certificate"))?;
+        }
         let tls = rustls::ClientConfig::builder()
             .with_root_certificates(roots)
             .with_no_client_auth();
