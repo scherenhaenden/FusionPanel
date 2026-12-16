@@ -70,7 +70,7 @@ port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 # A transient user service provides the cgroup delegation required by K3s.
 # No system service, sysctl, AppArmor or host package is changed.
 systemd-run --user --unit="$unit" --description="$description" \
-  --property=Delegate=yes --property=MemoryMax=3G --property=TasksMax=512 \
+  --property="Delegate=cpu cpuset memory pids" --property=MemoryMax=3G --property=TasksMax=512 \
   --property=CPUQuota=200% --property=TimeoutStopSec=15s --property=KillMode=control-group \
   --property="StandardOutput=append:$dir/k3s.log" --property="StandardError=append:$dir/k3s.log" \
   --setenv="HOME=$dir/home" --setenv="PATH=$PATH" --setenv="LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
