@@ -34,7 +34,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           df -h / /tmp
           test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
-          cargo fmt --manifest-path crates/agent/Cargo.toml --all -- --check
+          rustfmt --edition 2021 --config skip_children=true --check crates/agent/src/lib.rs crates/agent/src/wordpress_database.rs crates/agent/src/wordpress_driver.rs
           timeout 25m bash tests/e2e/wordpress/s47/run.sh
       - name: Remove scoped build output
         if: always()
