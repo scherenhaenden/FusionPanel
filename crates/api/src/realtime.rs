@@ -352,8 +352,7 @@ async fn ssh_terminal(
         .lock()
         .await
         .get_website_for_tenant(site, tenant)
-        .map_err(|_| node_jobs::bad_request())?
-        .ok_or_else(node_jobs::bad_request)?;
+        .map_err(|_| node_jobs::bad_request())?;
     let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
     let allowed = std::env::var("FUSIONPANEL_STREAM_ORIGIN").ok();
     if origin.is_none() || origin != allowed.as_deref() {
