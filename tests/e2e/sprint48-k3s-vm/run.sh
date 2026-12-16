@@ -78,7 +78,8 @@ timeout 60m "$qemu" -machine pc,accel=tcg -smp 2 -m 4096 -bios "$bios" \
   -L "$scratch/root/usr/share/qemu" -drive "file=$scratch/overlay.qcow2,if=virtio,format=qcow2" \
   -drive "file=$scratch/seed.iso,if=ide,media=cdrom,readonly=on,index=0" \
   -drive "file=$scratch/payload.iso,if=ide,media=cdrom,readonly=on,index=1" \
-  -nic user,restrict=on,model=virtio-net-pci -vga none -display none \
+  -netdev user,id=fixture-net,restrict=on -device virtio-net-pci,netdev=fixture-net,romfile= \
+  -vga none -display none \
   -serial "file:$scratch/serial.log" -monitor none -no-reboot
 status=$?
 set -e
