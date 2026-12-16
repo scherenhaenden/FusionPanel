@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod host_v3;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -3537,3 +3539,5 @@ mod tests {
         );
     }
 }
+
+pub mod host_v2;
