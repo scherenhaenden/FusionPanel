@@ -71,7 +71,9 @@ async fn local_restic_backup_restore_and_tenant_isolation() {
         .is_err());
     assert!(!denied.exists());
 
-    let destination = restores.join("a");
+    // Restore the A snapshot into an independent directory named for domain B.
+    // The existing B source must remain unchanged. URL rewriting is outside this driver.
+    let destination = restores.join("b.example");
     restic
         .restore_with(&a.id, "tenant-a-site-a", &source_a, &destination, &policy)
         .await

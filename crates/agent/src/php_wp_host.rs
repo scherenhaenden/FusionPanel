@@ -172,6 +172,13 @@ fn restore(path: &Path, previous: &Option<Vec<u8>>) -> Result<(), String> {
     }
 }
 
+// Shared by the production operation and the real user-space FPM fixture.
+fn render_php_pool(target: &PhpPoolTarget, socket: &str) -> (String, String) {
+    let pool = format!("{MARKER}[fp-{}]\nuser = {}\ngroup = {}\nlisten = {socket}\nlisten.owner = {}\nlisten.group = {}\nlisten.mode = 0660\npm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 10s\n", target.site_id, target.user, target.user, target.nginx_user, target.nginx_user);
+    let nginx = format!("{NGINX_MARKER}fastcgi_pass unix:{socket};\n");
+    (pool, nginx)
+}
+
 /// Install a per-site socket pool and the operator-included Nginx FastCGI snippet.
 /// The include must already be referenced by the correct virtual host location.
 pub fn apply_php_pool(
@@ -292,8 +299,7 @@ pub fn apply_php_pool(
         .pool_directory
         .join(format!("fusionpanel-{}.conf", target.site_id));
     let socket = format!("/run/php/fusionpanel-{}.sock", target.site_id);
-    let pool_text = format!("{MARKER}[fp-{}]\nuser = {}\ngroup = {}\nlisten = {socket}\nlisten.owner = {}\nlisten.group = {}\nlisten.mode = 0660\npm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 10s\n", target.site_id, target.user, target.user, target.nginx_user, target.nginx_user);
-    let nginx_text = format!("{NGINX_MARKER}fastcgi_pass unix:{socket};\n");
+    let (pool_text, nginx_text) = render_php_pool(target, &socket);
     let old_pool = previous_file(&pool, MARKER)?;
     let old_nginx = previous_file(&target.nginx_include, NGINX_MARKER)?;
     replace(&pool, pool_text.as_bytes())?;
@@ -561,3 +567,6 @@ mod tests {
         assert_eq!(fs::read(file).unwrap(), b"unmanaged");
     }
 }
+
+#[cfg(test)]
+mod live_tests;
