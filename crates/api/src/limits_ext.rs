@@ -1196,4 +1196,59 @@ mod tests {
         assert_eq!(prev_webp["negotiated_format"], "webp");
         assert_eq!(prev_webp["content_encoding"], "identity");
     }
+    #[tokio::test]
+    async fn live_host_jobs_are_targeted_and_idempotent() {
+        let state = test_state();
+        let node = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let now = chrono::Utc::now().to_rfc3339();
+        state
+            .control_store
+            .lock()
+            .await
+            .register_node_with_scope(node, "host-node", "test-hash", "general", &now)
+            .unwrap();
+        let tenant = Uuid::new_v4();
+        let site = Uuid::new_v4();
+        let operation = || {
+            super::HostOperation::Quota(fusionpanel_agent_protocol::host_v2::QuotaRequest {
+                tenant_id: tenant,
+                site_id: site,
+                block_soft_kib: 10,
+                block_hard_kib: 20,
+                inode_soft: 1,
+                inode_hard: 2,
+            })
+        };
+        let mut headers = axum::http::HeaderMap::new();
+        assert!(super::enqueue_host_operation(
+            &state,
+            &headers,
+            node,
+            operation(),
+            json!({"key":"a"})
+        )
+        .await
+        .is_err());
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer test-admin-token"),
+        );
+        let first =
+            super::enqueue_host_operation(&state, &headers, node, operation(), json!({"key":"a"}))
+                .await
+                .ok()
+                .unwrap();
+        let retry =
+            super::enqueue_host_operation(&state, &headers, node, operation(), json!({"key":"a"}))
+                .await
+                .ok()
+                .unwrap();
+        assert_eq!(first, retry);
+        let mut jobs = state.jobs_store.lock().await;
+        assert!(jobs.claim(&other.to_string()).unwrap().is_none());
+        let job = jobs.claim(&node.to_string()).unwrap().unwrap();
+        assert_eq!(job.id, first);
+        assert_eq!(job.payload["version"], 2);
+    }
 }

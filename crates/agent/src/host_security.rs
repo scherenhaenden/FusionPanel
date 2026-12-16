@@ -104,11 +104,43 @@ fn valid_https_origin(origin: &str) -> bool {
 /// The runner permits focused tests without modifying the host.
 pub trait SecurityCommandRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<(), String>;
+    fn property(&self, _unit: &str, _property: &str) -> Result<String, String> {
+        Err("service property queries unavailable".into())
+    }
 }
 
 pub struct SystemSecurityCommandRunner;
 
 impl SecurityCommandRunner for SystemSecurityCommandRunner {
+    fn property(&self, unit: &str, property: &str) -> Result<String, String> {
+        let output = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        let stdout = output.reopen().map_err(|e| e.to_string())?;
+        let mut child = Command::new("systemctl")
+            .args(["show", "--value", "--property", property, unit])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) if status.success() => break,
+                Some(status) => return Err(format!("systemctl show exited with {status}")),
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("systemctl show timed out".into());
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        let value = std::fs::read_to_string(output.path()).map_err(|e| e.to_string())?;
+        if value.len() > 4096 {
+            return Err("unexpected service property size".into());
+        }
+        Ok(value.trim().to_owned())
+    }
     fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
         let mut child = Command::new(program)
             .args(args)
@@ -203,25 +235,39 @@ pub fn apply_host_security(
     };
     replace_file(&path, body.as_bytes())?;
     let path_str = path.to_str().ok_or("non-UTF8 target path")?;
-    let validated = validate(config, path_str, runner);
-    let activated = validated.and_then(|_| activate(config, path_str, runner));
+    let mut activation_attempted = false;
+    let activated = validate(config, path_str, runner).and_then(|_| {
+        activation_attempted = true;
+        activate(config, path_str, runner)
+    });
     if let Err(error) = activated {
-        let restored = match previous {
-            Some(bytes) => replace_file(&path, &bytes),
+        let mut recovery_errors = Vec::new();
+        if activation_attempted
+            && previous.is_none()
+            && matches!(config, HostSecurityConfig::AppArmorSite { .. })
+        {
+            if let Err(e) = runner.run("apparmor_parser", &["-R", path_str]) {
+                recovery_errors.push(format!("unload new profile: {e}"));
+            }
+        }
+        let restored = match &previous {
+            Some(bytes) => replace_file(&path, bytes),
             None => fs::remove_file(&path).map_err(|e| e.to_string()),
         };
-        if let Err(restore_error) = restored {
-            return Err(format!(
-                "{error}; restoring configuration failed: {restore_error}"
-            ));
+        if let Err(e) = restored {
+            recovery_errors.push(format!("restore file: {e}"));
         }
-        // Activation may have partially applied. Reload the previous state.
-        if let Err(reload_error) = activate(config, path_str, runner) {
-            return Err(format!(
-                "{error}; configuration restored, activation failed: {reload_error}"
-            ));
+        if activation_attempted
+            && (previous.is_some() || !matches!(config, HostSecurityConfig::AppArmorSite { .. }))
+        {
+            if let Err(e) = activate(config, path_str, runner) {
+                recovery_errors.push(format!("restore activation: {e}"));
+            }
         }
-        return Err(format!("{error}; previous configuration restored"));
+        return Err(format!(
+            "{error}; recovery errors: {}",
+            recovery_errors.join(", ")
+        ));
     }
     Ok(())
 }
@@ -256,6 +302,151 @@ pub fn remove_host_security(
         activate(config, path_str, runner)
             .map_err(|e| format!("{error}; configuration restored, activation failed: {e}"))?;
         return Err(format!("{error}; previous configuration restored"));
+    }
+    Ok(())
+}
+
+/// Attach a managed slice or AppArmor profile to existing, active site units.
+/// Only inventory-resolved UUIDs may be supplied. The caller serializes calls.
+pub fn apply_site_service_security(
+    root: &Path,
+    config: &HostSecurityConfig,
+    site_ids: &[uuid::Uuid],
+    runner: &dyn SecurityCommandRunner,
+) -> Result<(), String> {
+    let (dropin_name, setting, property, expected) = match config {
+        HostSecurityConfig::SitesSlice { .. } => (
+            "50-fusionpanel-slice.conf",
+            "Slice=fusionpanel-sites.slice".to_owned(),
+            "Slice",
+            "fusionpanel-sites.slice".to_owned(),
+        ),
+        HostSecurityConfig::AppArmorSite { site_id } if site_ids == [*site_id] => {
+            let profile = format!("fusionpanel-site-{site_id}");
+            (
+                "50-fusionpanel-apparmor.conf",
+                format!("AppArmorProfile={profile}"),
+                "AppArmorProfile",
+                profile,
+            )
+        }
+        _ => return Err("expected a site slice or matching AppArmor site".into()),
+    };
+    if site_ids.is_empty() || site_ids.iter().any(|id| id.is_nil()) {
+        return Err("at least one valid site is required".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut units = Vec::new();
+    for id in site_ids {
+        if !seen.insert(*id) {
+            return Err("duplicate site id".into());
+        }
+        let unit = format!("fusionpanel-site-{id}.service");
+        if runner.property(&unit, "LoadState")? != "loaded"
+            || runner.property(&unit, "ActiveState")? != "active"
+        {
+            return Err(format!("site unit {unit} is not loaded and active"));
+        }
+        units.push(unit);
+    }
+    let (absolute, _) = config.render()?;
+    let config_path = root.join(absolute.strip_prefix("/").map_err(|e| e.to_string())?);
+    let old_config = match fs::symlink_metadata(&config_path) {
+        Ok(m) if m.file_type().is_file() => {
+            Some(fs::read(&config_path).map_err(|e| e.to_string())?)
+        }
+        Ok(_) => return Err("managed config is not a regular file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut dropins = Vec::new();
+    for unit in &units {
+        let dir = root.join("etc/systemd/system").join(format!("{unit}.d"));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(dropin_name);
+        let old = match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_file() => Some(fs::read(&path).map_err(|e| e.to_string())?),
+            Ok(_) => return Err("managed drop-in is not a regular file".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        dropins.push((path, old));
+    }
+    apply_host_security(root, config, runner)?;
+    let result = (|| {
+        for (path, _) in &dropins {
+            replace_file(path, format!("[Service]\n{setting}\n").as_bytes())?;
+        }
+        runner.run("systemctl", &["daemon-reload"])?;
+        for unit in &units {
+            runner.run("systemctl", &["restart", unit])?;
+            if runner.property(unit, "ActiveState")? != "active"
+                || runner.property(unit, property)? != expected
+            {
+                return Err(format!(
+                    "unit {unit} did not report the expected {property}"
+                ));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut recovery_errors = Vec::new();
+        for (path, old) in &dropins {
+            let restored = match old {
+                Some(bytes) => replace_file(path, bytes),
+                None => match fs::remove_file(path) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(e.to_string()),
+                },
+            };
+            if let Err(e) = restored {
+                recovery_errors.push(e);
+            }
+        }
+        let path_str = config_path.to_str().ok_or("non-UTF8 config path")?;
+        let remove_new_profile =
+            old_config.is_none() && matches!(config, HostSecurityConfig::AppArmorSite { .. });
+        if !remove_new_profile {
+            let restored = match old_config {
+                Some(bytes) => replace_file(&config_path, &bytes),
+                None => fs::remove_file(&config_path).map_err(|e| e.to_string()),
+            };
+            if let Err(e) = restored {
+                recovery_errors.push(e);
+            } else if config_path.exists()
+                || !matches!(config, HostSecurityConfig::AppArmorSite { .. })
+            {
+                if let Err(e) = activate(config, path_str, runner) {
+                    recovery_errors.push(e);
+                }
+            }
+        }
+        if let Err(e) = runner.run("systemctl", &["daemon-reload"]) {
+            recovery_errors.push(e);
+        }
+        for unit in &units {
+            if let Err(e) = runner.run("systemctl", &["restart", unit]) {
+                recovery_errors.push(e);
+            }
+        }
+        // A newly loaded profile cannot be unloaded while a process still uses it.
+        // Keep the file if unloading fails so an operator can reconcile it.
+        if remove_new_profile {
+            match runner.run("apparmor_parser", &["-R", path_str]) {
+                Ok(()) => {
+                    if let Err(e) = fs::remove_file(&config_path) {
+                        recovery_errors.push(e.to_string());
+                    }
+                }
+                Err(e) => recovery_errors.push(format!("unload new profile: {e}")),
+            }
+        }
+        return Err(format!(
+            "{error}; recovery errors: {}",
+            recovery_errors.join(", ")
+        ));
     }
     Ok(())
 }
