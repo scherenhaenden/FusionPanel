@@ -60,7 +60,7 @@ impl GfsRetentionPlanner {
 
         // Sort snapshots from newest to oldest
         let mut sorted_snapshots: Vec<(T, DateTime<Utc>)> = snapshots.to_vec();
-        sorted_snapshots.sort_by(|a, b| b.1.cmp(&a.1));
+        sorted_snapshots.sort_by_key(|a| std::cmp::Reverse(a.1));
 
         let mut retained_indices: HashSet<usize> = HashSet::new();
 

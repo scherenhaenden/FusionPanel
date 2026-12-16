@@ -84,7 +84,7 @@ pub fn apply_retention_policy<P: AsRef<Path>>(
     }
 
     // Sort by modified time descending (newest first)
-    backups.sort_by(|a, b| b.1.cmp(&a.1));
+    backups.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let mut to_delete = Vec::new();
 

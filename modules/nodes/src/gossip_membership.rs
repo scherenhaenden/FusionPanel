@@ -97,11 +97,9 @@ impl GossipMembership {
                         node.state_changed_at = now;
                     }
                 }
-                NodeState::Dead => {
-                    if duration >= self.config.dead_timeout_secs {
-                        node.state = NodeState::Left;
-                        node.state_changed_at = now;
-                    }
+                NodeState::Dead if duration >= self.config.dead_timeout_secs => {
+                    node.state = NodeState::Left;
+                    node.state_changed_at = now;
                 }
                 _ => {}
             }

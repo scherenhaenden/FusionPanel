@@ -92,8 +92,8 @@ impl Task {
         let base_backoff = Duration::from_millis(self.base_backoff_ms);
 
         let bounded_attempt = attempt.min(127);
-        let temp = base_backoff.as_millis() as u128 * 2u128.pow(bounded_attempt);
-        let temp_duration = if temp > max_backoff.as_millis() as u128 {
+        let temp = base_backoff.as_millis() * 2u128.pow(bounded_attempt);
+        let temp_duration = if temp > max_backoff.as_millis() {
             max_backoff
         } else {
             Duration::from_millis(temp as u64)

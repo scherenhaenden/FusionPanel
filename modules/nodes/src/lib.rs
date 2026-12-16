@@ -19,7 +19,9 @@ pub use raft_state::*;
 pub mod ping_matrix;
 pub use ping_matrix::*;
 
+pub use affinity_evaluator::NodeInfo as AffinityNodeInfo;
 pub use affinity_evaluator::*;
+pub use gossip_membership::NodeInfo;
 pub mod wireguard_mesh;
 
 pub use wireguard_mesh::*;

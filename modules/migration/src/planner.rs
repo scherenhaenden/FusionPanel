@@ -54,11 +54,10 @@ impl Planner {
                         site_collisions.insert(&item.name);
                     }
                 }
-                InventoryItemType::Database => {
-                    if !db_names.insert(&item.name) {
+                InventoryItemType::Database
+                    if !db_names.insert(&item.name) => {
                         db_collisions.insert(&item.name);
                     }
-                }
                 _ => {}
             }
         }

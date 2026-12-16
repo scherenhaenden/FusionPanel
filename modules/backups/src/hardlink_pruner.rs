@@ -132,7 +132,7 @@ impl HardlinkSnapshotInventory {
         }
 
         // Sort descending by created_at (newest first)
-        snapshots.sort_by(|a, b| b.summary.created_at.cmp(&a.summary.created_at));
+        snapshots.sort_by_key(|a| std::cmp::Reverse(a.summary.created_at));
 
         Ok(Self { snapshots })
     }
@@ -304,10 +304,8 @@ impl HardlinkSnapshotInventory {
         }
 
         for to_remove in &plan.to_prune {
-            if !dry_run {
-                if to_remove.path.exists() {
-                    fs::remove_dir_all(&to_remove.path)?;
-                }
+            if !dry_run && to_remove.path.exists() {
+                fs::remove_dir_all(&to_remove.path)?;
             }
             pruned_snapshots.push(to_remove.path.clone());
         }
