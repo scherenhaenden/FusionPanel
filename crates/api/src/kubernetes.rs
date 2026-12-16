@@ -4,7 +4,7 @@ use crate::{node_jobs, websites, AppState, ErrorDetail, ErrorResponse};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, post, put},
+    routing::{get, post},
     Json, Router,
 };
 use identity::Permission;
