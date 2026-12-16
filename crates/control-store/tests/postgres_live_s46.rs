@@ -11,6 +11,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use uuid::Uuid;
 
 #[test]
+#[ignore = "requires the disposable hosted PostgreSQL TLS fixture"]
 fn postgres_tls_replication_fence_and_leases() {
     assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
     assert_eq!(
