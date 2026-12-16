@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Hosted, unprivileged Kubernetes fixture only.
+s48-user-acceptance = []
+
 [dependencies]
 axum = "0.8.9"
 chrono = "0.4"

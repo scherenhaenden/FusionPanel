@@ -24,6 +24,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[cfg(all(feature = "s48-user-acceptance", not(debug_assertions)))]
+compile_error!("s48-user-acceptance is restricted to debug fixture builds");
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cluster {
@@ -52,18 +55,67 @@ struct Scale {
     replicas: u32,
 }
 
+// Only the opt-in debug fixture accepts runner-owned files. Production
+// inventories and executables retain their root ownership requirements.
+#[cfg(feature = "s48-user-acceptance")]
+fn fixture_uid(path: &FsPath) -> Option<u32> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return None;
+    }
+    let dir = PathBuf::from(std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR")?);
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    if dir.parent()? != home
+        || !dir.file_name()?.to_str()?.starts_with(".fp-s48-")
+        || !path.starts_with(&dir)
+    {
+        return None;
+    }
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let uid = status
+        .lines()
+        .find(|line| line.starts_with("Uid:"))?
+        .split_whitespace()
+        .nth(2)?
+        .parse::<u32>()
+        .ok()?;
+    (uid != 0).then_some(uid)
+}
+
+fn kubectl_binary() -> Result<PathBuf, String> {
+    #[cfg(feature = "s48-user-acceptance")]
+    if let Some(dir) = std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR") {
+        let path = PathBuf::from(dir).join("kubectl");
+        if fixture_uid(&path).is_none() {
+            return Err("invalid hosted fixture".into());
+        }
+        protected_with_limit(&path, 256 * 1024 * 1024)?;
+        return Ok(path);
+    }
+    Ok(PathBuf::from("/usr/bin/kubectl"))
+}
+
 fn protected(path: &FsPath) -> Result<(), String> {
+    protected_with_limit(path, 1024 * 1024)
+}
+
+fn protected_with_limit(path: &FsPath, max_bytes: u64) -> Result<(), String> {
+    #[cfg(feature = "s48-user-acceptance")]
+    let fixture_owner = fixture_uid(path);
+    #[cfg(not(feature = "s48-user-acceptance"))]
+    let fixture_owner: Option<u32> = None;
     if !path.is_absolute() || std::fs::canonicalize(path).map_err(|e| e.to_string())? != path {
         return Err("invalid inventory path".into());
     }
     for p in path.ancestors() {
         let m = std::fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-        if m.uid() != 0 || m.mode() & 0o022 != 0 {
+        if (m.uid() != 0 && Some(m.uid()) != fixture_owner) || m.mode() & 0o022 != 0 {
             return Err("untrusted inventory path".into());
         }
     }
     let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    if !m.is_file() || m.mode() & 0o007 != 0 || m.len() > 1024 * 1024 {
+    if !m.is_file() || m.mode() & 0o007 != 0 || m.len() > max_bytes {
         return Err("invalid protected file".into());
     }
     Ok(())
@@ -158,7 +210,7 @@ async fn kubectl(c: &Cluster, args: &[&str], input: Option<&Value>) -> Result<St
     let _slot = slots()
         .try_acquire_owned()
         .map_err(|_| "Kubernetes concurrency limit")?;
-    let mut cmd = Command::new("/usr/bin/kubectl");
+    let mut cmd = Command::new(kubectl_binary()?);
     cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
@@ -226,6 +278,10 @@ async fn validate_context(c: &Cluster) -> Result<(), String> {
     let cluster = &clusters[0]["cluster"];
     let server = cluster["server"].as_str().ok_or("missing API server")?;
     let url = reqwest::Url::parse(server).map_err(|_| "invalid API server")?;
+    #[cfg(feature = "s48-user-acceptance")]
+    if fixture_uid(&c.kubeconfig).is_some() && url.host_str() != Some("127.0.0.1") {
+        return Err("hosted fixture requires loopback API".into());
+    }
     if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -461,7 +517,13 @@ async fn target(
         .into_iter()
         .find(|c| c.tenant_id == tenant && c.cluster_id == cluster)
         .ok_or_else(error)?;
-    validate_context(&c).await.map_err(|_| unavailable())?;
+    validate_context(&c).await.map_err(|_reason| {
+        #[cfg(feature = "s48-user-acceptance")]
+        if std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR").is_some() {
+            eprintln!("S48_FIXTURE: context validation: {_reason}");
+        }
+        unavailable()
+    })?;
     Ok((c, tenant, record.domain))
 }
 async fn deploy(
@@ -475,7 +537,13 @@ async fn deploy(
     for (kind, obj) in objects {
         upsert(&c, kind, obj, tenant, site)
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(|_reason| {
+                #[cfg(feature = "s48-user-acceptance")]
+                if std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR").is_some() {
+                    eprintln!("S48_FIXTURE: upsert {kind}: {_reason}");
+                }
+                unavailable()
+            })?;
     }
     let n = name(site);
     if body.replicas > 0 {
