@@ -20,6 +20,10 @@ concurrency:
 
 jobs:
   browser:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'feat/s44-runtime' || github.head_ref == 'sprint-44'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
