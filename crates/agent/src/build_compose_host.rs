@@ -1,7 +1,6 @@
 //! Bounded build and Compose operations for trusted, operator-provisioned projects.
 //! The caller resolves all paths and project IDs from protected local inventory.
 #![forbid(unsafe_code)]
-use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -462,8 +461,10 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
                     return Err("unauthorized".into());
                 }
                 let supplied = &value.as_bytes()[7..];
-                if ring::constant_time::verify_slices_are_equal(supplied, token.as_bytes()).is_err()
-                {
+                // Compare fixed-size MACs through the supported verification API.
+                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"fusionpanel-wake-proxy-token-check");
+                let expected = ring::hmac::sign(&key, token.as_bytes());
+                if ring::hmac::verify(&key, supplied, expected.as_ref()).is_err() {
                     return Err("unauthorized".into());
                 }
                 authorized = true;
