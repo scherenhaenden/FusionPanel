@@ -140,6 +140,28 @@ pub fn apply_egress(device: &DedicatedInterface, limit: EgressLimit,
     Ok(())
 }
 
+/// Restore the previous managed limit, or remove our qdisc if none existed.
+/// Refuses to touch a qdisc whose current state differs from the expected one.
+pub fn restore_egress(device: &DedicatedInterface, current: EgressLimit,
+                      previous: Option<EgressLimit>) -> Result<(), String> {
+    let (kind, handle) = root_kind(device)?;
+    if kind != "htb" || handle != "7f00:" {
+        return Err("refusing to restore an unknown root qdisc".into());
+    }
+    verify_class(device, current)?;
+    match previous {
+        Some(limit) => apply_egress(device, limit, Some(current)),
+        None => {
+            run("tc", &["qdisc", "del", "dev", &device.0, "root", "handle", "7f00:"])?;
+            let (kind, _) = root_kind(device)?;
+            if !matches!(kind.as_str(), "none" | "noqueue") {
+                return Err("root qdisc remains after removal".into());
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Update an operator-owned Nginx include atomically, validate the full
 /// configuration and reload. The parent directory must be trusted.
 pub fn apply_nginx_rate(include: &Path, bytes_per_second: u32) -> Result<(), String> {
