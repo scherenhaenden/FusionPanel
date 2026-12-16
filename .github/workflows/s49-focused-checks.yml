@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   focused:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s49-plugins'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/s49-plugins' || github.event.pull_request.head.ref == 'fix/s49-export-order')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

@@ -1575,6 +1575,8 @@ impl ControlStore {
     }
 }
 
+pub use plugin_outbox::{PluginDelivery, PluginEvent};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2051,5 +2053,3 @@ mod tests {
         assert_eq!(store.list_nodes().unwrap().len(), 1);
     }
 }
-
-pub use plugin_outbox::{PluginDelivery, PluginEvent};
