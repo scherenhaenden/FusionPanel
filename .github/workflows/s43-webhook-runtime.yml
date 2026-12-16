@@ -38,6 +38,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build API and CLI
         run: timeout 35m cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Check standalone agent and build helper
+        run: timeout 20m cargo check --locked --manifest-path crates/agent/Cargo.toml --lib --bins
       - name: Check real API webhook and directed failure
         env:
           FP_API_BINARY: /tmp/fp-s43-webhook-${{ github.run_id }}/debug/fusionpanel-api
