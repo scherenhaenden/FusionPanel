@@ -48,6 +48,7 @@ fn reserve() -> Result<OwnedSemaphorePermit, ErrorResponse> {
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/realtime/builds/{id}", get(build_events))
+        .route("/v1/realtime/build-jobs/{id}", get(build_job_events))
         .route("/v1/realtime/jobs/{id}", get(job_events))
         .route("/v1/realtime/network/{node_id}", get(network_events))
         .route("/v1/realtime/sites/{site_id}/ssh", get(ssh_terminal))
@@ -56,6 +57,7 @@ pub(super) fn routes() -> Router<AppState> {
 #[derive(Clone, Copy)]
 enum Feed {
     Build { tenant: Uuid, id: Uuid },
+    BuildJob { tenant: Uuid, id: Uuid },
     Network { node: Uuid },
     Job { id: Uuid },
 }
@@ -68,6 +70,7 @@ struct FeedState {
     logs: String,
     status: String,
     ticks: u32,
+    done: bool,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -80,6 +83,15 @@ async fn feed_authorized(app: &AppState, headers: &HeaderMap, feed: Feed) -> boo
             context.tenant_id.to_uuid() == tenant
                 && websites::require_website_permission(&context, Permission::SiteRead, None)
                     .is_ok()
+        }
+        Feed::BuildJob { tenant, id } => {
+            let Ok(context) = websites::website_authorization_context(app, headers).await else {
+                return false;
+            };
+            context.tenant_id.to_uuid() == tenant
+                && websites::require_website_permission(&context, Permission::SiteRead, None)
+                    .is_ok()
+                && build_job_exists(app, tenant, id).await
         }
         Feed::Network { .. } | Feed::Job { .. } => {
             node_jobs::require_global_observability_admin(app, headers)
@@ -94,7 +106,7 @@ fn feed_stream(
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let events = stream::unfold(state, |mut state| async move {
         loop {
-            if state.ticks >= 300 {
+            if state.done || state.ticks >= 300 {
                 return None;
             }
             if state.ticks > 0 {
@@ -136,6 +148,42 @@ fn feed_stream(
                     state.logs = snapshot;
                     state.status = build.status;
                     Event::default().event("build").data(data.to_string())
+                }
+                Feed::BuildJob { id, .. } => {
+                    let store = state.app.jobs_store.lock().await;
+                    let Ok(job) = store.get(&id.to_string()) else {
+                        return None;
+                    };
+                    let Ok(logs) = store.list_logs(&id.to_string()) else {
+                        return None;
+                    };
+                    let mut updates: Vec<_> = logs
+                        .into_iter()
+                        .filter(|log| log.sequence > state.seq as u64)
+                        .take(101)
+                        .collect();
+                    let more = updates.len() > 100;
+                    updates.truncate(100);
+                    let status = job.state.as_str().to_string();
+                    let terminal = !matches!(
+                        job.state,
+                        fusionpanel_jobs::JobState::Queued | fusionpanel_jobs::JobState::Running
+                    );
+                    if updates.is_empty() && status == state.status && !terminal {
+                        continue;
+                    }
+                    if let Some(last) = updates.last() {
+                        state.seq = i64::try_from(last.sequence).ok()?;
+                    }
+                    state.done = terminal && !more;
+                    state.status = status.clone();
+                    Event::default()
+                        .event("build-job")
+                        .id(state.seq.to_string())
+                        .data(
+                            json!({"job_id":id,"state":status,"logs":updates,"done":state.done})
+                                .to_string(),
+                        )
                 }
                 Feed::Job { id } => {
                     let logs = state.app.jobs_store.lock().await.list_logs(&id.to_string());
@@ -217,6 +265,87 @@ async fn build_events(
         logs: String::new(),
         status: String::new(),
         ticks: 0,
+        done: false,
+        _permit: permit,
+    }))
+}
+
+/// Accept only the host-build envelope and its explicitly targeted node.
+fn build_job_project(
+    job: &fusionpanel_jobs::Job,
+    tenant: Uuid,
+    target_node: Option<&str>,
+) -> Option<Uuid> {
+    if job.kind != "agent_operation"
+        || job.payload.get("version")?.as_u64()? != 1
+        || job.payload.get("operation")?.as_str()? != "build.host"
+    {
+        return None;
+    }
+    let uuid = |v: &serde_json::Value| Uuid::parse_str(v.as_str()?).ok().filter(|id| !id.is_nil());
+    uuid(job.payload.get("request_id")?)?;
+    let payload = job.payload.get("payload")?;
+    if uuid(payload.get("tenant_id")?)? != tenant {
+        return None;
+    }
+    let node = uuid(payload.get("node_id")?)?;
+    if Uuid::parse_str(target_node?).ok()? != node {
+        return None;
+    }
+    uuid(payload.get("project_id")?)
+}
+
+async fn build_job_exists(app: &AppState, tenant: Uuid, id: Uuid) -> bool {
+    if id.is_nil() {
+        return false;
+    }
+    let project = {
+        let store = app.jobs_store.lock().await;
+        let Ok(job) = store.get(&id.to_string()) else {
+            return false;
+        };
+        let Ok(node) = store.get_target_node(&id.to_string()) else {
+            return false;
+        };
+        build_job_project(&job, tenant, node.as_deref())
+    };
+    let Some(project) = project else {
+        return false;
+    };
+    app.control_store
+        .lock()
+        .await
+        .get_cicd_git_target(tenant, project)
+        .is_ok_and(|target| target.is_some())
+}
+
+async fn build_job_events(
+    State(app): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, ErrorResponse> {
+    let context = websites::website_authorization_context(&app, &headers).await?;
+    websites::require_website_permission(&context, Permission::SiteRead, None)?;
+    let tenant = context.tenant_id.to_uuid();
+    if !build_job_exists(&app, tenant, id).await {
+        return Err(node_jobs::bad_request());
+    }
+    let seq = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| *v >= 0)
+        .unwrap_or(0);
+    let permit = reserve()?;
+    Ok(feed_stream(FeedState {
+        app,
+        headers,
+        feed: Feed::BuildJob { tenant, id },
+        seq,
+        logs: String::new(),
+        status: String::new(),
+        ticks: 0,
+        done: false,
         _permit: permit,
     }))
 }
@@ -239,6 +368,7 @@ async fn job_events(
         logs: String::new(),
         status: String::new(),
         ticks: 0,
+        done: false,
         _permit: permit,
     }))
 }
@@ -261,6 +391,7 @@ async fn network_events(
         logs: String::new(),
         status: String::new(),
         ticks: 0,
+        done: false,
         _permit: permit,
     }))
 }
@@ -495,4 +626,120 @@ async fn terminal(
     }
     let _ = child.kill().await;
     let _ = child.wait().await;
+}
+
+#[cfg(test)]
+mod build_job_tests {
+    use super::*;
+    use crate::telemetry::tests::{session, test_state};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use fusionpanel_control_store::NewCicdGitTargetSpec;
+    use http_body_util::BodyExt;
+    use identity::{Role, SessionId};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn build_job_stream_is_tenant_bound_and_stops_on_revocation() {
+        let app = test_state();
+        let tenant = Uuid::new_v4();
+        let token = session(&app, tenant, Role::viewer()).await;
+        let foreign = session(&app, Uuid::new_v4(), Role::viewer()).await;
+        let target = app
+            .control_store
+            .lock()
+            .await
+            .create_cicd_git_target(
+                tenant,
+                &NewCicdGitTargetSpec {
+                    project_id: None,
+                    name: "fixture".into(),
+                    repo_url: "https://example.test/repo".into(),
+                    branch: "main".into(),
+                    provider: "github".into(),
+                    build_system: "nixpacks".into(),
+                    language: "nodejs".into(),
+                    domain: "example.test".into(),
+                    webhook_secret: "fixture-only".into(),
+                    auto_deploy: false,
+                },
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        let node = Uuid::new_v4().to_string();
+        let payload = json!({"version":1,"request_id":Uuid::new_v4(),"operation":"build.host",
+            "payload":{"tenant_id":tenant,"project_id":target.id,"node_id":node,
+            "build_system":"nixpacks","action":"build"}});
+        let id = {
+            let mut jobs = app.jobs_store.lock().await;
+            let (id, _) = jobs
+                .create_targeted_idempotent("agent_operation", &payload, "build", &payload, &node)
+                .unwrap();
+            let claimed = jobs.claim(&node).unwrap().unwrap();
+            assert_eq!(claimed.id, id);
+            jobs.append_log(&id, &node, "stdout", "build output")
+                .unwrap();
+            id
+        };
+        let request = |id: &str, bearer: &str| {
+            Request::builder()
+                .uri(format!("/v1/realtime/build-jobs/{id}"))
+                .header("authorization", format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let router = crate::app(app.clone());
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(&id, &foreign))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let other_id = app
+            .jobs_store
+            .lock()
+            .await
+            .create(
+                "agent_operation",
+                &json!({
+                    "version":1,"request_id":Uuid::new_v4(),"operation":"site.apply",
+                    "payload":{"tenant_id":tenant,"project_id":target.id,"node_id":node}
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(&other_id, &token))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let response = router.oneshot(request(&id, &token)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body();
+        let frame = tokio::time::timeout(Duration::from_secs(3), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let bytes = frame.into_data().unwrap();
+        let event = std::str::from_utf8(&bytes).unwrap();
+        assert!(event.contains("build-job") && event.contains("build output"));
+        app.identity_store
+            .lock()
+            .await
+            .revoke_session(token.parse::<SessionId>().unwrap(), "test")
+            .unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(4), body.frame())
+            .await
+            .unwrap()
+            .is_none());
+    }
 }
