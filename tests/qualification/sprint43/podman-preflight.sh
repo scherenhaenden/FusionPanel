@@ -91,6 +91,7 @@ C
 cc -static -Os -s -o "$base/context/service" "$base/context/service.c" || {
   echo 'BLOCKED: static C toolchain unavailable' >&2; exit 2;
 }
+chmod 755 "$base/context/service"
 cat > "$base/context/Containerfile" <<'EOF'
 FROM scratch
 COPY service /service
@@ -100,10 +101,20 @@ p build --network none --pull=never --tag "$image" "$base/context"
 p run --detach --name "$name" --network none --read-only --cap-drop all \
   --security-opt no-new-privileges --user 65534:65534 --pids-limit 32 \
   --memory 64m --cpus 1 "$image" >/dev/null
-test "$(p inspect --format '{{.State.Running}}' "$name")" = true
+require_running() {
+  local running
+  running=$(p inspect --format '{{.State.Running}}' "$name")
+  if [[ "$running" != true ]]; then
+    p logs "$name" >&2 || true
+    p inspect --format '{{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}' "$name" >&2 || true
+    echo 'Container did not remain running' >&2
+    return 1
+  fi
+}
+require_running
 p stop --time 2 "$name" >/dev/null
 test "$(p inspect --format '{{.State.Running}}' "$name")" = false
 p start "$name" >/dev/null
-test "$(p inspect --format '{{.State.Running}}' "$name")" = true
+require_running
 p stop --time 2 "$name" >/dev/null
 echo 'PASS: rootless Podman scratch image build, container start/stop/restart with limits'
