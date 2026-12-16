@@ -376,6 +376,8 @@ struct CompleteRequest<'a> {
 
 #[derive(Debug)]
 enum TypedOperation {
+    HostService(fusionpanel_agent_protocol::host_v3::HostServiceRequest),
+    Host(fusionpanel_agent_protocol::host_v2::HostRequest),
     SystemInfo,
     SiteValidate {
         domain: String,
@@ -623,6 +625,32 @@ impl AgentWorker {
         let mut extra_secret: Option<String> = None;
         let mut extra_secrets: Vec<String> = Vec::new();
         let outcome = match parse_operation(&job.payload) {
+            Ok(TypedOperation::HostService(request)) => match Uuid::parse_str(&node.node_id) {
+                Ok(node_id) => match crate::host_services::dispatch(node_id, &request).await {
+                    Ok(result) => OperationOutcome::success_with_result(
+                        "Host service operation completed".into(),
+                        result,
+                    ),
+                    Err(_) => OperationOutcome::failure(
+                        "Host service operation failed; inspect local inventory and service state",
+                    ),
+                },
+                Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+            },
+            Ok(TypedOperation::Host(request)) => match Uuid::parse_str(&node.node_id) {
+                Ok(node_id) => match tokio::task::spawn_blocking(move || {
+                    crate::host_runtime::dispatch_host_operation(node_id, &request)
+                })
+                .await
+                {
+                    Ok(Ok(())) => OperationOutcome::success("Host operation applied".into()),
+                    Ok(Err(_)) => OperationOutcome::failure(
+                        "Host operation failed; inspect local configuration and service state",
+                    ),
+                    Err(_) => OperationOutcome::failure("Host operation worker failed"),
+                },
+                Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+            },
             Ok(TypedOperation::TlsApply {
                 site_id,
                 domain,
@@ -1291,6 +1319,24 @@ fn site_spec_to_managed(spec: fusionpanel_agent_protocol::SiteSpec) -> ManagedSi
 }
 
 fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> {
+    if payload.get("version").and_then(Value::as_u64) == Some(3) {
+        let request: fusionpanel_agent_protocol::host_v3::HostServiceRequest =
+            serde_json::from_value(payload.clone())
+                .map_err(|_| OperationOutcome::failure("Malformed host service request"))?;
+        request
+            .validate()
+            .map_err(|_| OperationOutcome::failure("Invalid host service request"))?;
+        return Ok(TypedOperation::HostService(request));
+    }
+    if payload.get("version").and_then(Value::as_u64) == Some(2) {
+        let request: fusionpanel_agent_protocol::host_v2::HostRequest =
+            serde_json::from_value(payload.clone())
+                .map_err(|_| OperationOutcome::failure("Malformed host operation request"))?;
+        request
+            .validate()
+            .map_err(|_| OperationOutcome::failure("Invalid host operation request"))?;
+        return Ok(TypedOperation::Host(request));
+    }
     let request: ProtocolRequest = serde_json::from_value(payload.clone())
         .map_err(|_| OperationOutcome::failure("Malformed agent operation request"))?;
     if request.version != 1 {
@@ -1420,6 +1466,12 @@ fn execute_operation(
     site_operations: &dyn ManagedSiteOperations,
 ) -> OperationOutcome {
     match operation {
+        TypedOperation::HostService(_) => {
+            OperationOutcome::failure("Host service operation requires async worker execution")
+        }
+        TypedOperation::Host(_) => {
+            OperationOutcome::failure("Host operation requires asynchronous worker execution")
+        }
         TypedOperation::SystemInfo => {
             if !["/proc/stat", "/proc/meminfo", "/proc/diskstats"]
                 .iter()
@@ -2177,5 +2229,24 @@ mod tests {
         .expect("serialize complete");
         assert_eq!(complete["result"]["revision"], 1);
         assert_eq!(complete["result"]["dkim"]["selector"], "s2026");
+    }
+    #[test]
+    fn host_v2_requests_are_validated_without_host_execution() {
+        let request = json!({
+            "version": 2, "request_id": Uuid::new_v4(),
+            "operation": "host.quota.apply",
+            "payload": {
+                "tenant_id": Uuid::new_v4(), "site_id": Uuid::new_v4(),
+                "block_soft_kib": 10, "block_hard_kib": 20,
+                "inode_soft": 1, "inode_hard": 2
+            }
+        });
+        assert!(matches!(
+            parse_operation(&request),
+            Ok(TypedOperation::Host(_))
+        ));
+        let mut invalid = request;
+        invalid["payload"]["block_hard_kib"] = json!(0);
+        assert!(parse_operation(&invalid).is_err());
     }
 }
