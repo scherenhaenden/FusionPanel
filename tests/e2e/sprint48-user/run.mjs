@@ -93,11 +93,15 @@ try {
     try { return ctl('get', '--raw=/readyz') === 'ok'; } catch { return false; }
   }, 'Kubernetes API readiness', 90000);
   ctl('create', 'namespace', 'tenant-s48');
-  const bootstrap = JSON.parse(run('target/debug/fusionpanel-cli', ['--json', 'bootstrap', 'operator',
-    '--database-url', file('panel.sqlite'), '--username', 's48-admin', '--password', randomBytes(24).toString('hex')]));
+  const binDir = process.env.FP_S48_BIN_DIR || 'target/debug';
+  const password = randomBytes(24).toString('hex');
+  const bootstrap = JSON.parse(run(path.join(binDir, 'fusionpanel-cli'), ['--json', 'bootstrap', 'operator',
+    '--database-url', file('panel.sqlite'), '--username', 's48-admin', '--password', password]));
   writeFileSync(file('inventory.json'), '[]');
-  const app = start('target/debug/fusionpanel-api', [], { env: { ...env, FUSIONPANEL_ADMIN_TOKEN: admin,
+  const app = start(path.join(binDir, 'fusionpanel-api'), [], { env: { ...env, FUSIONPANEL_ADMIN_TOKEN: admin,
     FUSIONPANEL_DATABASE_URL: file('panel.sqlite'), FUSIONPANEL_LISTEN: '127.0.0.1:' + apiPort,
+    FUSIONPANEL_COOKIE_SECURE: 'false',
+    ...(process.env.FP_S48_BROWSER === '1' ? { FUSIONPANEL_FRONTEND_DIR: path.resolve('frontend/dist') } : {}),
     FUSIONPANEL_K8S_INVENTORY: file('inventory.json') }, stdio: ['ignore', 'ignore', 'pipe'] });
   app.stderr.on('data', chunk => {
     for (const line of String(chunk).split('\n')) if (line.startsWith('S48_FIXTURE:')) console.error(line);
@@ -124,22 +128,39 @@ try {
     context: 'fixture', namespace: 'tenant-s48', ingress_class: 'nginx', cluster_issuer: null, allowed_images: [image],
   }]));
   const endpoint = '/v1/kubernetes/clusters/' + cluster + '/sites/' + site.id;
-  const spec = { image, port: 8080, replicas: 0, tls: false };
-  await api('PUT', endpoint, spec);
-  await api('PUT', endpoint, spec);
-  let status = await api('GET', endpoint);
-  if (status.objects.length !== 3) throw new Error('Expected three Kubernetes resources');
-  await api('POST', endpoint + '/scale', { replicas: 1 });
-  status = await api('GET', endpoint);
-  if (status.objects.find(o => o.kind === 'deployment')?.spec?.replicas !== 1)
-    throw new Error('Scale did not persist');
-  // No kubelet or controller is running. The API must report missing logs.
-  await api('GET', endpoint + '/logs', undefined, 500);
-  await api('POST', endpoint + '/scale', { replicas: 0 });
-  await api('DELETE', endpoint);
-  status = await api('GET', endpoint);
-  if (status.objects.length !== 0) throw new Error('Resources remain after deletion');
-  console.log('Real Kubernetes API deploy, scale, missing-log error and delete passed. Pod logs require a kubelet.');
+  if (process.env.FP_S48_BROWSER === '1') {
+    const browser = start('node', [
+      'tests/e2e/browser/node_modules/@playwright/test/cli.js', 'test',
+      '--config=tests/e2e/browser/playwright.config.js',
+      's48-kubernetes.spec.js', '--project=chromium', '--workers=1', '--retries=0', '--reporter=line',
+    ], { stdio: 'inherit', env: { ...process.env, FUSIONPANEL_FRONTEND_URL: url,
+      FUSIONPANEL_E2E_USERNAME: 's48-admin', FUSIONPANEL_E2E_PASSWORD: password,
+      FP_S48_SITE: site.id, FP_S48_CLUSTER: cluster, FP_S48_IMAGE: image } });
+    await new Promise((resolve, reject) => {
+      browser.once('error', reject);
+      browser.once('exit', code => code === 0 ? resolve() : reject(new Error('Browser acceptance failed: ' + code)));
+    });
+    const finalStatus = await api('GET', endpoint);
+    if (finalStatus.objects.length !== 0) throw new Error('Resources remain after UI deletion');
+    console.log('Real browser and Kubernetes API deployment, scale and deletion passed. Pod logs require a kubelet.');
+  } else {
+    const spec = { image, port: 8080, replicas: 0, tls: false };
+    await api('PUT', endpoint, spec);
+    await api('PUT', endpoint, spec);
+    let status = await api('GET', endpoint);
+    if (status.objects.length !== 3) throw new Error('Expected three Kubernetes resources');
+    await api('POST', endpoint + '/scale', { replicas: 1 });
+    status = await api('GET', endpoint);
+    if (status.objects.find(o => o.kind === 'deployment')?.spec?.replicas !== 1)
+      throw new Error('Scale did not persist');
+    // No kubelet or controller is running. The API must report missing logs.
+    await api('GET', endpoint + '/logs', undefined, 500);
+    await api('POST', endpoint + '/scale', { replicas: 0 });
+    await api('DELETE', endpoint);
+    status = await api('GET', endpoint);
+    if (status.objects.length !== 0) throw new Error('Resources remain after deletion');
+    console.log('Real Kubernetes API deploy, scale, missing-log error and delete passed. Pod logs require a kubelet.');
+  }
 } finally {
   for (const child of children.reverse()) if (child.exitCode === null) child.kill();
   await new Promise(resolve => setTimeout(resolve, 500));
