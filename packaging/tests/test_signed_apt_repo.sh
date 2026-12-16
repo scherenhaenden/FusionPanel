@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Exercise real Debian metadata and signing with a disposable fixture package.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+for tool in dpkg-deb apt-ftparchive gpg gpgv; do
+  command -v "$tool" >/dev/null || { echo "BLOCKED: missing $tool" >&2; exit 2; }
+done
+tmp=$(mktemp -d)
+export GNUPGHOME="$tmp/gnupg"
+mkdir -m 0700 "$GNUPGHOME"
+cleanup() {
+  gpgconf --kill gpg-agent 2>/dev/null || true
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+mkdir -p "$tmp/payload"/{systemd,packaging,frontend/dist}
+for binary in fusionpanel-api fusionpanel-agent fusionpanel-cli fusionpanel-nginx-helper; do
+  printf '#!/bin/sh\nexit 0\n' > "$tmp/payload/$binary"
+  chmod 0755 "$tmp/payload/$binary"
+done
+cp "$root"/packaging/systemd/{fusionpanel.service,fusionpanel-agent.service,fusionpanel-nginx-helper.service} "$tmp/payload/systemd/"
+cp "$root/packaging/nginx-include.sh" "$tmp/payload/packaging/"
+printf '<!doctype html><title>fixture</title>\n' > "$tmp/payload/frontend/dist/index.html"
+bash "$root/packaging/build-deb.sh" --payload-dir "$tmp/payload" --output-dir "$tmp/deb" \
+  --version 1.2.3 --source-sha "$(printf '%040d' 1)" --source-date-epoch 1700000000
+deb="$tmp/deb/fusionpanel_1.2.3_amd64.deb"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+  'FusionPanel isolated fixture <fixture@example.invalid>' ed25519 sign 1d >/dev/null 2>&1
+fingerprint=$(gpg --batch --with-colons --list-secret-keys 2>/dev/null | awk -F: '$1=="fpr" {print $10; exit}')
+test -n "$fingerprint"
+if bash "$root/packaging/build-apt-repo.sh" "$deb" "$tmp/wrong" stable 0000000000000000000000000000000000000000 2>/dev/null; then
+  echo 'Unexpectedly accepted a wrong signing fingerprint' >&2
+  exit 1
+fi
+test ! -e "$tmp/wrong"
+bash "$root/packaging/build-apt-repo.sh" "$deb" "$tmp/apt" stable "$fingerprint"
+gpgv --keyring "$tmp/apt/fusionpanel-archive-keyring.gpg" "$tmp/apt/dists/stable/InRelease"
+grep -q '^Package: fusionpanel$' "$tmp/apt/dists/stable/main/binary-amd64/Packages"
+cp "$tmp/apt/dists/stable/Release" "$tmp/tampered"
+printf '\nchanged\n' >> "$tmp/tampered"
+if gpgv --keyring "$tmp/apt/fusionpanel-archive-keyring.gpg" "$tmp/apt/dists/stable/Release.gpg" "$tmp/tampered" 2>/dev/null; then
+  echo 'Unexpectedly accepted a modified Release file' >&2
+  exit 1
+fi
+echo 'PASS: signed APT metadata, fingerprint rejection and tamper rejection'

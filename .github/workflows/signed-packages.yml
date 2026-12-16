@@ -75,6 +75,7 @@ jobs:
   sign:
     needs: build
     runs-on: ubuntu-latest
+    container: ubuntu:24.04
     # Configure required reviewers and restrict this environment to master.
     environment: package-signing
     timeout-minutes: 20
@@ -89,8 +90,8 @@ jobs:
           path: packages
       - name: Install signing tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apt-utils gnupg
+          apt-get update
+          apt-get install -y --no-install-recommends apt-utils gnupg ca-certificates git
       - uses: sigstore/cosign-installer@v3
         with:
           cosign-release: v2.4.3
