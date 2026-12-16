@@ -50,7 +50,9 @@ impl WireGuardMeshConfigurator {
 
     pub fn add_node(&mut self, node: WireGuardNode) -> Result<(), WireGuardError> {
         if node.id.is_empty() {
-            return Err(WireGuardError::InvalidConfig("Node ID cannot be empty".into()));
+            return Err(WireGuardError::InvalidConfig(
+                "Node ID cannot be empty".into(),
+            ));
         }
         if node.private_key.is_empty() || node.public_key.is_empty() {
             return Err(WireGuardError::InvalidConfig("Keys cannot be empty".into()));
@@ -72,7 +74,12 @@ impl WireGuardMeshConfigurator {
         }
     }
 
-    pub fn set_psk(&mut self, node_a: &str, node_b: &str, psk: String) -> Result<(), WireGuardError> {
+    pub fn set_psk(
+        &mut self,
+        node_a: &str,
+        node_b: &str,
+        psk: String,
+    ) -> Result<(), WireGuardError> {
         if !self.nodes.contains_key(node_a) {
             return Err(WireGuardError::NodeNotFound(node_a.to_string()));
         }
@@ -91,7 +98,9 @@ impl WireGuardMeshConfigurator {
     }
 
     pub fn generate_config(&self, target_node_id: &str) -> Result<String, WireGuardError> {
-        let target_node = self.nodes.get(target_node_id)
+        let target_node = self
+            .nodes
+            .get(target_node_id)
             .ok_or_else(|| WireGuardError::NodeNotFound(target_node_id.to_string()))?;
 
         let mut config = String::new();
@@ -106,7 +115,8 @@ impl WireGuardMeshConfigurator {
         }
 
         // Sort peers by ID to make output deterministic
-        let mut peer_ids: Vec<&String> = self.nodes.keys().filter(|k| *k != target_node_id).collect();
+        let mut peer_ids: Vec<&String> =
+            self.nodes.keys().filter(|k| *k != target_node_id).collect();
         peer_ids.sort();
 
         for peer_id in peer_ids {

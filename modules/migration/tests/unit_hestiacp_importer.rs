@@ -20,7 +20,10 @@ fn test_parse_valid_configuration() {
     assert_eq!(sites.len(), 2);
 
     assert_eq!(sites[0].domain, "example.com");
-    assert_eq!(sites[0].aliases, vec!["www.example.com", "mail.example.com"]);
+    assert_eq!(
+        sites[0].aliases,
+        vec!["www.example.com", "mail.example.com"]
+    );
     assert_eq!(sites[0].ssl_enabled, true);
     assert_eq!(sites[0].php_version, Some("8.1".to_string()));
     assert_eq!(sites[0].web_backend, "fpm-8.1");
@@ -62,7 +65,7 @@ fn test_sanitize_malicious_domain() {
     // example.com/../malicious is rejected by `/` or `..`
     // example.com\0null is rejected by `\0` control char or literal null
     // test\nnewline is rejected by control char
-    
+
     // Only normal.com should be valid
     assert_eq!(sites.len(), 1);
     assert_eq!(sites[0].domain, "normal.com");

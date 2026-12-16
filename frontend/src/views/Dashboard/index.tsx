@@ -1,5 +1,6 @@
 import React, { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
+import { PluginExtensions } from '../../components/PluginExtensions';
 import {
   AlertDeliveryRecord,
   AlertMetric,
@@ -250,6 +251,8 @@ export const Dashboard: React.FC = () => {
           </button>
         </div>
       )}
+
+      <PluginExtensions slot="dashboard" />
 
       <section aria-labelledby="telemetry-heading" className="space-y-4">
         <div>

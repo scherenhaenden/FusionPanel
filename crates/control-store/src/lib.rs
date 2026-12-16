@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod admin_ext;
+mod backup_destinations;
 mod backups;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -19,7 +20,6 @@ mod databases;
 mod deployments;
 mod dns;
 mod ga_ext;
-mod backup_destinations;
 mod ha_mig_ext;
 mod limits_ext;
 mod mail;
@@ -28,6 +28,7 @@ mod mobility_ext;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
+mod plugin_outbox;
 mod security;
 mod telemetry;
 mod tls;
@@ -42,8 +43,8 @@ pub use admin_ext::{
     UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
 };
 pub use backup_destinations::{
-    BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination,
-    RestoreVerificationRecord, ResticSnapshotRecord,
+    BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination, ResticSnapshotRecord,
+    RestoreVerificationRecord,
 };
 pub use backups::{
     BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
@@ -58,11 +59,11 @@ pub use cicd_ext::{
     SUPPORTED_BUILD_SYSTEMS,
 };
 pub use cloudpanel_ext::{
-    discover_cloudpanel_from_json, discover_cloudpanel_from_sqlite, write_cloudpanel_sqlite_fixture,
-    CloudPanelCronJobSpec, CloudPanelCutoverRecord, CloudPanelCutoverSpec, CloudPanelDatabaseSpec,
-    CloudPanelDiffCron, CloudPanelDiffDatabase, CloudPanelDiffSite, CloudPanelDiscoveryResult,
-    CloudPanelDryRunDiff, CloudPanelImportRecord, CloudPanelSiteSpec, CloudPanelTlsCertSpec,
-    CutoverStepResult,
+    discover_cloudpanel_from_json, discover_cloudpanel_from_sqlite,
+    write_cloudpanel_sqlite_fixture, CloudPanelCronJobSpec, CloudPanelCutoverRecord,
+    CloudPanelCutoverSpec, CloudPanelDatabaseSpec, CloudPanelDiffCron, CloudPanelDiffDatabase,
+    CloudPanelDiffSite, CloudPanelDiscoveryResult, CloudPanelDryRunDiff, CloudPanelImportRecord,
+    CloudPanelSiteSpec, CloudPanelTlsCertSpec, CutoverStepResult,
 };
 pub use compliance_ext::{
     is_valid_sha256_hex, render_csp_header, sha256_hex, validate_csp_directive,
@@ -96,6 +97,21 @@ pub use ga_ext::{
     GaSoakBenchmarkRecord, GaStatusSummary, RunDrDrillSpec, RunSoakBenchmarkSpec,
     SecuritySweepCheck, CATALOG_TOTAL_FEATURES, GA_RELEASE_VERSION,
 };
+pub use ha_mig_ext::{
+    is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
+    HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
+    MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
+};
+pub use limits_ext::{
+    compute_bandwidth_state, compute_quota_state, is_valid_apparmor_profile,
+    is_valid_safe_abs_path, is_valid_systemd_slice, is_valid_unix_identifier,
+    render_bandwidth_config, render_disk_quota_config, render_edge_optimization_config,
+    render_isolation_config, BandwidthLimitRecord, BandwidthLimitSpec, BandwidthRenderedConfig,
+    DiskQuotaRecord, DiskQuotaRenderedConfig, DiskQuotaSpec, EdgeOptimizationRecord,
+    EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
+    TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
+    SUPPORTED_QUOTA_DRIVERS,
+};
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
     MailOperationReservation, MailResourceState, MailboxRecord,
@@ -116,23 +132,8 @@ pub use otel_ext::{
     is_valid_prom_label_name, is_valid_scope_name, is_valid_span_kind, new_span_id, new_trace_id,
     parse_traceparent, NetworkTrafficSample, NetworkTrafficStreamResult, NewNetworkTrafficSample,
     NewOtelSpanSpec, OtelConfigSpec, OtelConfigView, OtelSpanRecord,
-    PrometheusFederationAuthRecord, PrometheusFederationConfigSpec,
-    PrometheusFederationConfigView, SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
-};
-pub use ha_mig_ext::{
-    is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
-    HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
-    MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
-};
-pub use limits_ext::{
-    compute_bandwidth_state, compute_quota_state, is_valid_apparmor_profile,
-    is_valid_safe_abs_path, is_valid_systemd_slice, is_valid_unix_identifier,
-    render_bandwidth_config, render_disk_quota_config, render_edge_optimization_config,
-    render_isolation_config, BandwidthLimitRecord, BandwidthLimitSpec, BandwidthRenderedConfig,
-    DiskQuotaRecord, DiskQuotaRenderedConfig, DiskQuotaSpec, EdgeOptimizationRecord,
-    EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
-    TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
-    SUPPORTED_QUOTA_DRIVERS,
+    PrometheusFederationAuthRecord, PrometheusFederationConfigSpec, PrometheusFederationConfigView,
+    SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
 };
 pub use php_ext::{
     is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
@@ -1088,6 +1089,22 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 21)?;
         }
 
+        tx.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS plugin_events (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, hook TEXT NOT NULL,
+                event_json TEXT NOT NULL, occurred_at TEXT NOT NULL, expanded INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS plugin_deliveries (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plugin_id TEXT NOT NULL,
+                hook TEXT NOT NULL, event_json TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                next_at INTEGER NOT NULL DEFAULT 0, lease_until INTEGER NOT NULL DEFAULT 0,
+                lease_token TEXT, status TEXT NOT NULL DEFAULT 'pending'
+            );
+            CREATE INDEX IF NOT EXISTS idx_plugin_delivery_ready ON plugin_deliveries(status, next_at, lease_until);
+            "#,
+        )?;
+
         tx.commit()?;
         Ok(())
     }
@@ -1619,6 +1636,8 @@ impl ControlStore {
     }
 }
 
+pub use plugin_outbox::{PluginDelivery, PluginEvent};
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1629,14 +1648,24 @@ mod tests {
         let nonce = uuid::Uuid::new_v4();
         {
             let mut store = super::ControlStore::new(&path).unwrap();
-            store.register_node(node, "signed-test", "hash", "2026-01-01T00:00:00Z").unwrap();
-            assert!(store.accept_signed_heartbeat(node, "hash", nonce, 1000, "now").unwrap());
+            store
+                .register_node(node, "signed-test", "hash", "2026-01-01T00:00:00Z")
+                .unwrap();
+            assert!(store
+                .accept_signed_heartbeat(node, "hash", nonce, 1000, "now")
+                .unwrap());
         }
         let mut store = super::ControlStore::new(&path).unwrap();
-        assert!(!store.accept_signed_heartbeat(node, "hash", nonce, 1001, "now").unwrap());
-        assert!(!store.accept_signed_heartbeat(node, "wrong", uuid::Uuid::new_v4(), 1001, "now").unwrap());
+        assert!(!store
+            .accept_signed_heartbeat(node, "hash", nonce, 1001, "now")
+            .unwrap());
+        assert!(!store
+            .accept_signed_heartbeat(node, "wrong", uuid::Uuid::new_v4(), 1001, "now")
+            .unwrap());
         store.revoke_node(node, "now").unwrap();
-        assert!(!store.accept_signed_heartbeat(node, "hash", uuid::Uuid::new_v4(), 1002, "now").unwrap());
+        assert!(!store
+            .accept_signed_heartbeat(node, "hash", uuid::Uuid::new_v4(), 1002, "now")
+            .unwrap());
     }
 
     use super::*;

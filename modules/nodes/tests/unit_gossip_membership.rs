@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use chrono::{Utc, Duration};
-use nodes::gossip_membership::{GossipMembership, GossipConfig, NodeState};
+use chrono::{Duration, Utc};
+use nodes::gossip_membership::{GossipConfig, GossipMembership, NodeState};
 
 #[test]
 fn test_node_lifecycle_and_timeouts() {

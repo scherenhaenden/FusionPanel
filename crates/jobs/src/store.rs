@@ -56,6 +56,7 @@ impl JobStore {
                 payload TEXT NOT NULL,
                 state TEXT NOT NULL,
                 worker_id TEXT,
+                target_node TEXT,
                 error_text TEXT,
                 idempotency_key TEXT UNIQUE,
                 idempotency_fingerprint TEXT,
@@ -80,6 +81,9 @@ impl JobStore {
                 [],
             )?;
         }
+        if !Self::has_column(&tx, "target_node")? {
+            tx.execute("ALTER TABLE jobs ADD COLUMN target_node TEXT", [])?;
+        }
         if !Self::has_column(&tx, "claim_epoch")? {
             tx.execute(
                 "ALTER TABLE jobs ADD COLUMN claim_epoch INTEGER NOT NULL DEFAULT 0",
@@ -102,13 +106,54 @@ impl JobStore {
 
     /// Create a new job.
     pub fn create(&self, kind: &str, payload: &Value) -> Result<JobId, JobStoreError> {
+        self.create_with_target(kind, payload, None)
+    }
+
+    /// Create a job claimable only by the specified node's worker.
+    pub fn create_targeted(
+        &self,
+        kind: &str,
+        payload: &Value,
+        target_node: &str,
+    ) -> Result<JobId, JobStoreError> {
+        Self::validate_target(target_node)?;
+        self.create_with_target(kind, payload, Some(target_node))
+    }
+
+    fn validate_target(target_node: &str) -> Result<(), JobStoreError> {
+        if target_node.is_empty()
+            || target_node.len() > 255
+            || target_node.trim() != target_node
+            || target_node.chars().any(char::is_control)
+        {
+            return Err(JobStoreError::MalformedData("invalid target node".into()));
+        }
+        Ok(())
+    }
+
+    /// Inspect the target without changing the existing Job wire format.
+    pub fn get_target_node(&self, id: &JobId) -> Result<Option<String>, JobStoreError> {
+        self.conn
+            .query_row("SELECT target_node FROM jobs WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| JobStoreError::NotFound(id.clone()))
+    }
+
+    fn create_with_target(
+        &self,
+        kind: &str,
+        payload: &Value,
+        target_node: Option<&str>,
+    ) -> Result<JobId, JobStoreError> {
         let id = Uuid::new_v4().to_string();
         let payload_str = serde_json::to_string(payload)
             .map_err(|error| JobStoreError::MalformedData(error.to_string()))?;
         let now = Utc::now().to_rfc3339();
         self.conn.execute(
-            "INSERT INTO jobs (id, kind, payload, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![id, kind, payload_str, JobState::Queued.as_str(), now],
+            "INSERT INTO jobs (id, kind, payload, state, created_at, updated_at, target_node) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            params![id, kind, payload_str, JobState::Queued.as_str(), now, target_node],
         )?;
         Ok(id)
     }
@@ -119,6 +164,37 @@ impl JobStore {
         payload: &Value,
         idempotency_key: &str,
         fingerprint: &Value,
+    ) -> Result<(JobId, bool), JobStoreError> {
+        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, None)
+    }
+
+    /// Idempotent creation restricted to one node. The target participates in
+    /// conflict detection, including conflicts with untargeted jobs.
+    pub fn create_targeted_idempotent(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        idempotency_key: &str,
+        fingerprint: &Value,
+        target_node: &str,
+    ) -> Result<(JobId, bool), JobStoreError> {
+        Self::validate_target(target_node)?;
+        self.create_idempotent_with_target(
+            kind,
+            payload,
+            idempotency_key,
+            fingerprint,
+            Some(target_node),
+        )
+    }
+
+    fn create_idempotent_with_target(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        idempotency_key: &str,
+        fingerprint: &Value,
+        target_node: Option<&str>,
     ) -> Result<(JobId, bool), JobStoreError> {
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 255 {
@@ -132,21 +208,23 @@ impl JobStore {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if let Some((existing_id, existing_kind, existing_fingerprint)) = tx
+        if let Some((existing_id, existing_kind, existing_fingerprint, existing_target)) = tx
             .query_row(
-                "SELECT id, kind, idempotency_fingerprint FROM jobs WHERE idempotency_key = ?1",
+                "SELECT id, kind, idempotency_fingerprint, target_node FROM jobs WHERE idempotency_key = ?1",
                 [key],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()?
         {
             if existing_kind == kind
+                && existing_target.as_deref() == target_node
                 && existing_fingerprint.as_deref() == Some(fingerprint_str.as_str())
             {
                 tx.commit()?;
@@ -158,8 +236,8 @@ impl JobStore {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         tx.execute(
-            "INSERT INTO jobs (id, kind, payload, state, idempotency_key, idempotency_fingerprint, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-            params![id, kind, payload_str, JobState::Queued.as_str(), key, fingerprint_str, now],
+            "INSERT INTO jobs (id, kind, payload, state, idempotency_key, idempotency_fingerprint, created_at, updated_at, target_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+            params![id, kind, payload_str, JobState::Queued.as_str(), key, fingerprint_str, now, target_node],
         )?;
         tx.commit()?;
         Ok((id, true))
@@ -185,6 +263,19 @@ impl JobStore {
     }
 
     /// List all running jobs (useful for explicit reconciliation).
+    /// Bounded recovery cursor for durable plugin lifecycle events.
+    pub fn succeeded_after(
+        &self,
+        cursor: i64,
+        limit: u32,
+    ) -> Result<Vec<(i64, Job)>, JobStoreError> {
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled, rowid FROM jobs WHERE rowid > ?1 AND state='succeeded' AND kind='agent_operation' ORDER BY rowid LIMIT ?2")?;
+        let rows = stmt.query_map(params![cursor, limit.clamp(1, 100)], |row| {
+            Ok((row.get::<_, i64>(10)?, Self::row_to_job(row)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn list_running(&self) -> Result<Vec<Job>, JobStoreError> {
         let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at, claim_epoch, reconciled FROM jobs WHERE state = ?1")?;
         let rows = stmt.query_map([JobState::Running.as_str()], Self::row_to_job)?;
@@ -213,13 +304,14 @@ impl JobStore {
 
         let job_id: Option<String> = {
             let mut stmt = tx.prepare(
-                "SELECT id FROM jobs WHERE state = ?1 OR (state = ?2 AND julianday(updated_at) <= julianday(?3)) ORDER BY CASE WHEN state = ?1 THEN 0 ELSE 1 END, created_at ASC, id ASC LIMIT 1",
+                "SELECT id FROM jobs WHERE (state = ?1 OR (state = ?2 AND julianday(updated_at) <= julianday(?3))) AND (target_node IS NULL OR target_node = ?4) ORDER BY CASE WHEN state = ?1 THEN 0 ELSE 1 END, created_at ASC, id ASC LIMIT 1",
             )?;
             stmt.query_row(
                 params![
                     JobState::Queued.as_str(),
                     JobState::Running.as_str(),
-                    lease_cutoff
+                    lease_cutoff,
+                    worker_id
                 ],
                 |row| row.get(0),
             )
@@ -579,6 +671,67 @@ impl JobStore {
 mod lease_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn targeted_jobs_cannot_be_claimed_or_reclaimed_by_other_nodes() {
+        let mut store = JobStore::in_memory().unwrap();
+        let targeted = store
+            .create_targeted("agent_operation", &json!({}), "node-a")
+            .unwrap();
+        let legacy = store.create("legacy", &json!({})).unwrap();
+        assert_eq!(
+            store.get_target_node(&targeted).unwrap().as_deref(),
+            Some("node-a")
+        );
+        assert_eq!(store.get_target_node(&legacy).unwrap(), None);
+        let now = Utc::now();
+        assert_eq!(store.claim_at("node-b", now).unwrap().unwrap().id, legacy);
+        assert!(store.claim_at("node-b", now).unwrap().is_none());
+        assert_eq!(store.claim_at("node-a", now).unwrap().unwrap().id, targeted);
+        let expired = now + Duration::seconds(JOB_LEASE_TIMEOUT_SECONDS + 2);
+        let reclaimed = store.claim_at("node-b", expired).unwrap().unwrap();
+        assert_eq!(reclaimed.id, legacy);
+        assert!(store.claim_at("node-b", expired).unwrap().is_none());
+        assert_eq!(
+            store.claim_at("node-a", expired).unwrap().unwrap().id,
+            targeted
+        );
+    }
+
+    #[test]
+    fn idempotency_includes_target() {
+        let mut store = JobStore::in_memory().unwrap();
+        let data = json!({"value": 1});
+        let (id, created) = store
+            .create_targeted_idempotent("agent", &data, "key", &data, "node-a")
+            .unwrap();
+        assert!(created);
+        assert_eq!(
+            store
+                .create_targeted_idempotent("agent", &data, "key", &data, "node-a")
+                .unwrap(),
+            (id, false)
+        );
+        assert!(matches!(
+            store.create_targeted_idempotent("agent", &data, "key", &data, "node-b"),
+            Err(JobStoreError::IdempotencyConflict)
+        ));
+        assert!(matches!(
+            store.create_idempotent("agent", &data, "key", &data),
+            Err(JobStoreError::IdempotencyConflict)
+        ));
+    }
+
+    #[test]
+    fn legacy_schema_migrates_without_targeting_existing_jobs() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE jobs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, worker_id TEXT, error_text TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);").unwrap();
+        JobStore::init(&conn).unwrap();
+        let store = JobStore { conn };
+        let id = store.create("legacy", &json!({})).unwrap();
+        assert_eq!(store.get_target_node(&id).unwrap(), None);
+        assert!(store.create_targeted("agent", &json!({}), " ").is_err());
+    }
 
     #[test]
     fn expired_running_job_can_be_reclaimed_but_live_lease_cannot() {

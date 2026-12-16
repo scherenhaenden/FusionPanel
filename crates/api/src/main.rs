@@ -4,7 +4,11 @@ mod admin;
 mod admin_ext;
 mod alerts;
 mod audit_mfa;
+mod backup_ext;
 mod backups;
+mod cicd_ext;
+mod cloudpanel_ext;
+mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -14,20 +18,19 @@ mod deployments;
 mod dns;
 mod files;
 mod ga_ext;
+mod ha_mig_ext;
+mod host_security_api;
+mod host_services_api;
+mod limits_ext;
 mod mail;
 mod metrics;
 mod migrations;
 mod mobility_ext;
-mod node_jobs;
-mod backup_ext;
-mod cicd_ext;
-mod cloudpanel_ext;
-mod compliance_ext;
-mod ha_mig_ext;
-mod limits_ext;
 mod net_db_ext;
+mod node_jobs;
 mod otel_ext;
 mod php_ext;
+mod plugins;
 mod telemetry;
 mod websites;
 mod wordpress;
@@ -301,6 +304,7 @@ fn app(state: AppState) -> Router {
         .route("/v1/capabilities", get(capabilities_handler))
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
+        .merge(host_services_api::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
@@ -325,8 +329,10 @@ fn app(state: AppState) -> Router {
         .merge(net_db_ext::routes())
         .merge(admin_ext::routes())
         .merge(php_ext::routes())
+        .merge(plugins::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
+        .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
@@ -388,6 +394,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     alerts::spawn_uptime_monitor(state.clone());
+    plugins::spawn_dispatcher(state.clone());
     let app = app(state);
 
     let listener = TcpListener::bind(&listen_addr).await?;

@@ -4,6 +4,21 @@ Source of truth for active engineering execution, sprint governance, quality gat
 
 ---
 
+## Sprint 41 integration checkpoint
+
+The candidate includes typed host operations, node-targeted jobs, quota and
+bandwidth drivers, managed security configuration and administrator-controlled
+API enqueueing. [CI Qualification](https://github.com/scherenhaenden/FusionPanel/actions/runs/49763109251)
+passed on `36ebebb`. Earlier disposable Linux acceptance passed on `bb66cfb`.
+See [qualification evidence](SPRINT_41_QUALIFICATION.md) for scope and limits.
+
+## Sprint 42 integration checkpoint
+
+[CI Qualification](https://github.com/scherenhaenden/FusionPanel/actions/runs/49782579341)
+and the integrated DNSSEC, PHP-FPM and Restic acceptance runs passed on
+`778ae381abc605274e188eb16368cf256f1ab913`.
+See [qualification evidence](SPRINT_42_QUALIFICATION.md) for scope and limits.
+
 ## 1. Workflow & Governance Rules (Mandatory)
 
 ```text
@@ -185,3 +200,11 @@ The live product test proves a real agent sample can trigger a signed alert and 
 The final gate passed on `sprint-2` head `3a7a8457d9d1b5c7202990de10ec037f4d9d72d0`. CI run [43873222372](https://github.com/scherenhaenden/FusionPanel/actions/runs/43873222372) passed the 11 runner jobs for 4 Cargo and 2 npm manifests, validation, dependency checks, the Docker/Playwright restart E2E, and aggregate sentinel. Package run [43873965518](https://github.com/scherenhaenden/FusionPanel/actions/runs/43873965518) passed and uploaded the candidate artifact. GitHub created regular merge commit `d573f5bbeaca54944cc6f996fd96b8ba659e2370` on `master`, with the qualified Sprint 2 head as its second parent.
 
 The merge endpoint initially returned 502 while creating the regular release merge commit. GitHub marked PR #590 merged at 13:42 UTC after docs PR #618 advanced `master`; the release merge commit remains `d573f5bbeaca54944cc6f996fd96b8ba659e2370`. The all-catalog audit remains manual, and the earlier cancelled full-catalog run is not treated as a Sprint 2 PASS. `integration/nodes::test_blocked_migration` is explicitly ignored until disposable full-machine VMs are available; its other five tests passed. Remote-node transport, multi-node behavior, and systemd activation remain unqualified. The candidate artifact is not a date/hash release tag or published release. Issue #24 tracks S21 node management and remains open for its separate acceptance.
+
+### Sprint 41 qualification
+
+See [Sprint 41 qualification evidence](SPRINT_41_QUALIFICATION.md) for the candidate, passing checks and acceptance scope.
+
+### Sprint 49 qualification
+
+See [Sprint 49 qualification evidence](SPRINT_49_QUALIFICATION.md) for the signed plugin and catalog release gate.

@@ -222,24 +222,17 @@ fn round_2(v: f64) -> f64 {
 
 fn is_safe_ssrf_target(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
-    if lower == "localhost"
+    !(lower == "localhost"
         || lower.starts_with("127.")
         || lower.starts_with("10.")
         || lower.starts_with("169.254.")
         || lower.starts_with("192.168.")
         || lower == "::1"
-        || lower.starts_with("fe80:")
-    {
-        return false;
-    }
-    true
+        || lower.starts_with("fe80:"))
 }
 
 fn is_safe_relative_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains("..")
-        && !path.contains('\0')
+    !path.is_empty() && !path.starts_with('/') && !path.contains("..") && !path.contains('\0')
 }
 
 fn redact_secret(secret: &str) -> String {
@@ -344,12 +337,8 @@ impl ControlStore {
         latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let p95_idx = ((latencies_ms.len() as f64) * 0.95).ceil() as usize;
         let p99_idx = ((latencies_ms.len() as f64) * 0.99).ceil() as usize;
-        let p95_ms = round_2(
-            latencies_ms[p95_idx.saturating_sub(1).min(latencies_ms.len() - 1)],
-        );
-        let p99_ms = round_2(
-            latencies_ms[p99_idx.saturating_sub(1).min(latencies_ms.len() - 1)],
-        );
+        let p95_ms = round_2(latencies_ms[p95_idx.saturating_sub(1).min(latencies_ms.len() - 1)]);
+        let p99_ms = round_2(latencies_ms[p99_idx.saturating_sub(1).min(latencies_ms.len() - 1)]);
         let error_rate_pct = round_2((errors as f64 / sample_rounds.max(1) as f64) * 100.0);
         let slo_passed =
             p95_ms <= spec.p95_slo_ms && p99_ms <= spec.p99_slo_ms && error_rate_pct == 0.0;
@@ -445,7 +434,10 @@ impl ControlStore {
             DrDrillStep {
                 step: "verify_encrypted_offsite_manifest".to_string(),
                 status: "passed".to_string(),
-                detail: format!("Verified Restic/S3 manifest SHA-256 {}", &manifest_sha256[..16]),
+                detail: format!(
+                    "Verified Restic/S3 manifest SHA-256 {}",
+                    &manifest_sha256[..16]
+                ),
             },
             DrDrillStep {
                 step: "provision_clean_target_nodes".to_string(),
@@ -684,9 +676,8 @@ impl ControlStore {
         }
         match &latest_security_sweep {
             None => blocking_reasons.push("Security regression sweep has not been run".to_string()),
-            Some(sec) if !sec.all_passed => {
-                blocking_reasons.push("Latest security regression sweep has failing checks".to_string())
-            }
+            Some(sec) if !sec.all_passed => blocking_reasons
+                .push("Latest security regression sweep has failing checks".to_string()),
             _ => {}
         }
         if !readiness_audit.all_gates_100_pct {
@@ -718,7 +709,9 @@ impl ControlStore {
     ) -> Result<GaSignoffRecord, StoreError> {
         let status = self.get_ga_status(now)?;
         if !status.ready_for_signoff {
-            return Err(StoreError::GaGateBlocked(status.blocking_reasons.join("; ")));
+            return Err(StoreError::GaGateBlocked(
+                status.blocking_reasons.join("; "),
+            ));
         }
 
         let soak = status

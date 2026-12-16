@@ -371,12 +371,14 @@ fn parse_marker(contents: &[u8], expected_target: &[u8]) -> Result<bool, UpdateE
 }
 
 fn decode_hex(encoded: &str) -> Result<Vec<u8>, UpdateError> {
-    if encoded.len() % 2 != 0 {
+    if !encoded.len().is_multiple_of(2) {
         return Err(UpdateError::InvalidRecoveryMarker);
     }
     encoded
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let high = (pair[0] as char)
                 .to_digit(16)

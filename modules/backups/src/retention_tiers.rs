@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use chrono::{DateTime, Datelike, Utc};
-use std::collections::{HashSet};
+use std::collections::HashSet;
 use thiserror::Error;
 
 #[derive(Error, Debug, PartialEq)]
@@ -19,7 +19,12 @@ pub struct GfsRetentionPolicy {
 }
 
 impl GfsRetentionPolicy {
-    pub fn new(daily: usize, weekly: usize, monthly: usize, yearly: usize) -> Result<Self, GfsError> {
+    pub fn new(
+        daily: usize,
+        weekly: usize,
+        monthly: usize,
+        yearly: usize,
+    ) -> Result<Self, GfsError> {
         Ok(Self {
             keep_daily: daily,
             keep_weekly: weekly,
@@ -55,7 +60,7 @@ impl GfsRetentionPlanner {
 
         // Sort snapshots from newest to oldest
         let mut sorted_snapshots: Vec<(T, DateTime<Utc>)> = snapshots.to_vec();
-        sorted_snapshots.sort_by(|a, b| b.1.cmp(&a.1));
+        sorted_snapshots.sort_by_key(|a| std::cmp::Reverse(a.1));
 
         let mut retained_indices: HashSet<usize> = HashSet::new();
 
