@@ -103,10 +103,10 @@ def main():
             import base64
             import hashlib
             fixture = runpy.run_path(str(Path(__file__).resolve().parents[1] / "sprint49/live-plugin.py"))
-            key = root / "plugin.key"
-            openssl("genpkey", "-algorithm", "ED25519", "-out", str(key))
+            signing_key = root / "plugin.key"
+            openssl("genpkey", "-algorithm", "ED25519", "-out", str(signing_key))
             public = subprocess.check_output(
-                ["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"]
+                ["openssl", "pkey", "-in", str(signing_key), "-pubout", "-outform", "DER"]
             )[-32:].hex()
             policy = {"fixture": {"public_key_hex": public, "hooks": ["on_site_create"],
                                   "ui_slots": ["dashboard"]}}
@@ -124,7 +124,7 @@ def main():
                 payload = root / "manifest.json"
                 payload.write_bytes(json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode())
                 signature = subprocess.check_output([
-                    "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(payload)
+                    "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(signing_key), "-in", str(payload)
                 ], stderr=subprocess.DEVNULL)
                 return ident, {"manifest": manifest, "signature_hex": signature.hex(),
                                "wasm_base64": base64.b64encode(wasm).decode()}
