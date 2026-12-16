@@ -526,6 +526,55 @@ async fn target(
     })?;
     Ok((c, tenant, record.domain))
 }
+// ingress-shim creates the Certificate asynchronously after the Ingress is
+// accepted. A named kubectl wait fails immediately if it does not exist yet.
+fn certificate_ready(cert: &Value, secret: &str, host: &str, issuer: &str) -> bool {
+    if cert["spec"]["secretName"].as_str() != Some(secret)
+        || cert["spec"]["issuerRef"]["name"].as_str() != Some(issuer)
+        || cert["spec"]["issuerRef"]["kind"].as_str() != Some("ClusterIssuer")
+        || !cert["spec"]["dnsNames"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name.as_str() == Some(host)))
+    {
+        return false;
+    }
+    let generation = cert["metadata"]["generation"].as_i64();
+    cert["status"]["conditions"].as_array().is_some_and(|conditions| {
+        conditions.iter().any(|condition| {
+            condition["type"].as_str() == Some("Ready")
+                && condition["status"].as_str() == Some("True")
+                && condition["observedGeneration"].as_i64().is_none_or(|observed| {
+                    generation.is_some_and(|current| observed >= current)
+                })
+        })
+    })
+}
+
+async fn wait_for_certificate(c: &Cluster, name: &str, host: &str) -> Result<(), String> {
+    let secret = format!("{name}-tls");
+    let issuer = c.cluster_issuer.as_deref().ok_or("missing cluster issuer")?;
+    let work = async {
+        loop {
+            let raw = kubectl(
+                c,
+                &["get", "certificate", &secret, "--ignore-not-found", "-o", "json"],
+                None,
+            )
+            .await?;
+            if !raw.trim().is_empty() {
+                let cert: Value = serde_json::from_str(&raw).map_err(|_| "invalid certificate")?;
+                if certificate_ready(&cert, &secret, host, issuer) {
+                    return Ok(());
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(45), work)
+        .await
+        .map_err(|_| "certificate readiness timed out")?
+}
+
 async fn deploy(
     State(app): State<AppState>,
     Path((cluster, site)): Path<(Uuid, Uuid)>,
@@ -561,14 +610,9 @@ async fn deploy(
         .map_err(|_| unavailable())?;
     }
     if body.tls {
-        let cert = format!("certificate/{n}-tls");
-        kubectl(
-            &c,
-            &["wait", "--for=condition=Ready", &cert, "--timeout=45s"],
-            None,
-        )
-        .await
-        .map_err(|_| unavailable())?;
+        wait_for_certificate(&c, &n, &host)
+            .await
+            .map_err(|_| unavailable())?;
     }
     Ok((
         StatusCode::OK,
@@ -698,6 +742,25 @@ async fn metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn certificate_must_match_current_site_and_generation() {
+        let mut cert = json!({
+            "metadata": {"generation": 2},
+            "spec": {"secretName": "fp-site-tls", "dnsNames": ["site.example"],
+                "issuerRef": {"name": "issuer", "kind": "ClusterIssuer"}},
+            "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 2}]}
+        });
+        assert!(certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
+        assert!(!certificate_ready(&cert, "other-tls", "site.example", "issuer"));
+        assert!(!certificate_ready(&cert, "fp-site-tls", "other.example", "issuer"));
+        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "other"));
+        cert["status"]["conditions"][0]["observedGeneration"] = json!(1);
+        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
+        cert["status"]["conditions"][0]["observedGeneration"] = json!(2);
+        cert["status"]["conditions"][0]["status"] = json!("False");
+        assert!(!certificate_ready(&cert, "fp-site-tls", "site.example", "issuer"));
+    }
+
     #[test]
     fn rejects_unpinned_images_and_invalid_domains() {
         assert!(!image("nginx:latest"));
