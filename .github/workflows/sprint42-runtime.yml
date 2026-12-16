@@ -32,6 +32,8 @@ jobs:
           persist-credentials: false
       - name: Check source declarations
         run: python3 tests/sprint42-runtime/source_gate.py
+      - name: Run isolated pure-helper checks
+        run: python3 tests/sprint42-runtime/validation_gate.py
       - name: Compile agent in user space
         run: cargo check --locked --manifest-path crates/agent/Cargo.toml
       - name: Record live acceptance status
