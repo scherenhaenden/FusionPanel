@@ -93,6 +93,12 @@ pub struct HttpHealthProbe {
     client: reqwest::Client,
 }
 
+impl Default for HttpHealthProbe {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HttpHealthProbe {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
@@ -361,7 +367,7 @@ pub async fn execute_rollback_with_deps(
         image_digest: payload.image_digest.clone(),
         container_port: payload.container_port,
         health_path: payload.health_path.clone(),
-        resources: payload.resources.clone(),
+        resources: payload.resources,
         env: payload.env.clone(),
         site_id: payload.site_id,
         site_domain: payload.site_domain.clone(),

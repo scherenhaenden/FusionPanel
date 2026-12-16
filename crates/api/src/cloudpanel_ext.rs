@@ -106,13 +106,27 @@ struct CloudPanelSourceRequest {
     node_id: Option<Uuid>,
 }
 
-fn run_discovery(req: &CloudPanelSourceRequest) -> Result<(CloudPanelDiscoveryResult, String), ErrorResponse> {
-    if let Some(path_str) = req.sqlite_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let discovery = discover_cloudpanel_from_sqlite(FsPath::new(path_str)).map_err(map_store_err)?;
-        let digest_input = serde_json::to_string(&discovery).unwrap_or_else(|_| path_str.to_string());
+fn run_discovery(
+    req: &CloudPanelSourceRequest,
+) -> Result<(CloudPanelDiscoveryResult, String), ErrorResponse> {
+    if let Some(path_str) = req
+        .sqlite_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let discovery =
+            discover_cloudpanel_from_sqlite(FsPath::new(path_str)).map_err(map_store_err)?;
+        let digest_input =
+            serde_json::to_string(&discovery).unwrap_or_else(|_| path_str.to_string());
         return Ok((discovery, sha256_hex(&digest_input)));
     }
-    if let Some(raw_json) = req.export_json.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_json) = req
+        .export_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let discovery = discover_cloudpanel_from_json(raw_json).map_err(map_store_err)?;
         return Ok((discovery, sha256_hex(raw_json)));
     }
@@ -183,7 +197,9 @@ async fn import_source(
         .compute_cloudpanel_dry_run_diff(tenant_id, &discovery)
         .map_err(map_store_err)?;
     if req.fail_on_conflict.unwrap_or(false) && !diff.conflicts.is_empty() {
-        return Err(conflict("CloudPanel import conflicts with existing FusionPanel resources"));
+        return Err(conflict(
+            "CloudPanel import conflicts with existing FusionPanel resources",
+        ));
     }
 
     let node_id = match req.node_id {
@@ -470,9 +486,21 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(disc_res["discovery"]["read_only"], true);
         assert_eq!(disc_res["discovery"]["sites"].as_array().unwrap().len(), 3);
-        assert_eq!(disc_res["discovery"]["databases"].as_array().unwrap().len(), 1);
-        assert_eq!(disc_res["discovery"]["certificates"].as_array().unwrap().len(), 1);
-        assert_eq!(disc_res["discovery"]["cron_jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            disc_res["discovery"]["databases"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            disc_res["discovery"]["certificates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            disc_res["discovery"]["cron_jobs"].as_array().unwrap().len(),
+            1
+        );
         assert_eq!(disc_res["discovery"]["redacted_secrets_count"], 2);
         let serialized_disc = disc_res.to_string();
         assert!(!serialized_disc.contains("super-secret-db-pass"));
@@ -498,9 +526,21 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(diff_1["diff"]["diff_hash"], diff_2["diff"]["diff_hash"]);
-        assert_eq!(diff_1["diff"]["sites_to_create"].as_array().unwrap().len(), 3);
-        assert_eq!(diff_1["diff"]["databases_to_create"].as_array().unwrap().len(), 1);
-        assert_eq!(diff_1["diff"]["crons_to_create"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            diff_1["diff"]["sites_to_create"].as_array().unwrap().len(),
+            3
+        );
+        assert_eq!(
+            diff_1["diff"]["databases_to_create"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            diff_1["diff"]["crons_to_create"].as_array().unwrap().len(),
+            1
+        );
         assert!(diff_1["diff"]["estimated_downtime_secs"].as_u64().unwrap() > 0);
 
         // 3. Full CloudPanel import into FusionPanel migration plan
@@ -587,6 +627,8 @@ mod tests {
         );
         assert_eq!(cutover_fail["import"]["state"], "rolled_back");
         let steps = cutover_fail["cutover"]["steps"].as_array().unwrap();
-        assert!(steps.iter().any(|st| st["step"] == "automated_rollback" && st["ok"] == true));
+        assert!(steps
+            .iter()
+            .any(|st| st["step"] == "automated_rollback" && st["ok"] == true));
     }
 }
