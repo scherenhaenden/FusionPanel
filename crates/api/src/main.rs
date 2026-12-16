@@ -20,6 +20,7 @@ mod files;
 mod ga_ext;
 mod ha_mig_ext;
 mod host_security_api;
+mod jobs_backend;
 mod limits_ext;
 mod mail;
 mod mesh_tls;
@@ -68,7 +69,7 @@ struct AppState {
     admin_token: Arc<String>,
     identity_store: Arc<Mutex<SqliteIdentityStore>>,
     control_store: Arc<Mutex<ControlStore>>,
-    jobs_store: Arc<Mutex<fusionpanel_jobs::JobStore>>,
+    jobs_store: Arc<Mutex<crate::jobs_backend::ApiJobs>>,
     metrics_store: metrics::SharedMetricsStore,
     alerts_store: Arc<Mutex<observability::alert_store::AlertStore>>,
     frontend_dir: Option<PathBuf>,
@@ -375,7 +376,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Ensure core control-store schema migrations are applied on the shared SQLite file
     let control_store = ControlStore::new(Path::new(&db_path))?;
-    let jobs_store = fusionpanel_jobs::JobStore::new(Path::new(&db_path))?;
+    let job_path = PathBuf::from(&db_path);
+    let jobs_store =
+        tokio::task::spawn_blocking(move || jobs_backend::ApiJobs::configured(&job_path))
+            .await
+            .map_err(|_| "job backend initialization failed")??;
     let webhook_key = webhook_encryption_key()?;
     let alerts_store =
         observability::alert_store::AlertStore::new(Path::new(&db_path), webhook_key.as_deref())?;
@@ -501,7 +506,9 @@ mod tests {
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
@@ -653,7 +660,7 @@ mod tests {
                 identity_store: Arc::new(Mutex::new(store)),
                 control_store: Arc::new(Mutex::new(ControlStore::new(&db_path).unwrap())),
                 jobs_store: Arc::new(Mutex::new(
-                    fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                    crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
                 )),
                 frontend_dir: None,
                 metrics_store: crate::metrics::shared_store(),
@@ -802,7 +809,9 @@ mod tests {
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             frontend_dir: Some(dist),
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),

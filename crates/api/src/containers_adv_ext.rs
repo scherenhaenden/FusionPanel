@@ -607,7 +607,7 @@ mod tests {
     fn test_state() -> AppState {
         let identity_store = SqliteIdentityStore::in_memory().unwrap();
         let control_store = ControlStore::new_in_memory().unwrap();
-        let jobs_store = fusionpanel_jobs::JobStore::in_memory().unwrap();
+        let jobs_store = crate::jobs_backend::ApiJobs::in_memory().unwrap();
         let alerts_store = observability::alert_store::AlertStore::in_memory(None).unwrap();
         AppState {
             admin_token: Arc::new("test-admin-token".to_string()),
