@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   qualify:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s45-vm-probe'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'test/s45-vm-probe' || github.event.pull_request.head.ref == 'fix/s45-sync-1216')
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     env:
