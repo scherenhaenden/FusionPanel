@@ -26,6 +26,7 @@ mod cloudpanel_ext;
 mod compliance_ext;
 mod ha_mig_ext;
 mod limits_ext;
+mod host_security_api;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
@@ -329,6 +330,7 @@ fn app(state: AppState) -> Router {
         .merge(cicd_ext::routes())
         .merge(build_runtime::routes())
         .merge(limits_ext::routes())
+        .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
