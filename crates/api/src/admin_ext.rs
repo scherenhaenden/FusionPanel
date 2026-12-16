@@ -12,7 +12,7 @@ use axum::{
 };
 use chrono::Utc;
 use fusionpanel_control_store::{
-    is_allowed_restricted_ssh_command, is_allowed_systemd_unit, NewResellerSpec, StoreError,
+    is_allowed_restricted_ssh_command, is_allowed_systemd_unit, NewResellerSpec,
     UpdateResellerSpec, WebsiteSpec,
 };
 use identity::Permission;
@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{
+    billing_backend::RepoError,
     node_jobs,
     websites::{require_website_permission, website_authorization_context},
     AppState, ErrorDetail, ErrorResponse,
@@ -114,6 +115,15 @@ fn is_valid_hex_color(raw: &str) -> bool {
 // ADM-06: Reseller Hierarchy
 // ---------------------------------------------------------------------------
 
+fn reseller_error(error: RepoError) -> ErrorResponse {
+    match error {
+        RepoError::Invalid => bad_request("Invalid reseller input"),
+        RepoError::NotFound => not_found("Reseller not found"),
+        RepoError::Conflict => conflict("Reseller is protected by billing or child resellers"),
+        RepoError::Unavailable => node_jobs::internal_error(),
+    }
+}
+
 async fn list_resellers(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -122,11 +132,9 @@ async fn list_resellers(
     require_website_permission(&context, Permission::TenantRead, None)?;
     let tenant_id = context.tenant_id.to_uuid();
     let resellers = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.list_resellers(tenant_id))
         .await
-        .list_resellers(tenant_id)
-        .map_err(|_| node_jobs::internal_error())?;
+        .map_err(reseller_error)?;
     Ok(Json(json!({ "resellers": resellers })))
 }
 
@@ -143,14 +151,9 @@ async fn create_reseller(
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
     let reseller = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.create_reseller(tenant_id, &req, &now))
         .await
-        .create_reseller(tenant_id, &req, &now)
-        .map_err(|e| match e {
-            StoreError::NotFound(_) => not_found("Parent reseller not found"),
-            _ => node_jobs::internal_error(),
-        })?;
+        .map_err(reseller_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "reseller": reseller }))))
 }
 
@@ -168,19 +171,10 @@ async fn update_reseller(
     }
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
-    let store = state.control_store.lock().await;
-    if req.status == "active" {
-        match store.billing_subscription(tenant_id, id) {
-            Ok(subscription) if subscription.status == "suspended" => {
-                return Err(conflict("Billing suspension must be resolved first"));
-            }
-            Ok(_) | Err(fusionpanel_control_store::billing::BillingError::NotFound) => {}
-            Err(_) => return Err(node_jobs::internal_error()),
-        }
-    }
-    let updated = store
-        .update_reseller(tenant_id, id, &req, &now)
-        .map_err(|_| node_jobs::internal_error())?
+    let updated = state
+        .with_billing(move |store| store.update_reseller(tenant_id, id, &req, &now))
+        .await
+        .map_err(reseller_error)?
         .ok_or_else(|| not_found("Reseller not found"))?;
     Ok(Json(json!({ "reseller": updated })))
 }
@@ -194,23 +188,10 @@ async fn delete_reseller(
     require_website_permission(&context, Permission::TenantManageUsers, None)?;
     let id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid reseller id"))?;
     let tenant_id = context.tenant_id.to_uuid();
-    let store = state.control_store.lock().await;
-    if store
-        .reseller_has_children(tenant_id, id)
-        .map_err(|_| node_jobs::internal_error())?
-    {
-        return Err(conflict(
-            "Cannot delete reseller with active child resellers",
-        ));
-    }
-    match store.billing_subscription(tenant_id, id) {
-        Ok(_) => return Err(conflict("Reseller has a billing subscription")),
-        Err(fusionpanel_control_store::billing::BillingError::NotFound) => {}
-        Err(_) => return Err(node_jobs::internal_error()),
-    }
-    let deleted = store
-        .delete_reseller(tenant_id, id)
-        .map_err(|_| node_jobs::internal_error())?;
+    let deleted = state
+        .with_billing(move |store| store.delete_reseller(tenant_id, id))
+        .await
+        .map_err(reseller_error)?;
     if !deleted {
         return Err(not_found("Reseller not found"));
     }
@@ -241,13 +222,10 @@ async fn check_reseller_quota(
     let id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid reseller id"))?;
     let tenant_id = context.tenant_id.to_uuid();
     let reseller = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.get_reseller(tenant_id, id))
         .await
-        .get_reseller(tenant_id, id)
-        .map_err(|_| node_jobs::internal_error())?
+        .map_err(reseller_error)?
         .ok_or_else(|| not_found("Reseller not found"))?;
-
     let mut reasons = Vec::new();
     if reseller.status != "active" {
         reasons.push("Reseller account is suspended".to_string());
@@ -699,6 +677,10 @@ async fn export_iac(
     }
 
     let tenant_id = context.tenant_id.to_uuid();
+    let mut resellers = state
+        .with_billing(move |store| store.list_resellers(tenant_id))
+        .await
+        .map_err(reseller_error)?;
     let mut store = state.control_store.lock().await;
     let mut websites = store
         .list_websites_for_tenant(tenant_id)
@@ -715,9 +697,6 @@ async fn export_iac(
         .map_err(|_| node_jobs::internal_error())?;
     dns_zones.sort_by(|a, b| a.domain.cmp(&b.domain));
 
-    let mut resellers = store
-        .list_resellers(tenant_id)
-        .map_err(|_| node_jobs::internal_error())?;
     resellers.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut hcl = String::from(

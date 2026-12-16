@@ -1527,6 +1527,7 @@ mod tests {
             )
             .unwrap();
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: std::sync::Arc::new(ADMIN_TOKEN.to_string()),
             identity_store: identity_store.clone(),
             control_store: std::sync::Arc::new(tokio::sync::Mutex::new(control_store)),

@@ -13,6 +13,7 @@ const SECRET: &[u8] = b"billing-cycle-test-secret-0123456789";
 
 fn state() -> AppState {
     AppState {
+        billing_backend: crate::billing_backend::BillingBackend::Sqlite,
         admin_token: Arc::new(TOKEN.into()),
         identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
         control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
@@ -23,8 +24,74 @@ fn state() -> AppState {
     }
 }
 
+// SQLite tests use the in-process router. PostgreSQL qualification also
+// traverses real loopback TCP and HTTP with the same application handlers.
+enum TestClient {
+    Router(Router),
+    Tcp {
+        address: std::net::SocketAddr,
+        task: tokio::task::JoinHandle<()>,
+        client: reqwest::Client,
+    },
+}
+impl TestClient {
+    async fn new(router: Router, tcp: bool) -> Self {
+        if !tcp {
+            return Self::Router(router);
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap();
+        Self::Tcp {
+            address,
+            task,
+            client,
+        }
+    }
+
+    async fn send(&self, req: HttpRequest<Body>) -> (StatusCode, serde_json::Value) {
+        match self {
+            Self::Router(router) => {
+                let response = router.clone().oneshot(req).await.unwrap();
+                let status = response.status();
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice(&bytes).unwrap())
+            }
+            Self::Tcp {
+                address, client, ..
+            } => {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect().await.unwrap().to_bytes();
+                let response = client
+                    .request(parts.method, format!("http://{address}{}", parts.uri))
+                    .headers(parts.headers)
+                    .body(bytes.to_vec())
+                    .send()
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let bytes = response.bytes().await.unwrap();
+                (status, serde_json::from_slice(&bytes).unwrap())
+            }
+        }
+    }
+}
+impl Drop for TestClient {
+    fn drop(&mut self) {
+        if let Self::Tcp { task, .. } = self {
+            task.abort();
+        }
+    }
+}
+
 async fn request(
-    app: &Router,
+    app: &TestClient,
     method: &str,
     path: &str,
     tenant: Uuid,
@@ -41,13 +108,10 @@ async fn request(
                 .unwrap_or_else(Body::empty),
         )
         .unwrap();
-    let response = app.clone().oneshot(req).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    app.send(req).await
 }
 
-async fn webhook(app: &Router, payload: Value, valid: bool) -> (StatusCode, Value) {
+async fn webhook(app: &TestClient, payload: Value, valid: bool) -> (StatusCode, Value) {
     let body = payload.to_string();
     let timestamp = Utc::now().timestamp();
     let mut mac = Hmac::<Sha256>::new_from_slice(SECRET).unwrap();
@@ -64,19 +128,43 @@ async fn webhook(app: &Router, payload: Value, valid: bool) -> (StatusCode, Valu
         .header("content-type", "application/json")
         .body(Body::from(body))
         .unwrap();
-    let response = app.clone().oneshot(req).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    app.send(req).await
 }
 
 #[tokio::test]
 async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
-    let state = state();
+    billing_cycle(state(), false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable loopback PostgreSQL"]
+async fn billing_postgres_http_cycle() {
+    let port: u16 = std::env::var("FUSIONPANEL_BILLING_TEST_PORT")
+        .expect("disposable PostgreSQL port required")
+        .parse()
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("control.sqlite");
+    drop(ControlStore::new(&source).unwrap());
+    let backend = tokio::task::spawn_blocking(move || {
+        let mut client = postgres::Client::connect(
+            &format!("host=127.0.0.1 port={port} user=fixture password=fixture dbname=fixture connect_timeout=5"),
+            postgres::NoTls,
+        ).unwrap();
+        fusionpanel_billing_postgres::migration::migrate_offline(&mut client, &source).unwrap();
+        drop(client);
+        crate::billing_backend::BillingBackend::test_postgres(port).unwrap()
+    }).await.unwrap();
+    let mut state = state();
+    state.billing_backend = backend;
+    billing_cycle(state, true).await;
+}
+
+async fn billing_cycle(state: AppState, tcp: bool) {
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
     let plan = Uuid::new_v4();
-    let reseller = {
+    {
         let mut store = state.control_store.lock().await;
         for id in [tenant, other] {
             store
@@ -88,8 +176,10 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
                 )
                 .unwrap();
         }
-        store
-            .create_reseller(
+    }
+    let reseller = state
+        .with_billing(move |store| {
+            store.create_reseller(
                 tenant,
                 &NewResellerSpec {
                     parent_reseller_id: None,
@@ -102,10 +192,11 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
                 },
                 "2026-01-01T00:00:00Z",
             )
-            .unwrap()
-            .id
-    };
-    let app = crate::app(state.clone());
+        })
+        .await
+        .unwrap()
+        .id;
+    let app = TestClient::new(crate::app(state.clone()), tcp).await;
     // Inject only the test signing key and clock. The production webhook
     // uses this same processing function with its configured key.
     let webhooks: Router = Router::new()
@@ -118,6 +209,7 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
             ),
         )
         .with_state(state.clone());
+    let webhooks = TestClient::new(webhooks, tcp).await;
     let now = Utc::now().timestamp();
     let plan_body = json!({"id":plan,"name":"Fixture","currency":"EUR","grace_seconds":60,
         "rates":{"sites":125,"bandwidth_gb":20}});
@@ -215,28 +307,23 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
     let (_, sub) = request(&app, "GET", &format!("{base}/subscription"), tenant, None).await;
     assert_eq!(sub["subscription"]["status"], "grace");
     // Advance only the scheduler clock; no sleeps or wall-clock changes.
+    let invoice_id = Uuid::parse_str(invoice).unwrap();
     let grace_until = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.billing_invoice(tenant, invoice_id))
         .await
-        .billing_invoice(tenant, Uuid::parse_str(invoice).unwrap())
         .unwrap()
         .grace_until
         .unwrap();
     state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.reconcile_due_billing(grace_until + 1))
         .await
-        .reconcile_due_billing(grace_until + 1)
         .unwrap();
     let (_, sub) = request(&app, "GET", &format!("{base}/subscription"), tenant, None).await;
     assert_eq!(sub["subscription"]["status"], "suspended");
     assert_eq!(
         state
-            .control_store
-            .lock()
+            .with_billing(move |store| store.get_reseller(tenant, reseller))
             .await
-            .get_reseller(tenant, reseller)
             .unwrap()
             .unwrap()
             .status,
@@ -249,10 +336,8 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
     assert_eq!(sub["subscription"]["status"], "active");
     assert_eq!(
         state
-            .control_store
-            .lock()
+            .with_billing(move |store| store.get_reseller(tenant, reseller))
             .await
-            .get_reseller(tenant, reseller)
             .unwrap()
             .unwrap()
             .status,

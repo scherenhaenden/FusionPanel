@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Tenant-scoped billing administration and authenticated Stripe webhooks.
 use super::{
+    billing_backend::RepoError,
     node_jobs,
     websites::{require_website_permission, website_authorization_context},
     AppState, ErrorDetail, ErrorResponse,
@@ -14,7 +15,7 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use fusionpanel_control_store::billing::{self, BillingError, BillingPlan, UsageEvent};
+use fusionpanel_control_store::billing::{self, BillingPlan, UsageEvent};
 use hmac::{Hmac, Mac};
 use identity::Permission;
 use serde::Deserialize;
@@ -43,11 +44,11 @@ fn error(code: &'static str, message: &'static str) -> ErrorResponse {
         error: ErrorDetail { code, message },
     }
 }
-fn map_error(e: BillingError) -> ErrorResponse {
+fn map_error(e: RepoError) -> ErrorResponse {
     match e {
-        BillingError::Invalid => error("bad_request", "Invalid billing input"),
-        BillingError::NotFound => error("not_found", "Billing resource not found"),
-        BillingError::Conflict => error("conflict", "Billing conflict"),
+        RepoError::Invalid => error("bad_request", "Invalid billing input"),
+        RepoError::NotFound => error("not_found", "Billing resource not found"),
+        RepoError::Conflict => error("conflict", "Billing conflict"),
         _ => node_jobs::internal_error(),
     }
 }
@@ -88,11 +89,12 @@ async fn put_plan(
     if plan.id != id(&raw)? {
         return Err(error("bad_request", "Plan ID mismatch"));
     }
+    let saved = plan.clone();
     state
-        .control_store
-        .lock()
+        .with_billing(move |store| {
+            store.put_billing_plan(tenant, &saved, &actor, Utc::now().timestamp())
+        })
         .await
-        .put_billing_plan(tenant, &plan, &actor, Utc::now().timestamp())
         .map_err(map_error)?;
     Ok(Json(json!({"plan":plan})))
 }
@@ -109,19 +111,20 @@ async fn subscribe(
 ) -> Result<Json<Value>, ErrorResponse> {
     let (tenant, actor, _) = auth(&state, &headers, true).await?;
     let reseller = id(&raw)?;
-    let store = &mut *state.control_store.lock().await;
-    store
-        .subscribe_billing(
-            tenant,
-            reseller,
-            req.plan_id,
-            &actor,
-            Utc::now().timestamp(),
-        )
+    let subscription = state
+        .with_billing(move |store| {
+            store.subscribe_billing(
+                tenant,
+                reseller,
+                req.plan_id,
+                &actor,
+                Utc::now().timestamp(),
+            )?;
+            store.billing_subscription(tenant, reseller)
+        })
+        .await
         .map_err(map_error)?;
-    Ok(Json(
-        json!({"subscription":store.billing_subscription(tenant,reseller).map_err(map_error)?}),
-    ))
+    Ok(Json(json!({"subscription": subscription})))
 }
 async fn get_subscription(
     State(state): State<AppState>,
@@ -129,11 +132,10 @@ async fn get_subscription(
     Path(raw): Path<String>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let (tenant, _, _) = auth(&state, &headers, false).await?;
+    let reseller = id(&raw)?;
     let record = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.billing_subscription(tenant, reseller))
         .await
-        .billing_subscription(tenant, id(&raw)?)
         .map_err(map_error)?;
     Ok(Json(json!({"subscription":record})))
 }
@@ -147,11 +149,12 @@ async fn usage(
     if !platform {
         return Err(error("forbidden", "Trusted metering identity required"));
     }
+    let reseller = id(&raw)?;
     let created = state
-        .control_store
-        .lock()
+        .with_billing(move |store| {
+            store.record_billing_usage(tenant, reseller, &event, &actor, Utc::now().timestamp())
+        })
         .await
-        .record_billing_usage(tenant, id(&raw)?, &event, &actor, Utc::now().timestamp())
         .map_err(map_error)?;
     Ok(Json(json!({"created":created})))
 }
@@ -164,11 +167,12 @@ async fn sample(
     if !platform {
         return Err(error("forbidden", "Trusted metering identity required"));
     }
+    let reseller = id(&raw)?;
     state
-        .control_store
-        .lock()
+        .with_billing(move |store| {
+            store.sample_billing_usage(tenant, reseller, Utc::now().timestamp(), &actor)
+        })
         .await
-        .sample_billing_usage(tenant, id(&raw)?, Utc::now().timestamp(), &actor)
         .map_err(map_error)?;
     Ok(Json(json!({"status":"sampled"})))
 }
@@ -185,18 +189,19 @@ async fn invoice(
     Json(period): Json<Period>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let (tenant, actor, _) = auth(&state, &headers, true).await?;
+    let reseller = id(&raw)?;
     let invoice = state
-        .control_store
-        .lock()
+        .with_billing(move |store| {
+            store.generate_billing_invoice(
+                tenant,
+                reseller,
+                period.start,
+                period.end,
+                &actor,
+                Utc::now().timestamp(),
+            )
+        })
         .await
-        .generate_billing_invoice(
-            tenant,
-            id(&raw)?,
-            period.start,
-            period.end,
-            &actor,
-            Utc::now().timestamp(),
-        )
         .map_err(map_error)?;
     Ok(Json(json!({"invoice":invoice})))
 }
@@ -206,11 +211,10 @@ async fn get_invoice(
     Path(raw): Path<String>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let (tenant, _, _) = auth(&state, &headers, false).await?;
+    let resource = id(&raw)?;
     let invoice = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.billing_invoice(tenant, resource))
         .await
-        .billing_invoice(tenant, id(&raw)?)
         .map_err(map_error)?;
     Ok(Json(json!({"invoice":invoice})))
 }
@@ -220,11 +224,10 @@ async fn audit(
     Path(raw): Path<String>,
 ) -> Result<Json<Value>, ErrorResponse> {
     let (tenant, _, _) = auth(&state, &headers, true).await?;
+    let resource = id(&raw)?;
     let entries = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.billing_audit_entries(tenant, resource))
         .await
-        .billing_audit_entries(tenant, id(&raw)?)
         .map_err(map_error)?;
     Ok(Json(json!({"audit":entries})))
 }
@@ -234,11 +237,10 @@ async fn download(
     Path((raw, format)): Path<(String, String)>,
 ) -> Result<Response, ErrorResponse> {
     let (tenant, _, _) = auth(&state, &headers, false).await?;
+    let resource = id(&raw)?;
     let invoice = state
-        .control_store
-        .lock()
+        .with_billing(move |store| store.billing_invoice(tenant, resource))
         .await
-        .billing_invoice(tenant, id(&raw)?)
         .map_err(map_error)?;
     let (mime, bytes) = match format.as_str() {
         "pdf" => ("application/pdf", billing::invoice_pdf(&invoice)),
@@ -365,18 +367,18 @@ async fn process_stripe(
     let invoice = id(invoice)?;
     let digest = hex::encode(Sha256::digest(&body));
     let created = state
-        .control_store
-        .lock()
+        .with_billing(move |store| {
+            store.apply_billing_payment(
+                &event.id,
+                &digest,
+                invoice,
+                data.object.amount_due,
+                &data.object.currency.to_ascii_uppercase(),
+                paid,
+                now,
+            )
+        })
         .await
-        .apply_billing_payment(
-            &event.id,
-            &digest,
-            invoice,
-            data.object.amount_due,
-            &data.object.currency.to_ascii_uppercase(),
-            paid,
-            now,
-        )
         .map_err(map_error)?;
     Ok((StatusCode::OK, Json(json!({"applied":created}))))
 }
@@ -387,30 +389,31 @@ pub(super) fn spawn_reconciliation(state: AppState) {
         let mut cursor = String::new();
         loop {
             interval.tick().await;
-            {
-                let mut store = state.control_store.lock().await;
-                let now = Utc::now().timestamp();
-                match store.billing_sample_targets(&cursor) {
-                    Ok(targets) if targets.is_empty() => cursor.clear(),
-                    Ok(targets) => {
-                        for (tenant, reseller) in targets {
-                            if store
-                                .sample_billing_usage(tenant, reseller, now, "billing-sampler")
-                                .is_err()
-                            {
-                                eprintln!("Billing usage sample failed; retrying on next pass");
-                            }
-                            cursor = format!("{tenant}:{reseller}");
+            let previous = cursor.clone();
+            let sampled = state
+                .with_billing(move |store| {
+                    let targets = store.billing_sample_targets(&previous)?;
+                    let now = Utc::now().timestamp();
+                    let mut last = String::new();
+                    for (tenant, reseller) in targets {
+                        if store
+                            .sample_billing_usage(tenant, reseller, now, "billing-sampler")
+                            .is_err()
+                        {
+                            return Err(RepoError::Unavailable);
                         }
+                        last = format!("{tenant}:{reseller}");
                     }
-                    Err(_) => eprintln!("Billing sampler unavailable"),
-                }
+                    Ok(last)
+                })
+                .await;
+            match sampled {
+                Ok(last) => cursor = last,
+                Err(_) => eprintln!("Billing usage sample failed; retrying on next pass"),
             }
             if state
-                .control_store
-                .lock()
+                .with_billing(|store| store.reconcile_due_billing(Utc::now().timestamp()))
                 .await
-                .reconcile_due_billing(Utc::now().timestamp())
                 .is_err()
             {
                 eprintln!("Billing reconciliation failed; retrying on next interval");

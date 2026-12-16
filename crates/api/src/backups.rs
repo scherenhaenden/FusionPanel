@@ -800,6 +800,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
