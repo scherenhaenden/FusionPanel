@@ -1,0 +1,22 @@
+name: S50 synthetic migration discovery
+on:
+  pull_request:
+    paths:
+      - 'tests/e2e/migration/**'
+      - '.github/workflows/s50-synthetic-migration.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify synthetic discovery and dry run
+        run: cargo test --manifest-path tests/e2e/migration/Cargo.toml --test synthetic_cloudpanel
