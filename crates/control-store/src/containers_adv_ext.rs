@@ -389,7 +389,9 @@ pub fn validate_and_parse_compose_yaml(
                             in_service_ports = true;
                             in_service_volumes = false;
                             service_prop_indent = Some(indent);
-                        } else if service_prop_indent.is_none() || Some(indent) <= service_prop_indent {
+                        } else if service_prop_indent.is_none()
+                            || Some(indent) <= service_prop_indent
+                        {
                             in_service_volumes = false;
                             in_service_ports = false;
                             service_prop_indent = Some(indent);
@@ -1378,8 +1380,7 @@ volumes:
             "services:\n  app:\n    image: alpine\n    volumes:\n      - /:/host\n";
         assert!(validate_and_parse_compose_yaml("bad2", root_mount_yaml, false).is_err());
 
-        let host_net_yaml =
-            "services:\n  app:\n    image: alpine\n    network_mode: host\n";
+        let host_net_yaml = "services:\n  app:\n    image: alpine\n    network_mode: host\n";
         assert!(validate_and_parse_compose_yaml("bad3", host_net_yaml, false).is_err());
         assert!(validate_and_parse_compose_yaml("ok-host", host_net_yaml, true).is_ok());
     }

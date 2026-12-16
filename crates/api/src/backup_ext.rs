@@ -184,7 +184,10 @@ async fn create_destination(
             &Utc::now().to_rfc3339(),
         )
         .map_err(|_| node_jobs::internal_error())?;
-    Ok((StatusCode::CREATED, Json(json!({ "destination": destination }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "destination": destination })),
+    ))
 }
 
 async fn delete_destination(
@@ -322,7 +325,9 @@ async fn verify_snapshot(
         .verify_restic_snapshot(id, tenant_id, checksum_ok)
         .map_err(|_| node_jobs::internal_error())?
         .ok_or_else(|| not_found("Snapshot not found"))?;
-    Ok(Json(json!({ "snapshot": updated, "checksum_ok": checksum_ok })))
+    Ok(Json(
+        json!({ "snapshot": updated, "checksum_ok": checksum_ok }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -499,14 +504,28 @@ mod tests {
         assert_eq!(rest_res["verification"]["restore_ok"], true);
 
         // Confidence summary shows 100%
-        let (s, conf_res) = call(&router, "GET", "/v1/backups/confidence", Some(&admin_a), None).await;
+        let (s, conf_res) = call(
+            &router,
+            "GET",
+            "/v1/backups/confidence",
+            Some(&admin_a),
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(conf_res["confidence"]["total_snapshots"], 1);
         assert_eq!(conf_res["confidence"]["verified_snapshots"], 1);
         assert_eq!(conf_res["confidence"]["confidence_percent"], 100.0);
 
         // Tenant B cannot see Tenant A's destinations or snapshots
-        let (s, list_b) = call(&router, "GET", "/v1/backups/destinations", Some(&admin_b), None).await;
+        let (s, list_b) = call(
+            &router,
+            "GET",
+            "/v1/backups/destinations",
+            Some(&admin_b),
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         assert!(list_b["destinations"].as_array().unwrap().is_empty());
     }
