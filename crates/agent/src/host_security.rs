@@ -406,21 +406,21 @@ pub fn apply_site_service_security(
             }
         }
         let path_str = config_path.to_str().ok_or("non-UTF8 config path")?;
-        if old_config.is_none() && matches!(config, HostSecurityConfig::AppArmorSite { .. }) {
-            if let Err(e) = runner.run("apparmor_parser", &["-R", path_str]) {
+        let remove_new_profile =
+            old_config.is_none() && matches!(config, HostSecurityConfig::AppArmorSite { .. });
+        if !remove_new_profile {
+            let restored = match old_config {
+                Some(bytes) => replace_file(&config_path, &bytes),
+                None => fs::remove_file(&config_path).map_err(|e| e.to_string()),
+            };
+            if let Err(e) = restored {
                 recovery_errors.push(e);
-            }
-        }
-        let restored = match old_config {
-            Some(bytes) => replace_file(&config_path, &bytes),
-            None => fs::remove_file(&config_path).map_err(|e| e.to_string()),
-        };
-        if let Err(e) = restored {
-            recovery_errors.push(e);
-        } else if config_path.exists() || !matches!(config, HostSecurityConfig::AppArmorSite { .. })
-        {
-            if let Err(e) = activate(config, path_str, runner) {
-                recovery_errors.push(e);
+            } else if config_path.exists()
+                || !matches!(config, HostSecurityConfig::AppArmorSite { .. })
+            {
+                if let Err(e) = activate(config, path_str, runner) {
+                    recovery_errors.push(e);
+                }
             }
         }
         if let Err(e) = runner.run("systemctl", &["daemon-reload"]) {
@@ -429,6 +429,18 @@ pub fn apply_site_service_security(
         for unit in &units {
             if let Err(e) = runner.run("systemctl", &["restart", unit]) {
                 recovery_errors.push(e);
+            }
+        }
+        // A newly loaded profile cannot be unloaded while a process still uses it.
+        // Keep the file if unloading fails so an operator can reconcile it.
+        if remove_new_profile {
+            match runner.run("apparmor_parser", &["-R", path_str]) {
+                Ok(()) => {
+                    if let Err(e) = fs::remove_file(&config_path) {
+                        recovery_errors.push(e.to_string());
+                    }
+                }
+                Err(e) => recovery_errors.push(format!("unload new profile: {e}")),
             }
         }
         return Err(format!(
