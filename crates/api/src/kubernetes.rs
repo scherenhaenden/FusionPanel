@@ -513,7 +513,13 @@ async fn target(
         .into_iter()
         .find(|c| c.tenant_id == tenant && c.cluster_id == cluster)
         .ok_or_else(error)?;
-    validate_context(&c).await.map_err(|_| unavailable())?;
+    validate_context(&c).await.map_err(|_reason| {
+        #[cfg(feature = "s48-user-acceptance")]
+        if std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR").is_some() {
+            eprintln!("S48_FIXTURE: context validation: {_reason}");
+        }
+        unavailable()
+    })?;
     Ok((c, tenant, record.domain))
 }
 async fn deploy(
@@ -527,7 +533,13 @@ async fn deploy(
     for (kind, obj) in objects {
         upsert(&c, kind, obj, tenant, site)
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(|_reason| {
+                #[cfg(feature = "s48-user-acceptance")]
+                if std::env::var_os("FUSIONPANEL_S48_FIXTURE_DIR").is_some() {
+                    eprintln!("S48_FIXTURE: upsert {kind}: {_reason}");
+                }
+                unavailable()
+            })?;
     }
     let n = name(site);
     if body.replicas > 0 {

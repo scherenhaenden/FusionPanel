@@ -98,7 +98,10 @@ try {
   writeFileSync(file('inventory.json'), '[]');
   const app = start('target/debug/fusionpanel-api', [], { env: { ...env, FUSIONPANEL_ADMIN_TOKEN: admin,
     FUSIONPANEL_DATABASE_URL: file('panel.sqlite'), FUSIONPANEL_LISTEN: '127.0.0.1:' + apiPort,
-    FUSIONPANEL_K8S_INVENTORY: file('inventory.json') } });
+    FUSIONPANEL_K8S_INVENTORY: file('inventory.json') }, stdio: ['ignore', 'ignore', 'pipe'] });
+  app.stderr.on('data', chunk => {
+    for (const line of String(chunk).split('\n')) if (line.startsWith('S48_FIXTURE:')) console.error(line);
+  });
   await waitFor(async () => {
     if (app.exitCode !== null) throw new Error('FusionPanel API exited');
     try { return (await fetch(url + '/v1/health', { signal: AbortSignal.timeout(1000) })).ok; }
