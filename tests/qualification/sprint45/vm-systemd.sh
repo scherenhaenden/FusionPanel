@@ -90,8 +90,9 @@ timeout 25m "$qemu" -machine pc,accel=tcg -smp 2 -m 2048 -bios "$bios" \
   -nic none -vga none -display none -serial "file:$base/serial.log" -monitor none -no-reboot
 status=$?
 set -e
-if ! grep -q '^FP_S45_VM_PASS' "$base/serial.log"; then
-  tail -100 "$base/serial.log"
+grep -aE 'FP_S45_VM_|fusionpanel|fp-qualify|cloud-init|Cloud-init|DataSource|Traceback' "$base/serial.log" | tail -100 || true
+if ! grep -aq 'FP_S45_VM_PASS' "$base/serial.log"; then
+  tail -30 "$base/serial.log"
   echo "VM did not qualify, QEMU status=$status"
   exit 1
 fi
