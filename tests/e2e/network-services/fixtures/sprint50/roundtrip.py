@@ -17,6 +17,8 @@ import sys
 import tarfile
 import time
 
+from dkim_verify import verify as verify_dkim
+
 DOMAIN = "mail-e2e.local"
 MAIL = os.environ["FP_S50_MAIL"]
 DNS = os.environ["FP_S50_DNS"]
@@ -173,6 +175,7 @@ def search(context, passwords, subject):
             message = email.message_from_bytes(raw)
             assert message["Message-ID"] == f"<{subject}@{DOMAIN}>"
             assert "Synthetic message" in message.get_payload()
+            verify_dkim(raw, DNS_HOST)
         return len(ids)
 
 
@@ -206,7 +209,7 @@ def mail_restore():
     assert search(context, passwords, "after-snapshot") == 0
     submit(context, passwords, "after-restore")
     wait_value(lambda: search(context, passwords, "after-restore"), 1)
-    print("Postfix STARTTLS/SASL to Dovecot IMAP roundtrip, invalid login rejection and Maildir restore verified")
+    print("Postfix STARTTLS/SASL, DKIM signature and tamper rejection, Dovecot IMAP, invalid login rejection and Maildir restore verified")
 
 
 if __name__ == "__main__":
