@@ -8,7 +8,7 @@ use super::{
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use chrono::{Duration, Utc};
@@ -24,7 +24,9 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/v1/cicd/targets/{id}/webhook-binding", post(bind))
+    Router::new()
+        .route("/v1/cicd/targets/{id}/webhook-binding", post(bind))
+        .route("/v1/cicd/eligible-nodes", get(eligible_nodes))
 }
 fn error(code: &'static str, message: &'static str) -> ErrorResponse {
     ErrorResponse {
@@ -66,6 +68,34 @@ fn eligible(
     }
     Ok(())
 }
+/// Lists only nodes which the caller may bind for this tenant. Global and
+/// unassigned nodes are deliberately excluded, even for administrators.
+async fn eligible_nodes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteDeploy, None)?;
+    let tenant = context.tenant_id.to_uuid();
+    let store = state.control_store.lock().await;
+    let mut nodes = Vec::new();
+    for node in store
+        .list_nodes()
+        .map_err(|_| node_jobs::internal_error())?
+    {
+        if node.eligible
+            && !node.revoked
+            && store
+                .get_node_tenant(node.node_id)
+                .map_err(|_| node_jobs::internal_error())?
+                == Some(Some(tenant))
+        {
+            nodes.push(json!({"node_id": node.node_id, "name": node.name}));
+        }
+    }
+    Ok(Json(json!({"nodes": nodes})))
+}
+
 async fn bind(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -431,6 +461,125 @@ pub(super) async fn record_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn eligible_nodes_are_tenant_scoped_and_global_listing_requires_admin() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
+        use tower::ServiceExt;
+
+        let state = AppState {
+            admin_token: Arc::new("test-admin-token".into()),
+            identity_store: Arc::new(Mutex::new(
+                identity::SqliteIdentityStore::in_memory().unwrap(),
+            )),
+            control_store: Arc::new(Mutex::new(
+                fusionpanel_control_store::ControlStore::new_in_memory().unwrap(),
+            )),
+            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            frontend_dir: None,
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+        };
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        let node_a = Uuid::new_v4();
+        let node_b = Uuid::new_v4();
+        let disabled = Uuid::new_v4();
+        let unassigned = Uuid::new_v4();
+        {
+            let mut store = state.control_store.lock().await;
+            for tenant in [tenant_a, tenant_b] {
+                store
+                    .create_resource(
+                        tenant,
+                        tenant,
+                        fusionpanel_control_store::OwnershipMode::PlatformManaged,
+                        json!({"name":"test tenant"}),
+                    )
+                    .unwrap();
+            }
+            for (id, name, tenant, eligible) in [
+                (node_a, "a", Some(tenant_a), true),
+                (node_b, "b", Some(tenant_b), true),
+                (disabled, "disabled", Some(tenant_a), false),
+                (unassigned, "unassigned", None, true),
+            ] {
+                store
+                    .register_node(id, name, "synthetic-hash", "2026-01-01T00:00:00Z")
+                    .unwrap();
+                if let Some(tenant) = tenant {
+                    assert!(store.assign_unowned_node_tenant(id, tenant).unwrap());
+                }
+                assert!(store.set_node_eligibility(id, eligible, None).unwrap());
+            }
+        }
+        let user = identity::User::new(
+            format!("node-test-{}", Uuid::new_v4()),
+            format!("{}@example.test", Uuid::new_v4()),
+            "synthetic-hash".into(),
+        )
+        .unwrap();
+        let tenant = identity::TenantId::from(tenant_a);
+        let session = identity::Session::new(user.id(), tenant, 3600, 1800).unwrap();
+        let token = session.id().to_string();
+        {
+            let store = state.identity_store.lock().await;
+            store.create_user(&user).unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::super_admin(),
+                    scope: identity::Scope::Tenant { tenant_id: tenant },
+                })
+                .unwrap();
+            store.save_session(&session).unwrap();
+        }
+        let app = super::super::app(state);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/cicd/eligible-nodes")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body, json!({"nodes":[{"node_id":node_a,"name":"a"}]}));
+        let global = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/nodes")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(global.status(), StatusCode::FORBIDDEN);
+        let anonymous = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/cicd/eligible-nodes")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    }
+
     #[test]
     fn revisions_and_results_are_strict() {
         assert!(validate_revision(&"a".repeat(40)));
