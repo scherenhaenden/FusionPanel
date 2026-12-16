@@ -1,0 +1,22 @@
+name: Sprint 45 rootless Podman systemd probe
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s45-podman-systemd-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s45-podman-systemd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Probe isolated rootless systemd
+        run: timeout 12m bash tests/qualification/sprint45/podman-systemd-probe.sh
