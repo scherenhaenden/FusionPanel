@@ -104,7 +104,12 @@ docker run -d --name "$primary" --label "$label" --network "$net" --network-alia
 wait_ready() {
     local name=$1
     for _ in {1..60}; do
-        if docker exec --user postgres "$name" pg_isready -h 127.0.0.1 -U postgres -q; then return 0; fi
+        if [[ $(docker inspect --format '{{.State.Running}}' "$name") != true ]]; then
+            docker logs "$name" >&2
+            echo 'PostgreSQL container stopped during startup' >&2
+            return 1
+        fi
+        if docker exec --user postgres "$name" pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; then return 0; fi
         sleep 1
     done
     echo 'PostgreSQL readiness timeout' >&2; return 1
@@ -119,9 +124,9 @@ docker exec --user postgres "$primary" sh -ec \
 primary_ip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}" "$primary")
 [[ -n "$primary_ip" ]]
 docker run -d --name "$replica" --label "$label" --network "$net" \
-    "${limits[@]}" --user postgres -e PGPASSWORD -e PGDATA=/var/lib/postgresql/data \
+    "${limits[@]}" -e PGPASSWORD -e PGDATA=/var/lib/postgresql/data \
     -v "$rv:/var/lib/postgresql/data" --entrypoint sh "$image" -ec \
-    'pg_basebackup -d "host=primary user=postgres application_name=fp_replica" -D "$PGDATA" -R -X stream; exec postgres -c listen_addresses="*"' >/dev/null
+    'chown postgres:postgres "$PGDATA"; exec gosu postgres sh -ec '''pg_basebackup -d "host=primary user=postgres application_name=fp_replica" -D "$PGDATA" -R -X stream; exec postgres -c listen_addresses="*"'''' >/dev/null
 wait_ready "$replica"
 streaming=0
 for _ in {1..60}; do
