@@ -187,6 +187,25 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-sources-
 
+      # The standalone nodes integration and E2E tests require a real API
+      # executable and a signed-heartbeat driver. Provision them only for this
+      # manifest so the normal cargo test command exercises both gates.
+      - name: Provision real node acceptance driver
+        if: matrix.manifest == 'modules/nodes/Cargo.toml'
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/nodes-api-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          driver="$GITHUB_WORKSPACE/tests/qualification/sprint50/nodes_signed_driver.py"
+          test -x "$driver"
+          CARGO_BUILD_JOBS=2 cargo build --locked -p fusionpanel-api --target-dir "$target"
+          test -x "$target/debug/fusionpanel-api"
+          {
+            echo "CARGO_BUILD_JOBS=2"
+            echo "FUSIONPANEL_NODES_API_BINARY=$target/debug/fusionpanel-api"
+            echo "FUSIONPANEL_NODES_INTEGRATION_DRIVER=$driver"
+            echo "FUSIONPANEL_NODES_E2E_DRIVER=$driver"
+          } >> "$GITHUB_ENV"
+
       - name: Compile
         run: |
           set -o pipefail
@@ -245,6 +264,14 @@ jobs:
           path: |
             compile.log
             test.log
+
+      - name: Remove this job's node API build
+        if: always() && matrix.manifest == 'modules/nodes/Cargo.toml'
+        run: |
+          target="$RUNNER_TEMP/nodes-api-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "$target" == "$RUNNER_TEMP"/nodes-api-"${GITHUB_RUN_ID}"-"${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$target"
+          fi
 
   compile-and-unit-npm:
     runs-on: ubuntu-latest
