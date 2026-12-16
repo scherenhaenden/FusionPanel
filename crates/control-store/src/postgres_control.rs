@@ -901,6 +901,7 @@ mod tests {
     }
 }
 
+mod cron;
 mod nodes;
 mod restore;
 
