@@ -1,45 +1,34 @@
-name: Sprint 45 hosted VM capability probe
+name: Sprint 45 disposable Ubuntu systemd VM
 on:
   pull_request:
     branches: [sprint-45]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+concurrency:
+  group: s45-vm-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
-  inventory:
+  qualify:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s45-vm-probe'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 85
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      npm_config_maxsockets: "4"
     steps:
-      - name: Inspect unprivileged VM prerequisites
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          for tool in qemu-system-x86_64 qemu-img cloud-localds xorriso genisoimage curl; do
-            if command -v "$tool" >/dev/null; then
-              echo "$tool available"
-            else
-              echo "$tool unavailable"
-            fi
-          done
-          if test -r /dev/kvm && test -w /dev/kvm; then
-            echo 'KVM device accessible'
-          else
-            echo 'KVM device unavailable'
-          fi
-          df -h / /tmp
-
-      - name: Probe extracted QEMU tools in private scratch
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          base=$(mktemp -d /tmp/fp-s45-vm.XXXXXX)
-          trap 'rm -rf -- "$base"' EXIT
-          mkdir -p "$base/archives/partial" "$base/root" "$base/lists/partial"
-          apt-get -o "Dir::State::lists=$base/lists" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" update
-          apt-get --download-only -o "Dir::State::lists=$base/lists" -o "Dir::Cache::archives=$base/archives" -o Debug::NoLocking=1 -o "APT::Sandbox::User=$(id -un)" -y --no-install-recommends install qemu-system-x86 qemu-utils genisoimage
-          for deb in "$base"/archives/*.deb; do dpkg-deb -x "$deb" "$base/root"; done
-          export LD_LIBRARY_PATH="$base/root/usr/lib/x86_64-linux-gnu:$base/root/lib/x86_64-linux-gnu"
-          "$base/root/usr/bin/qemu-system-x86_64" --version
-          "$base/root/usr/bin/qemu-img" --version
-          "$base/root/usr/bin/genisoimage" --version
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build package and boot disposable VM
+        run: timeout 80m bash tests/qualification/sprint45/vm-systemd.sh
+      - name: Remove scoped VM and build files
+        if: always()
+        run: rm -rf -- "/tmp/fp-s45-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
