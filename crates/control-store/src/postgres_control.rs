@@ -99,9 +99,13 @@ impl PostgresControlStore {
                 .add(rustls::pki_types::CertificateDer::from(cert.clone()))
                 .map_err(|_| invalid("invalid PostgreSQL CA certificate"))?;
         }
-        let tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| invalid("invalid PostgreSQL TLS configuration"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         let mut client = config.connect(MakeRustlsConnect::new(tls))?;
         client.batch_execute("
             CREATE TABLE IF NOT EXISTS fp_replica_state (
