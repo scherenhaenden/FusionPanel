@@ -1,0 +1,55 @@
+name: Sprint 50 product mail roundtrip
+on:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'crates/api/src/mail.rs'
+      - 'crates/agent/src/worker.rs'
+      - 'tests/qualification/s50-mail-product/**'
+      - '.github/workflows/s50-mail-product.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s50-mail-product-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  mail-product:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s50-mail-roundtrip')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s50-mail-product-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Require hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build product and run focused mail tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p fusionpanel-api mail::tests:: -- --test-threads=1
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Exercise product provisioning and real mail
+        run: timeout 20m bash tests/qualification/s50-mail-product/run.sh
+      - name: Remove task-owned build output
+        if: always()
+        run: |
+          rm -rf -- "$CARGO_TARGET_DIR"
+          df -h /tmp

@@ -912,6 +912,11 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::MailDomainApply(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
+            }
             Ok(TypedOperation::MailDomainApply(payload)) => {
                 for mb in &payload.mailboxes {
                     if let Some(hash) = mb.password_hash.as_ref().filter(|s| !s.is_empty()) {
@@ -942,6 +947,11 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::MailDomainDelete(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
+            }
             Ok(TypedOperation::MailDomainDelete(payload)) => {
                 match execute_mail_domain_delete(&payload).await {
                     Ok(mail_outcome) => {
@@ -963,6 +973,11 @@ impl AgentWorker {
                         OperationOutcome::failure("mail.domain.delete failed")
                     }
                 }
+            }
+            Ok(TypedOperation::MailDkimApply(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
             }
             Ok(TypedOperation::MailDkimApply(payload)) => {
                 match execute_mail_dkim_apply(&payload).await {
