@@ -364,3 +364,282 @@ mod tests {
         assert!(!image_id("sha256:latest"));
     }
 }
+
+// A deliberately limited HTTP/1.x reverse proxy for a single local service.
+// It accepts no upgrades, chunked requests, absolute URLs or arbitrary targets.
+use std::net::Ipv4Addr;
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+    Arc,
+};
+use std::time::Instant;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, Mutex, Semaphore};
+use tokio::task::JoinSet;
+
+pub struct WakeProxyConfig {
+    pub upstream_port: u16,
+    /// Dedicated proxy credential, at least 32 bytes. Never forwarded upstream.
+    pub bearer_token: String,
+    pub idle_timeout: Duration,
+    pub max_connections: usize,
+}
+
+struct WakeState {
+    awake: Mutex<bool>,
+    active: AtomicUsize,
+    last_activity: AtomicU64,
+    started: Instant,
+}
+impl WakeState {
+    fn touch(&self) {
+        self.last_activity
+            .store(self.started.elapsed().as_secs(), Ordering::SeqCst);
+    }
+}
+struct Active(Arc<WakeState>);
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.touch();
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+// Parse a bounded request and reconstruct headers instead of forwarding
+// connection-specific or authentication headers.
+fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize), String> {
+    let text = std::str::from_utf8(header).map_err(|_| "invalid request")?;
+    let mut lines = text.split("\r\n");
+    let first = lines.next().ok_or("invalid request")?;
+    let mut parts = first.split(' ');
+    let method = parts.next().ok_or("invalid request")?;
+    let target = parts.next().ok_or("invalid request")?;
+    let version = parts.next().ok_or("invalid request")?;
+    if parts.next().is_some()
+        || !matches!(
+            method,
+            "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
+        )
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        || !target.starts_with('/')
+        || target.starts_with("//")
+        || target.contains('\\')
+        || target.contains('#')
+        || target.bytes().any(|b| b <= 32 || b >= 127)
+    {
+        return Err("invalid request line".into());
+    }
+    let mut authorized = false;
+    let mut length: Option<usize> = None;
+    let mut forwarded =
+        format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').ok_or("invalid header")?;
+        if name.is_empty()
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || value.bytes().any(|b| b < 32 || b >= 127)
+        {
+            return Err("invalid header".into());
+        }
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "authorization" => {
+                if authorized || !value.starts_with("Bearer ") {
+                    return Err("unauthorized".into());
+                }
+                let supplied = &value.as_bytes()[7..];
+                if ring::constant_time::verify_slices_are_equal(supplied, token.as_bytes()).is_err()
+                {
+                    return Err("unauthorized".into());
+                }
+                authorized = true;
+            }
+            "content-length" => {
+                if length.is_some()
+                    || value.is_empty()
+                    || !value.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err("invalid content length".into());
+                }
+                let n = value
+                    .parse::<usize>()
+                    .map_err(|_| "invalid content length")?;
+                if n > 8 * 1024 * 1024 {
+                    return Err("request body too large".into());
+                }
+                length = Some(n);
+            }
+            "transfer-encoding" | "upgrade" | "expect" | "connection" | "proxy-connection" => {
+                return Err("unsupported hop-by-hop header".into())
+            }
+            "accept" | "accept-encoding" | "content-type" | "cookie" | "user-agent"
+            | "if-none-match" | "if-match" | "range" => {
+                forwarded.push_str(name);
+                forwarded.push_str(": ");
+                forwarded.push_str(value);
+                forwarded.push_str("\r\n");
+            }
+            _ => {}
+        }
+    }
+    if !authorized {
+        return Err("unauthorized".into());
+    }
+    let length = length.unwrap_or(0);
+    forwarded.push_str(&format!("Content-Length: {length}\r\n\r\n"));
+    Ok((forwarded, length))
+}
+
+async fn proxy_connection(
+    mut client: TcpStream,
+    config: Arc<WakeProxyConfig>,
+    compose: Arc<ComposeConfig>,
+    state: Arc<WakeState>,
+) -> Result<(), String> {
+    let mut header = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while header.len() < 16 * 1024 {
+            header.push(client.read_u8().await.map_err(|_| "incomplete header")?);
+            if header.ends_with(b"\r\n\r\n") {
+                return Ok(());
+            }
+        }
+        Err("header too large")
+    })
+    .await
+    .map_err(|_| "header timeout")?
+    .map_err(str::to_owned)?;
+    let (forwarded, length) =
+        match parse_request(&header, &config.bearer_token, config.upstream_port) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = client
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return Err(e);
+            }
+        };
+    let mut body = vec![0; length];
+    tokio::time::timeout(Duration::from_secs(30), client.read_exact(&mut body))
+        .await
+        .map_err(|_| "body timeout")?
+        .map_err(|_| "incomplete body")?;
+    let active = {
+        let mut awake = state.awake.lock().await;
+        if !*awake {
+            compose.wake().await?;
+            *awake = true;
+        }
+        state.active.fetch_add(1, Ordering::SeqCst);
+        state.touch();
+        Active(state.clone())
+    };
+    let result = tokio::time::timeout(Duration::from_secs(300), async {
+        let mut upstream = TcpStream::connect((Ipv4Addr::LOCALHOST, config.upstream_port))
+            .await
+            .map_err(|_| "upstream unavailable")?;
+        upstream
+            .write_all(forwarded.as_bytes())
+            .await
+            .map_err(|_| "upstream write failed")?;
+        upstream
+            .write_all(&body)
+            .await
+            .map_err(|_| "upstream write failed")?;
+        // Stream the response without buffering it. HTTP upgrades are unsupported.
+        let mut limited = upstream.take(1024 * 1024 * 1024);
+        let copied = tokio::io::copy(&mut limited, &mut client)
+            .await
+            .map_err(|_| "response stream failed")?;
+        if copied == 1024 * 1024 * 1024 {
+            return Err("response exceeds limit");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "response timeout")?;
+    drop(active);
+    result.map_err(str::to_owned)
+}
+
+/// Serve one dedicated loopback Compose upstream. Shutdown stops acceptance,
+/// drains connections for up to 30 seconds, then aborts remaining connections.
+/// The listener must be protected by the caller when deployed beyond localhost.
+pub async fn serve_wake_proxy(
+    listener: TcpListener,
+    config: WakeProxyConfig,
+    compose: Arc<ComposeConfig>,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<(), String> {
+    let addr = listener.local_addr().map_err(|_| "invalid listener")?;
+    if !addr.ip().is_loopback()
+        || config.upstream_port == 0
+        || config.bearer_token.len() < 32
+        || config.bearer_token.bytes().any(|b| b <= 32 || b >= 127)
+        || config.idle_timeout < Duration::from_secs(5)
+        || !(1..=64).contains(&config.max_connections)
+        || addr.port() == config.upstream_port
+    {
+        return Err("invalid wake proxy configuration".into());
+    }
+    let config = Arc::new(config);
+    let state = Arc::new(WakeState {
+        awake: Mutex::new(false),
+        active: AtomicUsize::new(0),
+        last_activity: AtomicU64::new(0),
+        started: Instant::now(),
+    });
+    let slots = Arc::new(Semaphore::new(config.max_connections));
+    let mut tasks = JoinSet::new();
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() { break; }
+            }
+            _ = interval.tick() => {
+                let mut awake = state.awake.lock().await;
+                let idle = state.started.elapsed().as_secs()
+                    .saturating_sub(state.last_activity.load(Ordering::SeqCst));
+                if *awake && state.active.load(Ordering::SeqCst) == 0 && idle >= config.idle_timeout.as_secs() {
+                    // A failed stop leaves the state uncertain. A subsequent
+                    // wake rechecks Compose before accepting traffic.
+                    let result = compose.sleep().await;
+                    *awake = result.is_err();
+                    state.touch();
+                }
+            }
+            _ = tasks.join_next(), if !tasks.is_empty() => {}
+            accepted = listener.accept() => {
+                let (client, peer) = accepted.map_err(|_| "proxy accept failed")?;
+                if !peer.ip().is_loopback() { continue; }
+                let Ok(slot) = slots.clone().try_acquire_owned() else { continue; };
+                let (c, p, s) = (config.clone(), compose.clone(), state.clone());
+                tasks.spawn(async move {
+                    let _slot = slot;
+                    let _ = proxy_connection(client, c, p, s).await;
+                });
+            }
+        }
+    }
+    drop(listener);
+    if tokio::time::timeout(Duration::from_secs(30), async {
+        while tasks.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+    }
+    Ok(())
+}
