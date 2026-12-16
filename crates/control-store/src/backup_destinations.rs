@@ -362,6 +362,10 @@ impl ControlStore {
         self.get_restic_snapshot(id, tenant_id)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn record_restore_verification(
         &self,
         tenant_id: Uuid,

@@ -245,6 +245,10 @@ impl ControlStore {
         Ok(rows)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn sign_dns_zone(
         &self,
         tenant_id: Uuid,
@@ -285,6 +289,10 @@ impl ControlStore {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn rollover_dnssec_key(
         &self,
         tenant_id: Uuid,

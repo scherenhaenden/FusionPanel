@@ -773,6 +773,10 @@ impl ControlStore {
         self.get_ssh_session(tenant_id, id)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn record_ssh_command_audit(
         &self,
         tenant_id: Uuid,

@@ -883,6 +883,10 @@ impl ControlStore {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the existing explicit record fields and caller contract"
+    )]
     pub fn save_cloudpanel_import(
         &self,
         import_id: Uuid,

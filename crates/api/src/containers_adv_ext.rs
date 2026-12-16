@@ -74,31 +74,51 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/containers/{id}/wake", post(wake_container))
 }
 
-fn json_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(json!({
-            "error": {
-                "code": code,
-                "message": message.into(),
-            }
-        })),
-    )
-        .into_response()
+// Keep handler errors small until Axum converts them into HTTP responses.
+enum ContainerError {
+    Json(StatusCode, &'static str, String),
+    Core(super::ErrorResponse),
 }
 
-fn map_store_error(err: StoreError) -> Response {
+impl From<super::ErrorResponse> for ContainerError {
+    fn from(error: super::ErrorResponse) -> Self {
+        Self::Core(error)
+    }
+}
+
+impl IntoResponse for ContainerError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Json(status, code, message) => (
+                status,
+                Json(json!({"error":{"code":code,"message":message}})),
+            )
+                .into_response(),
+            Self::Core(error) => error.into_response(),
+        }
+    }
+}
+
+fn json_error(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> ContainerError {
+    ContainerError::Json(status, code, message.into())
+}
+
+fn map_store_error(err: StoreError) -> ContainerError {
     match err {
         StoreError::Parse(msg) => json_error(StatusCode::BAD_REQUEST, "bad_request", msg),
         StoreError::ContainerNotFound(_) | StoreError::NotFound(_) => {
             json_error(StatusCode::NOT_FOUND, "not_found", "Resource not found")
         }
         StoreError::ContainerConflict(msg) => json_error(StatusCode::CONFLICT, "conflict", msg),
-        _ => node_jobs::internal_error().into_response(),
+        _ => node_jobs::internal_error().into(),
     }
 }
 
-fn parse_uuid(raw: &str, label: &str) -> Result<Uuid, Response> {
+fn parse_uuid(raw: &str, label: &str) -> Result<Uuid, ContainerError> {
     Uuid::parse_str(raw).map_err(|_| {
         json_error(
             StatusCode::BAD_REQUEST,
@@ -115,12 +135,12 @@ fn parse_uuid(raw: &str, label: &str) -> Result<Uuid, Response> {
 async fn list_compose_stacks(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let tenant_id = context.tenant_id.to_uuid();
 
     let store = state.control_store.lock().await;
@@ -134,12 +154,12 @@ async fn create_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreateComposeStackSpec>,
-) -> Result<(StatusCode, Json<Value>), Response> {
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteCreate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
 
@@ -154,12 +174,12 @@ async fn get_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -181,12 +201,12 @@ async fn deploy_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -202,12 +222,12 @@ async fn stop_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -223,12 +243,12 @@ async fn delete_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<StatusCode, Response> {
+) -> Result<StatusCode, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteDelete, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -246,12 +266,12 @@ async fn delete_compose_stack(
 async fn list_host_gpus(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
 
     let store = state.control_store.lock().await;
     let gpus = store.list_host_gpus().map_err(map_store_error)?;
@@ -274,12 +294,12 @@ async fn register_host_gpu(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<RegisterHostGpuSpec>,
-) -> Result<(StatusCode, Json<Value>), Response> {
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteCreate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let now = Utc::now().to_rfc3339();
 
     let mut store = state.control_store.lock().await;
@@ -292,12 +312,12 @@ async fn register_host_gpu(
 async fn list_gpu_allocations(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let tenant_id = context.tenant_id.to_uuid();
 
     let store = state.control_store.lock().await;
@@ -318,12 +338,12 @@ async fn get_container_gpu_passthrough(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -342,12 +362,12 @@ async fn attach_container_gpu_passthrough(
     headers: HeaderMap,
     Path(id_str): Path<String>,
     Json(body): Json<AttachGpuPassthroughRequest>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -373,12 +393,12 @@ async fn detach_container_gpu_passthrough(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -394,12 +414,12 @@ async fn attach_stack_gpu_passthrough(
     headers: HeaderMap,
     Path(id_str): Path<String>,
     Json(body): Json<AttachGpuPassthroughRequest>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -432,12 +452,12 @@ async fn detach_stack_gpu_passthrough(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -455,12 +475,12 @@ async fn detach_stack_gpu_passthrough(
 async fn list_sleep_policies(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let tenant_id = context.tenant_id.to_uuid();
 
     let store = state.control_store.lock().await;
@@ -474,12 +494,12 @@ async fn get_container_sleep_policy(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteRead, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
 
@@ -498,12 +518,12 @@ async fn upsert_container_sleep_policy(
     headers: HeaderMap,
     Path(id_str): Path<String>,
     Json(body): Json<ContainerSleepPolicySpec>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -530,12 +550,12 @@ async fn check_container_sleep(
     headers: HeaderMap,
     Path(id_str): Path<String>,
     body: Option<Json<SleepCheckRequest>>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
@@ -552,12 +572,12 @@ async fn wake_container(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
-        .map_err(|e| e.into_response())?;
+        .map_err(ContainerError::from)?;
     let container_id = parse_uuid(&id_str, "container id")?;
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
