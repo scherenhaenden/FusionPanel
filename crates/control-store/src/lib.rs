@@ -54,7 +54,7 @@ pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
     BuildFailureDiagnostic, CicdArtifactRecord, CicdBuildRecord, CicdDeployWindowRecord,
     CicdGitTargetRecord, CicdOidcBindingRecord, CicdPreviewRecord, CicdPromotionRecord,
-    NewCicdGitTargetSpec, SimulatedBuildOutcome, SUPPORTED_BUILD_LANGUAGES,
+    NewCicdGitTargetSpec, SimulatedBuildOutcome, WebhookBuildIntent, SUPPORTED_BUILD_LANGUAGES,
     SUPPORTED_BUILD_SYSTEMS,
 };
 pub use cloudpanel_ext::{
@@ -1235,6 +1235,15 @@ impl ControlStore {
                 Ok(Some(Some(parsed)))
             }
         }
+    }
+
+    /// Assign once, with the ownership check enforced in the update itself.
+    pub fn assign_unowned_node_tenant(&self, node: Uuid, tenant: Uuid) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2 AND revoked = 0 AND (tenant_id IS NULL OR tenant_id = ?1)",
+            params![tenant.to_string(), node.to_string()],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn set_node_tenant(
