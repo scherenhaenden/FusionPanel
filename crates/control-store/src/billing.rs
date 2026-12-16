@@ -644,7 +644,9 @@ impl ControlStore {
             &tx,
             tenant,
             Some(reseller),
-            if paid {
+            if !paid && status == "paid" {
+                "payment.ignored"
+            } else if paid {
                 "payment.paid"
             } else {
                 "payment.failed"
@@ -654,7 +656,7 @@ impl ControlStore {
             now,
         )?;
         tx.commit()?;
-        Ok(true)
+        Ok(paid || status != "paid")
     }
     /// Run periodically from a trusted scheduler, and after payment events.
     pub fn reconcile_billing(

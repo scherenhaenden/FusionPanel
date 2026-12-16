@@ -324,12 +324,28 @@ async fn stripe(
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
     let secret = std::env::var("FUSIONPANEL_STRIPE_WEBHOOK_SECRET")
         .map_err(|_| error("service_unavailable", "Payment webhook not configured"))?;
+    process_stripe(
+        state,
+        headers,
+        body,
+        secret.as_bytes(),
+        Utc::now().timestamp(),
+    )
+    .await
+}
+
+async fn process_stripe(
+    state: AppState,
+    headers: HeaderMap,
+    body: Bytes,
+    secret: &[u8],
+    now: i64,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
     let signature = headers
         .get("stripe-signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let now = Utc::now().timestamp();
-    if !valid_signature(&body, signature, secret.as_bytes(), now) {
+    if !valid_signature(&body, signature, secret, now) {
         return Err(error("unauthorized", "Invalid webhook signature"));
     }
     let event: StripeEvent = serde_json::from_slice(&body)
@@ -418,3 +434,7 @@ mod tests {
         assert!(!valid_signature(b"{}", &signature, secret, 1301));
     }
 }
+
+#[cfg(test)]
+#[path = "billing_tests.rs"]
+mod cycle_tests;
