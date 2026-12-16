@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod admin_ext;
+mod backup_destinations;
 mod backups;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -19,7 +20,6 @@ mod databases;
 mod deployments;
 mod dns;
 mod ga_ext;
-mod backup_destinations;
 mod ha_mig_ext;
 mod limits_ext;
 mod mail;
@@ -43,8 +43,8 @@ pub use admin_ext::{
     UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
 };
 pub use backup_destinations::{
-    BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination,
-    RestoreVerificationRecord, ResticSnapshotRecord,
+    BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination, ResticSnapshotRecord,
+    RestoreVerificationRecord,
 };
 pub use backups::{
     BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
@@ -59,11 +59,11 @@ pub use cicd_ext::{
     SUPPORTED_BUILD_SYSTEMS,
 };
 pub use cloudpanel_ext::{
-    discover_cloudpanel_from_json, discover_cloudpanel_from_sqlite, write_cloudpanel_sqlite_fixture,
-    CloudPanelCronJobSpec, CloudPanelCutoverRecord, CloudPanelCutoverSpec, CloudPanelDatabaseSpec,
-    CloudPanelDiffCron, CloudPanelDiffDatabase, CloudPanelDiffSite, CloudPanelDiscoveryResult,
-    CloudPanelDryRunDiff, CloudPanelImportRecord, CloudPanelSiteSpec, CloudPanelTlsCertSpec,
-    CutoverStepResult,
+    discover_cloudpanel_from_json, discover_cloudpanel_from_sqlite,
+    write_cloudpanel_sqlite_fixture, CloudPanelCronJobSpec, CloudPanelCutoverRecord,
+    CloudPanelCutoverSpec, CloudPanelDatabaseSpec, CloudPanelDiffCron, CloudPanelDiffDatabase,
+    CloudPanelDiffSite, CloudPanelDiscoveryResult, CloudPanelDryRunDiff, CloudPanelImportRecord,
+    CloudPanelSiteSpec, CloudPanelTlsCertSpec, CutoverStepResult,
 };
 pub use compliance_ext::{
     is_valid_sha256_hex, render_csp_header, sha256_hex, validate_csp_directive,
@@ -97,6 +97,21 @@ pub use ga_ext::{
     GaSoakBenchmarkRecord, GaStatusSummary, RunDrDrillSpec, RunSoakBenchmarkSpec,
     SecuritySweepCheck, CATALOG_TOTAL_FEATURES, GA_RELEASE_VERSION,
 };
+pub use ha_mig_ext::{
+    is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
+    HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
+    MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
+};
+pub use limits_ext::{
+    compute_bandwidth_state, compute_quota_state, is_valid_apparmor_profile,
+    is_valid_safe_abs_path, is_valid_systemd_slice, is_valid_unix_identifier,
+    render_bandwidth_config, render_disk_quota_config, render_edge_optimization_config,
+    render_isolation_config, BandwidthLimitRecord, BandwidthLimitSpec, BandwidthRenderedConfig,
+    DiskQuotaRecord, DiskQuotaRenderedConfig, DiskQuotaSpec, EdgeOptimizationRecord,
+    EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
+    TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
+    SUPPORTED_QUOTA_DRIVERS,
+};
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
     MailOperationReservation, MailResourceState, MailboxRecord,
@@ -117,32 +132,19 @@ pub use otel_ext::{
     is_valid_prom_label_name, is_valid_scope_name, is_valid_span_kind, new_span_id, new_trace_id,
     parse_traceparent, NetworkTrafficSample, NetworkTrafficStreamResult, NewNetworkTrafficSample,
     NewOtelSpanSpec, OtelConfigSpec, OtelConfigView, OtelSpanRecord,
-    PrometheusFederationAuthRecord, PrometheusFederationConfigSpec,
-    PrometheusFederationConfigView, SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
+    PrometheusFederationAuthRecord, PrometheusFederationConfigSpec, PrometheusFederationConfigView,
+    SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
 };
-pub use ha_mig_ext::{
-    is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
-    HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
-    MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
-};
-pub use limits_ext::{
-    compute_bandwidth_state, compute_quota_state, is_valid_apparmor_profile,
-    is_valid_safe_abs_path, is_valid_systemd_slice, is_valid_unix_identifier,
-    render_bandwidth_config, render_disk_quota_config, render_edge_optimization_config,
-    render_isolation_config, BandwidthLimitRecord, BandwidthLimitSpec, BandwidthRenderedConfig,
-    DiskQuotaRecord, DiskQuotaRenderedConfig, DiskQuotaSpec, EdgeOptimizationRecord,
-    EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
-    TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
-    SUPPORTED_QUOTA_DRIVERS,
-};
-pub use postgres_control::{ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore,
-    ReplicationProgress, SqliteReplication};
 pub use php_ext::{
     is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
     validate_php_extensions, validate_php_fpm_pool_spec, FpmProfilerSnapshot, FpmSlowLogEntry,
     PhpFpmPoolRecord, PhpFpmPoolSpec, PhpFpmRenderedConfig, PhpMyAdminAuditEntry,
     PhpMyAdminSessionRecord, PhpVersionInfo, SUPPORTED_PHP_EXTENSIONS, SUPPORTED_PHP_VERSIONS,
     SUPPORTED_PM_MODES,
+};
+pub use postgres_control::{
+    ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore, ReplicationProgress,
+    SqliteReplication,
 };
 pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,

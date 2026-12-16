@@ -592,7 +592,8 @@ impl ControlStore {
                 updated_at: row.get("updated_at")?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn get_workload_placement_by_site(
@@ -691,7 +692,8 @@ impl ControlStore {
                 updated_at: row.get("updated_at")?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn list_workload_transfers(
@@ -736,7 +738,8 @@ impl ControlStore {
                 completed_at: row.get("completed_at")?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn atomic_provision_site_and_db(
@@ -762,7 +765,8 @@ impl ControlStore {
                 nid
             }
             None => {
-                let ranked = self.recommend_node_placement(&PlacementWeights::default(), None, now)?;
+                let ranked =
+                    self.recommend_node_placement(&PlacementWeights::default(), None, now)?;
                 ranked
                     .into_iter()
                     .find(|c| c.recommended)
@@ -833,7 +837,9 @@ impl ControlStore {
                 step_name: "create_unix_user".to_string(),
                 resource_ref: unix_user.clone(),
                 status: "executed".to_string(),
-                detail: format!("Provisioned isolated unix user {unix_user} on node {target_node_id}"),
+                detail: format!(
+                    "Provisioned isolated unix user {unix_user} on node {target_node_id}"
+                ),
             });
         }
 
@@ -877,9 +883,19 @@ impl ControlStore {
                 created_db = true;
                 executed_steps.push(TxStepRecord {
                     step_name: "create_db".to_string(),
-                    resource_ref: format!("{}:{}@{}", spec.db_engine.as_str(), spec.db_name, spec.db_user),
+                    resource_ref: format!(
+                        "{}:{}@{}",
+                        spec.db_engine.as_str(),
+                        spec.db_name,
+                        spec.db_user
+                    ),
                     status: "executed".to_string(),
-                    detail: format!("Created {} database '{}' and user '{}'", spec.db_engine.as_str(), spec.db_name, spec.db_user),
+                    detail: format!(
+                        "Created {} database '{}' and user '{}'",
+                        spec.db_engine.as_str(),
+                        spec.db_name,
+                        spec.db_user
+                    ),
                 });
             }
         }
@@ -933,14 +949,19 @@ impl ControlStore {
                     step_name: "create_vhost".to_string(),
                     resource_ref: format!("{} ({})", spec.domain, site_id),
                     status: "executed".to_string(),
-                    detail: format!("Created vhost & .env binding for {} on node {}", spec.domain, target_node_id),
+                    detail: format!(
+                        "Created vhost & .env binding for {} on node {}",
+                        spec.domain, target_node_id
+                    ),
                 });
             }
         }
 
         // Step 4: issue_tls (if enabled or failure injected at issue_tls)
         let mut tls_issued = false;
-        if failure_info.is_none() && (spec.issue_tls || spec.inject_failure_step.as_deref() == Some("issue_tls")) {
+        if failure_info.is_none()
+            && (spec.issue_tls || spec.inject_failure_step.as_deref() == Some("issue_tls"))
+        {
             if spec.inject_failure_step.as_deref() == Some("issue_tls") {
                 failure_info = Some((
                     "issue_tls".to_string(),
@@ -1073,7 +1094,9 @@ impl ControlStore {
     ) -> Result<WorkloadTransferOutcome, StoreError> {
         self.ensure_mobility_ext_tables()?;
         if spec.mode != "move" && spec.mode != "copy" {
-            return Err(StoreError::Parse("mode must be 'move' or 'copy'".to_string()));
+            return Err(StoreError::Parse(
+                "mode must be 'move' or 'copy'".to_string(),
+            ));
         }
 
         let placement = self
@@ -1122,7 +1145,10 @@ impl ControlStore {
         staged_steps.push(TransferStageStep {
             step: "snapshot_site_files".to_string(),
             status: "completed".to_string(),
-            detail: format!("Snapshotted docroot for {} on {}", placement.domain, placement.node_id),
+            detail: format!(
+                "Snapshotted docroot for {} on {}",
+                placement.domain, placement.node_id
+            ),
             checksum: Some(source_checksum.clone()),
         });
         executed_steps.push(TxStepRecord {
