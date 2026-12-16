@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, MigrationPlanRecord } from '../../api';
 import { MultiPanelMigrationPanel } from '../../components/Sprint29Panels';
@@ -68,7 +69,7 @@ export const MigrationsView: React.FC = () => {
         <input aria-label="Migration Domain" placeholder="static.example.test" value={domain} onChange={(e) => setDomain(e.target.value)} required className="rounded border border-gray-300 p-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
         <input aria-label="Migration Database" placeholder="appdb" value={databaseName} onChange={(e) => setDatabaseName(e.target.value)} required className="rounded border border-gray-300 p-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
         <input aria-label="Expected SHA-256" placeholder="64-hex SHA-256" value={expectedSha} onChange={(e) => setExpectedSha(e.target.value)} required minLength={64} maxLength={64} className="rounded border border-gray-300 p-2 text-xs font-mono dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
-        <button type="submit" className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+        <button type="submit" className="rounded brand-button px-4 py-2 text-sm font-medium text-white ">
           Create Migration Plan
         </button>
       </form>
@@ -121,9 +122,7 @@ export const MigrationsView: React.FC = () => {
                     </button>
                   )}
                   {(p.state === 'staged' || p.state === 'cutting_over' || p.state === 'active') && (
-                    <button type="button" onClick={() => void api.rollbackMigrationPlan(p.plan_id, p.plan_revision).then(load)} className="rounded border border-red-300 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300">
-                      Rollback
-                    </button>
+                    <button type="button" onClick={() => void api.rollbackMigrationPlan(p.plan_id, p.plan_revision).then(load)} className="rounded border border-red-300 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300">{t("Rollback")}</button>
                   )}
                 </div>
               </div>

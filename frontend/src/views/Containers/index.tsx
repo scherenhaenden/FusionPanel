@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -353,9 +354,7 @@ export default function ContainersView() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-            <Box className="w-6 h-6 text-blue-600 dark:text-blue-400" />
-            Containers
-          </h1>
+            <Box className="w-6 h-6 text-blue-600 dark:text-blue-400" />{t("Containers")}</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             Deploy pinned catalog apps, monitor container status, inspect bounded logs, and manage lifecycle actions.
           </p>
@@ -366,9 +365,7 @@ export default function ContainersView() {
             onClick={() => void loadContainers(false)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
           >
-            <RefreshCw className="w-4 h-4" />
-            Refresh
-          </button>
+            <RefreshCw className="w-4 h-4" />{t("Refresh")}</button>
           <button
             type="button"
             disabled={isReadOnly}
@@ -378,9 +375,7 @@ export default function ContainersView() {
             }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <Plus className="w-4 h-4" />
-            Deploy App
-          </button>
+            <Plus className="w-4 h-4" />{t("Deploy App")}</button>
         </div>
       </div>
 
@@ -417,12 +412,10 @@ export default function ContainersView() {
 
       <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-gray-500 dark:text-gray-400">
-            Loading containers...
-          </div>
+          <div className="p-8 text-center text-sm text-gray-500 dark:text-gray-400">{t("Loading containers...")}</div>
         ) : containers.length === 0 && !error ? (
           <div className="p-8 text-center space-y-2">
-            <p className="text-sm font-medium text-gray-900 dark:text-white">No containers deployed yet.</p>
+            <p className="text-sm font-medium text-gray-900 dark:text-white">{t("No containers deployed yet.")}</p>
             <p className="text-xs text-gray-500 dark:text-gray-400">
               {isReadOnly
                 ? 'Contact an administrator to deploy an application from the pinned catalog.'
@@ -436,20 +429,18 @@ export default function ContainersView() {
               onClick={() => void loadContainers(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
             >
-              <RefreshCw className="w-4 h-4" />
-              Retry
-            </button>
+              <RefreshCw className="w-4 h-4" />{t("Retry")}</button>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-gray-600 dark:text-gray-300">
               <thead className="bg-gray-50 dark:bg-gray-700/50 text-xs uppercase text-gray-500 dark:text-gray-400">
                 <tr>
-                  <th className="px-4 py-3">Container</th>
-                  <th className="px-4 py-3">Pinned Image</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Ports</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3">{t("Container")}</th>
+                  <th className="px-4 py-3">{t("Pinned Image")}</th>
+                  <th className="px-4 py-3">{t("Status")}</th>
+                  <th className="px-4 py-3">{t("Ports")}</th>
+                  <th className="px-4 py-3 text-right">{t("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -484,9 +475,7 @@ export default function ContainersView() {
                               className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
                               title={`Last updated: ${formatTimestamp(container.status_updated_at || container.updated_at)}`}
                             >
-                              <AlertTriangle className="w-3 h-3" />
-                              Stale
-                            </span>
+                              <AlertTriangle className="w-3 h-3" />{t("Stale")}</span>
                           )}
                         </div>
                         {container.status_text && (
@@ -510,9 +499,7 @@ export default function ContainersView() {
                               className="inline-flex items-center gap-1 rounded border border-green-300 px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-50 disabled:opacity-50 disabled:cursor-not-allowed dark:border-green-700 dark:text-green-300 dark:hover:bg-green-900/30"
                               aria-label={`Start ${container.name}`}
                             >
-                              <Play className="w-3 h-3" />
-                              Start
-                            </button>
+                              <Play className="w-3 h-3" />{t("Start")}</button>
                           )}
                           {isRunning && (
                             <button
@@ -522,9 +509,7 @@ export default function ContainersView() {
                               className="inline-flex items-center gap-1 rounded border border-amber-300 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-50 disabled:cursor-not-allowed dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-900/30"
                               aria-label={`Stop ${container.name}`}
                             >
-                              <Square className="w-3 h-3" />
-                              Stop
-                            </button>
+                              <Square className="w-3 h-3" />{t("Stop")}</button>
                           )}
                           <button
                             type="button"
@@ -533,18 +518,14 @@ export default function ContainersView() {
                             className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
                             aria-label={`Restart ${container.name}`}
                           >
-                            <RotateCw className="w-3 h-3" />
-                            Restart
-                          </button>
+                            <RotateCw className="w-3 h-3" />{t("Restart")}</button>
                           <button
                             type="button"
                             onClick={() => openLogs(container)}
                             className="inline-flex items-center gap-1 rounded border border-blue-300 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30"
                             aria-label={`Logs ${container.name}`}
                           >
-                            <Terminal className="w-3 h-3" />
-                            Logs
-                          </button>
+                            <Terminal className="w-3 h-3" />{t("Logs")}</button>
                           <button
                             type="button"
                             disabled={isReadOnly || isBusy}
@@ -552,9 +533,7 @@ export default function ContainersView() {
                             className="inline-flex items-center gap-1 rounded border border-red-300 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed dark:border-red-700 dark:text-red-300 dark:hover:bg-red-900/30"
                             aria-label={`Remove ${container.name}`}
                           >
-                            <Trash2 className="w-3 h-3" />
-                            Remove
-                          </button>
+                            <Trash2 className="w-3 h-3" />{t("Remove")}</button>
                         </div>
                       </td>
                     </tr>
@@ -582,9 +561,7 @@ export default function ContainersView() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <label htmlFor="container-log-limit" className="text-xs text-gray-600 dark:text-gray-300">
-                Line limit
-              </label>
+              <label htmlFor="container-log-limit" className="text-xs text-gray-600 dark:text-gray-300">{t("Line limit")}</label>
               <select
                 id="container-log-limit"
                 value={logLimit}
@@ -602,9 +579,7 @@ export default function ContainersView() {
                 onClick={() => void loadLogs(logsContainer.id, logLimit)}
                 className="inline-flex items-center gap-1 rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
               >
-                <RefreshCw className="w-3 h-3" />
-                Reload Logs
-              </button>
+                <RefreshCw className="w-3 h-3" />{t("Reload Logs")}</button>
               <button
                 type="button"
                 onClick={() => {
@@ -613,9 +588,7 @@ export default function ContainersView() {
                   setLogsError(null);
                 }}
                 className="rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
-              >
-                Close
-              </button>
+              >{t("Close")}</button>
             </div>
           </div>
 
@@ -722,9 +695,7 @@ export default function ContainersView() {
                 <label
                   htmlFor="container-name-input"
                   className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                >
-                  Container Name
-                </label>
+                >{t("Container Name")}</label>
                 <input
                   id="container-name-input"
                   type="text"
@@ -739,9 +710,7 @@ export default function ContainersView() {
                 <label
                   htmlFor="container-image-input"
                   className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                >
-                  Image
-                </label>
+                >{t("Image")}</label>
                 <input
                   id="container-image-input"
                   type="text"
@@ -775,9 +744,7 @@ export default function ContainersView() {
                   <label
                     htmlFor="container-target-port-input"
                     className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Container Port
-                  </label>
+                  >{t("Container Port")}</label>
                   <input
                     id="container-target-port-input"
                     type="number"
@@ -796,9 +763,7 @@ export default function ContainersView() {
                   type="button"
                   onClick={() => setShowDeployModal(false)}
                   className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
-                >
-                  Cancel
-                </button>
+                >{t("Cancel")}</button>
                 <button
                   type="submit"
                   disabled={
@@ -806,7 +771,7 @@ export default function ContainersView() {
                     (!customImage.trim() && (catalogLoading || catalog.length === 0)) ||
                     isReadOnly
                   }
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {deployBusy ? 'Deploying...' : 'Deploy Container'}
                 </button>
@@ -840,9 +805,7 @@ export default function ContainersView() {
                 type="button"
                 onClick={() => setConfirmRemoveTarget(null)}
                 className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
-              >
-                Cancel
-              </button>
+              >{t("Cancel")}</button>
               <button
                 type="button"
                 disabled={busyId === confirmRemoveTarget.id || isReadOnly}

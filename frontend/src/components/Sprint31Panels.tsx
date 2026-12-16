@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api';
+import { BuildLogStream } from './BuildLogStream';
 import type {
   CicdArtifactRecord,
   CicdBuildLanguage,
@@ -32,6 +33,7 @@ function extractErr(err: unknown, fallback: string): string {
 
 export const Sprint31CicdPanels: React.FC = () => {
   const [targets, setTargets] = useState<CicdGitTargetRecord[]>([]);
+  const [streamBuildId, setStreamBuildId] = useState<string | null>(null);
   const [builds, setBuilds] = useState<CicdBuildRecord[]>([]);
   const [previews, setPreviews] = useState<CicdPreviewRecord[]>([]);
   const [windows, setWindows] = useState<CicdDeployWindowRecord[]>([]);
@@ -505,6 +507,10 @@ export const Sprint31CicdPanels: React.FC = () => {
                   {b.status}
                 </span>
               </div>
+              <button type="button" className="underline" onClick={() => setStreamBuildId(streamBuildId === b.id ? null : b.id)}>
+                {streamBuildId === b.id ? 'Close live logs' : 'View live logs'}
+              </button>
+              {streamBuildId === b.id && <BuildLogStream id={b.id} />}
               {b.image_digest && (
                 <div className="font-mono text-slate-400 truncate">Digest: {b.image_digest}</div>
               )}

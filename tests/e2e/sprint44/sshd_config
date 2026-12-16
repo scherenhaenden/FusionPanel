@@ -1,0 +1,11 @@
+Port 2222
+ListenAddress 127.0.0.1
+HostKey /opt/fp-s44/host_key
+PidFile /opt/fp-s44/sshd.pid
+PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers fpterminal
+UsePAM no
+AuthorizedKeysFile /home/fpterminal/.ssh/authorized_keys
