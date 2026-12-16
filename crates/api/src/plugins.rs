@@ -1,7 +1,11 @@
 //! Administrator-managed signed plugins and external catalog synchronization.
-use super::{node_jobs, websites::website_authorization_context, AppState, ErrorResponse};
+use super::{
+    node_jobs,
+    websites::{require_website_permission, website_authorization_context},
+    AppState, ErrorResponse,
+};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
     Json, Router,
@@ -11,6 +15,7 @@ use fusionpanel_control_store::{OwnershipMode, PluginDelivery, PluginEvent, Stor
 use fusionpanel_plugin_runtime::{
     self as runtime, CatalogFeed, Hook, Runtime, SignedPlugin, UiSlot,
 };
+use identity::Permission;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -21,6 +26,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/plugins", get(list).post(install))
         .route("/v1/plugins/{id}/invoke", post(invoke))
+        .route("/v1/plugin-extensions", get(extensions))
         .route("/v1/catalog/{id}/sync", post(sync))
 }
 fn bad() -> ErrorResponse {
@@ -113,6 +119,70 @@ async fn list(
         .collect();
     Ok(Json(json!({"plugins":plugins})))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionQuery {
+    slot: UiSlot,
+    site_id: Option<Uuid>,
+}
+
+/// Return only signed, currently trusted display labels. No bundle, code,
+/// credentials or arbitrary markup is exposed to the browser.
+async fn extensions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ExtensionQuery>,
+) -> Result<Json<Value>, ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    match (query.slot, query.site_id) {
+        (UiSlot::SiteDetails, Some(site_id)) if !site_id.is_nil() => {
+            require_website_permission(&context, Permission::SiteRead, Some(site_id))?;
+            state
+                .control_store
+                .lock()
+                .await
+                .get_website_for_tenant(site_id, context.tenant_id.to_uuid())
+                .map_err(|_| bad())?;
+        }
+        (UiSlot::Dashboard, None) => {
+            require_website_permission(&context, Permission::TenantRead, None)?;
+        }
+        _ => return Err(bad()),
+    }
+    let records = state
+        .control_store
+        .lock()
+        .await
+        .list_tenant_resources(context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?;
+    let mut result = Vec::new();
+    for record in records {
+        if result.len() >= 100 {
+            break;
+        }
+        if record.desired_state["kind"] != "signed_plugin" {
+            continue;
+        }
+        let Ok(plugin) =
+            serde_json::from_value::<SignedPlugin>(record.desired_state["bundle"].clone())
+        else {
+            continue;
+        };
+        let Ok((keys, hooks)) = policy(&plugin) else {
+            continue;
+        };
+        if runtime::verify_plugin(&plugin, &keys, &hooks).is_err() {
+            continue;
+        }
+        for item in &plugin.manifest.ui {
+            if item.slot == query.slot && result.len() < 100 {
+                result.push(json!({"plugin_id":record.resource_id,"plugin_name":plugin.manifest.name,"slot":item.slot,"label":item.label}));
+            }
+        }
+    }
+    Ok(Json(json!({"extensions":result})))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Invoke {
