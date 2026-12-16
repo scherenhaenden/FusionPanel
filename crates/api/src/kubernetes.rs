@@ -1,6 +1,6 @@
 //! Optional Kubernetes target using an operator-provisioned, tenant-scoped inventory.
 #![forbid(unsafe_code)]
-use crate::{node_jobs, websites, AppState, ErrorDetail, ErrorResponse};
+use crate::{websites, AppState, ErrorDetail, ErrorResponse};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
