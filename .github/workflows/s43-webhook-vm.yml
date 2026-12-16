@@ -1,0 +1,30 @@
+name: Sprint 43 protected webhook VM
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s43-webhook-vm-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s43-webhook-vm-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run protected webhook and rootless Podman in disposable VM
+        run: timeout 90m bash tests/qualification/sprint43-webhook-vm/run.sh
+      - name: Remove scoped VM files
+        if: always()
+        run: rm -rf -- "/tmp/fp-s43-webhook-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
