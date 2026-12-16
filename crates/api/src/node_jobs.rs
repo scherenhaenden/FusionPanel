@@ -349,9 +349,7 @@ async fn enqueue_job(
     headers: HeaderMap,
     Json(body): Json<EnqueueJobRequest>,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    require_global_observability_admin(&state, &headers).await?;
     if matches!(
         body.operation.as_str(),
         "site.apply" | "site.delete" | "tls.apply" | "tls.delete"
@@ -469,13 +467,51 @@ async fn enqueue_job(
     Ok((status, Json(json!({ "job": job }))))
 }
 
+// Jobs without an explicit tenant are system-wide. Only system administrators
+// may read those records. Tenant readers see their own scoped jobs.
+async fn job_read_scope(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<Uuid>, ErrorResponse> {
+    if require_global_observability_admin(state, headers)
+        .await
+        .is_ok()
+    {
+        return Ok(None);
+    }
+    let context = super::websites::website_authorization_context(state, headers).await?;
+    super::websites::require_website_permission(&context, identity::Permission::SiteRead, None)?;
+    Ok(Some(context.tenant_id.to_uuid()))
+}
+
+fn job_visible_to(job: &Job, tenant: Option<Uuid>) -> bool {
+    let Some(tenant) = tenant else {
+        return true;
+    };
+    job.kind == "agent_operation"
+        && job
+            .payload
+            .get("payload")
+            .and_then(|v| v.get("tenant_id"))
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .is_some_and(|id| !id.is_nil() && id == tenant)
+}
+
+fn job_not_found() -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "not_found",
+            message: "Job not found",
+        },
+    }
+}
+
 async fn list_jobs(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    let scope = job_read_scope(&state, &headers).await?;
     let jobs: Vec<Job> = state
         .jobs_store
         .lock()
@@ -483,6 +519,7 @@ async fn list_jobs(
         .list()
         .map_err(map_job_error)?
         .into_iter()
+        .filter(|job| job_visible_to(job, scope))
         .map(sanitize_job_for_operator)
         .collect();
     Ok(Json(json!({ "jobs": jobs })))
@@ -493,15 +530,16 @@ async fn get_job(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    let scope = job_read_scope(&state, &headers).await?;
     let job = state
         .jobs_store
         .lock()
         .await
         .get(&id)
         .map_err(map_job_error)?;
+    if !job_visible_to(&job, scope) {
+        return Err(job_not_found());
+    }
     Ok(Json(json!({ "job": sanitize_job_for_operator(job) })))
 }
 
@@ -578,15 +616,13 @@ async fn get_job_logs(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
+    let scope = job_read_scope(&state, &headers).await?;
+    let store = state.jobs_store.lock().await;
+    let job = store.get(&id).map_err(map_job_error)?;
+    if !job_visible_to(&job, scope) {
+        return Err(job_not_found());
     }
-    let logs = state
-        .jobs_store
-        .lock()
-        .await
-        .list_logs(&id)
-        .map_err(map_job_error)?;
+    let logs = store.list_logs(&id).map_err(map_job_error)?;
     Ok(Json(json!({ "logs": logs })))
 }
 
@@ -703,9 +739,7 @@ async fn reconcile_job(
     headers: HeaderMap,
     Json(body): Json<ReconcileJobRequest>,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    require_global_observability_admin(&state, &headers).await?;
     let job = state
         .jobs_store
         .lock()
@@ -785,7 +819,7 @@ pub(super) async fn require_global_observability_admin(
         Err(ErrorResponse {
             error: ErrorDetail {
                 code: "forbidden",
-                message: "Global observability access requires system administration permission",
+                message: "Global access requires system administration permission",
             },
         })
     }
@@ -924,6 +958,98 @@ mod tests {
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
         }
+    }
+
+    #[tokio::test]
+    async fn global_job_access_is_scoped() {
+        use identity::{Role, RoleBinding, Scope, Session, TenantId, User};
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let user = User::new(
+            format!("jobs-{}", Uuid::new_v4()),
+            format!("{}@example.test", Uuid::new_v4()),
+            "fixture-hash".into(),
+        )
+        .unwrap();
+        let tid = TenantId::from(tenant);
+        let session = Session::new(user.id(), tid, 3600, 1800).unwrap();
+        let token = session.id().to_string();
+        {
+            let store = state.identity_store.lock().await;
+            store.create_user(&user).unwrap();
+            store
+                .save_role_binding(&RoleBinding {
+                    user_id: user.id(),
+                    role: Role::tenant_admin(),
+                    scope: Scope::Tenant { tenant_id: tid },
+                })
+                .unwrap();
+            store.save_session(&session).unwrap();
+        }
+        let (own, foreign, global) = {
+            let store = state.jobs_store.lock().await;
+            let own = store
+                .create("agent_operation", &json!({"payload":{"tenant_id":tenant}}))
+                .unwrap();
+            let foreign = store
+                .create("agent_operation", &json!({"payload":{"tenant_id":other}}))
+                .unwrap();
+            let global = store
+                .create("agent_operation", &json!({"payload":{}}))
+                .unwrap();
+            (own, foreign, global)
+        };
+        let router = super::super::app(state);
+        let request = |method: &str, path: String, bearer: &str, body: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {bearer}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let response = router
+            .clone()
+            .oneshot(request("GET", "/v1/jobs".into(), &token, ""))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(body["jobs"][0]["id"], own);
+        for id in [foreign, global] {
+            for suffix in ["", "/logs"] {
+                let response = router
+                    .clone()
+                    .oneshot(request("GET", format!("/v1/jobs/{id}{suffix}"), &token, ""))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            }
+        }
+        let response = router
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/v1/jobs".into(),
+                &token,
+                r#"{"operation":"system.info","payload":{}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = router
+            .oneshot(request("GET", "/v1/jobs".into(), "test-admin-token", ""))
+            .await
+            .unwrap();
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["jobs"].as_array().unwrap().len(), 3);
     }
 
     #[tokio::test]
