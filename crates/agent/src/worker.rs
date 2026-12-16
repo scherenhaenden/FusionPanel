@@ -1184,7 +1184,7 @@ impl AgentWorker {
                 match Uuid::parse_str(&node.node_id) {
                     Ok(node_id) => match crate::transfer_staging::cutover::execute(&payload, node_id, rollback).await {
                         Ok(()) => OperationOutcome::success_with_result(
-                            "Local static-site cutover completed",
+                            "Local static-site cutover completed".to_string(),
                             json!({"transfer_id":payload.transfer_id,"state":if rollback {"local_rolled_back"} else {"local_active"},"public_cutover":false}),
                         ),
                         Err(_) => OperationOutcome::failure(

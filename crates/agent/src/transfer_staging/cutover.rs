@@ -10,7 +10,7 @@ use fusionpanel_agent_protocol::TransferStagePayload;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
@@ -163,7 +163,7 @@ fn public_static_tree(path: &Path, owner: u32) -> Result<()> {
         }
     }
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .map_err(|_| "cannot set static directory permissions".into())?;
+        .map_err(|_| "cannot set static directory permissions")?;
     sync_dir(path)
 }
 
