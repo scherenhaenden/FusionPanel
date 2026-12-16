@@ -1,0 +1,125 @@
+name: Sprint 42 Restic MinIO acceptance
+
+on:
+  pull_request:
+    branches: [sprint-42]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s42-restic-s3-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  s3:
+    if: github.event.pull_request.head.ref == 'feat/s42-restic-s3' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s42-restic-s3-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Confirm hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          root=$(docker info --format '{{.DockerRootDir}}')
+          df -h / /tmp "$RUNNER_TEMP" "$root"
+          docker system df
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          test "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run actual Restic against isolated MinIO over TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d "$RUNNER_TEMP/fp-s42-s3.XXXXXX")
+          name="fp-s42-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          owner="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          proxy_pid=
+          cleanup() {
+            status=$?
+            if [[ -n "$proxy_pid" ]]; then
+              kill "$proxy_pid" 2>/dev/null || true
+              wait "$proxy_pid" 2>/dev/null || true
+            fi
+            label=$(docker inspect -f '{{ index .Config.Labels "fp.s42.owner" }}' "$name" 2>/dev/null || true)
+            if [[ "$label" == "$owner" ]]; then
+              docker rm -f -v "$name" >/dev/null || status=1
+            elif [[ -n "$label" ]]; then
+              echo "Refusing to remove a foreign container"
+              status=1
+            fi
+            rm -rf -- "$tmp"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT TERM
+          if docker container inspect "$name" >/dev/null 2>&1; then
+            echo "Fixture container already exists"
+            exit 1
+          fi
+          cd "$tmp"
+          apt-get download restic
+          packages=(restic_*.deb)
+          test "${#packages[@]}" -eq 1
+          dpkg-deb -x "${packages[0]}" extracted
+          export FP_TEST_RESTIC="$tmp/extracted/usr/bin/restic"
+          "$FP_TEST_RESTIC" version
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$tmp/key.pem" -out "$tmp/ca.pem" -subj '/CN=localhost' \
+            -addext 'subjectAltName=IP:127.0.0.1' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          export FP_TEST_S3_ACCESS=fpfixtureuser
+          export FP_TEST_S3_SECRET=fpfixturepasswordonly
+          docker run -d --name "$name" --label "fp.s42.owner=$owner" \
+            --cap-drop=ALL --security-opt=no-new-privileges --read-only \
+            --user 65532:65532 --memory=512m --cpus=1 --pids-limit=128 \
+            --tmpfs /data:rw,mode=1777,size=256m --tmpfs /tmp:rw,mode=1777,size=32m \
+            -p 127.0.0.1::9000 -e MINIO_ROOT_USER="$FP_TEST_S3_ACCESS" \
+            -e MINIO_ROOT_PASSWORD="$FP_TEST_S3_SECRET" -e MINIO_BROWSER=off -e HOME=/tmp \
+            quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z server /data >/dev/null
+          backend=$(docker port "$name" 9000/tcp)
+          [[ "$backend" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          backend_port="${BASH_REMATCH[1]}"
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl -fsS --max-time 2 "http://127.0.0.1:$backend_port/minio/health/ready" >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          cd "$GITHUB_WORKSPACE"
+          python3 tests/qualification/sprint42/minio_tls_proxy.py "$backend_port" \
+            "$tmp/ca.pem" "$tmp/key.pem" "$tmp/port" &
+          proxy_pid=$!
+          for _ in $(seq 1 30); do
+            [[ -s "$tmp/port" ]] && break
+            kill -0 "$proxy_pid"
+            sleep 1
+          done
+          test -s "$tmp/port"
+          export FP_TEST_S3_ENDPOINT="https://127.0.0.1:$(cat "$tmp/port")"
+          export FP_TEST_S3_CA="$tmp/ca.pem"
+          timeout 25m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib \
+            restic_driver::live_tests::minio_s3_backup_restore_and_tenant_isolation \
+            -- --ignored --exact --test-threads=1 2>&1 | tee "$tmp/test-result"
+          grep -F 'minio_s3_backup_restore_and_tenant_isolation ... ok' "$tmp/test-result"
+      - name: Remove scoped Cargo artifacts
+        if: always()
+        run: |
+          if [ "$CARGO_TARGET_DIR" = "/tmp/s42-restic-s3-cargo-$GITHUB_RUN_ID" ]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
+          df -h / /tmp

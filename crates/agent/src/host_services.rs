@@ -92,6 +92,7 @@ struct Credentials {
     b2_account_key: Option<String>,
     google_credentials_file: Option<PathBuf>,
     ssh_auth_sock: Option<PathBuf>,
+    s3_ca_file: Option<PathBuf>,
 }
 impl From<Credentials> for restic::Credentials {
     fn from(c: Credentials) -> Self {
@@ -103,6 +104,7 @@ impl From<Credentials> for restic::Credentials {
             b2_account_key: c.b2_account_key,
             google_credentials_file: c.google_credentials_file,
             ssh_auth_sock: c.ssh_auth_sock,
+            s3_ca_file: c.s3_ca_file,
         }
     }
 }
