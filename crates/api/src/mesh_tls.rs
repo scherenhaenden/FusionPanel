@@ -74,7 +74,16 @@ fn load() -> io::Result<(Arc<ServerConfig>, MeshBindings)> {
     let cert = env_file("FUSIONPANEL_MESH_SERVER_CERT", false)?;
     let key = env_file("FUSIONPANEL_MESH_SERVER_KEY", true)?;
     let inventory = env_file("FUSIONPANEL_MESH_ENROLLMENTS", true)?;
-    let entries: Vec<Enrollment> = serde_json::from_slice(&inventory).map_err(io::Error::other)?;
+    load_bytes(&ca, &cert, &key, &inventory)
+}
+
+fn load_bytes(
+    ca: &[u8],
+    cert: &[u8],
+    key: &[u8],
+    inventory: &[u8],
+) -> io::Result<(Arc<ServerConfig>, MeshBindings)> {
+    let entries: Vec<Enrollment> = serde_json::from_slice(inventory).map_err(io::Error::other)?;
     if entries.is_empty() || entries.len() > 4096 {
         return Err(io::Error::other("invalid mesh inventory"));
     }
@@ -96,7 +105,7 @@ fn load() -> io::Result<(Arc<ServerConfig>, MeshBindings)> {
     }
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = RootCertStore::empty();
-    for cert in CertificateDer::pem_slice_iter(&ca) {
+    for cert in CertificateDer::pem_slice_iter(ca) {
         roots
             .add(cert.map_err(io::Error::other)?)
             .map_err(io::Error::other)?;
@@ -107,10 +116,10 @@ fn load() -> io::Result<(Arc<ServerConfig>, MeshBindings)> {
     let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .map_err(io::Error::other)?;
-    let certs = CertificateDer::pem_slice_iter(&cert)
+    let certs = CertificateDer::pem_slice_iter(cert)
         .collect::<Result<Vec<_>, _>>()
         .map_err(io::Error::other)?;
-    let key = PrivateKeyDer::from_pem_slice(&key).map_err(io::Error::other)?;
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(io::Error::other)?;
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
@@ -142,7 +151,15 @@ pub async fn serve(
     app: Router,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> io::Result<()> {
-    let (config, bindings) = load()?;
+    serve_configured(listener, app, shutdown, load()?).await
+}
+
+async fn serve_configured(
+    listener: TcpListener,
+    app: Router,
+    shutdown: impl std::future::Future<Output = ()>,
+    (config, bindings): (Arc<ServerConfig>, MeshBindings),
+) -> io::Result<()> {
     let acceptor = TlsAcceptor::from(config);
     let bindings = Arc::new(bindings);
     let slots = Arc::new(tokio::sync::Semaphore::new(64));
@@ -183,3 +200,6 @@ pub async fn serve(
         }
     }
 }
+
+#[cfg(test)]
+mod live_tests;
