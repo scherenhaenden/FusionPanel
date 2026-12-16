@@ -133,6 +133,10 @@ impl PostgresJobStore {
                 claim_epoch BIGINT NOT NULL DEFAULT 0 CHECK (claim_epoch >= 0),
                 reconciled BOOLEAN NOT NULL DEFAULT FALSE
             );
+            CREATE SEQUENCE IF NOT EXISTS fp_jobs_plugin_scan_seq;
+            ALTER TABLE fp_jobs ADD COLUMN IF NOT EXISTS plugin_scan_id BIGINT
+                NOT NULL DEFAULT nextval('fp_jobs_plugin_scan_seq');
+            CREATE UNIQUE INDEX IF NOT EXISTS fp_jobs_plugin_scan_id ON fp_jobs(plugin_scan_id);
             CREATE INDEX IF NOT EXISTS fp_jobs_claim ON fp_jobs(state,created_at,id);
             CREATE TABLE IF NOT EXISTS fp_job_logs (
                 job_id TEXT NOT NULL REFERENCES fp_jobs(id) ON DELETE CASCADE,
@@ -462,6 +466,20 @@ impl PostgresJobStore {
             .iter()
             .map(row_job)
             .collect()
+        })
+    }
+
+    /// Scan succeeded agent operations for durable plugin recovery. The caller
+    /// wraps the cursor to zero after an empty page to revisit late completions.
+    pub fn succeeded_after(&self, cursor: i64, limit: u32) -> Result<Vec<(i64, Job)>> {
+        self.transaction(|tx| {
+            let rows = tx.query(
+                &format!("SELECT {COLUMNS},plugin_scan_id FROM fp_jobs WHERE plugin_scan_id > $1 AND state='succeeded' AND kind='agent_operation' ORDER BY plugin_scan_id LIMIT $2"),
+                &[&cursor, &i64::from(limit.clamp(1, 100))],
+            )?;
+            rows.iter()
+                .map(|row| Ok((row.try_get(9)?, row_job(row)?)))
+                .collect()
         })
     }
 
