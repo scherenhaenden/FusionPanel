@@ -28,6 +28,7 @@ mod mobility_ext;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
+mod postgres_control;
 mod security;
 mod telemetry;
 mod tls;
@@ -134,6 +135,8 @@ pub use limits_ext::{
     TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
     SUPPORTED_QUOTA_DRIVERS,
 };
+pub use postgres_control::{ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore,
+    ReplicationProgress, SqliteReplication};
 pub use php_ext::{
     is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
     validate_php_extensions, validate_php_fpm_pool_spec, FpmProfilerSnapshot, FpmSlowLogEntry,

@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod migration_driver;
 pub mod migration_telemetry_host;
 pub mod mode;
+pub mod mesh;
 pub mod nginx_helper_rpc;
 pub mod protocol;
 pub mod security_driver;

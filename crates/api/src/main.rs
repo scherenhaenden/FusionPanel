@@ -20,6 +20,7 @@ mod migrations;
 mod mobility_ext;
 mod node_jobs;
 mod host_services_api;
+mod mesh_tls;
 mod backup_ext;
 mod cicd_ext;
 mod build_runtime;
@@ -401,9 +402,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(&listen_addr).await?;
     println!("Listening on {} (db={})", listen_addr, db_path);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    if !listener.local_addr()?.ip().is_loopback()
+        && env::var("FUSIONPANEL_ALLOW_INSECURE_HTTP").as_deref() != Ok("1")
+    {
+        return Err("non-loopback HTTP requires explicit FUSIONPANEL_ALLOW_INSECURE_HTTP=1".into());
+    }
+    if let Some(address) = env::var_os("FUSIONPANEL_MESH_LISTEN") {
+        let address: std::net::SocketAddr = address.to_str().ok_or("invalid mesh listen address")?.parse()?;
+        if address.ip().is_unspecified() { return Err("mesh listener requires a specific address".into()); }
+        let mesh_listener = TcpListener::bind(address).await?;
+        let mesh = mesh_tls::serve(mesh_listener, app.clone(), std::future::pending());
+        tokio::select! {
+            result = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()) => result?,
+            result = mesh => result?,
+        }
+    } else {
+        axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    }
 
     Ok(())
 }

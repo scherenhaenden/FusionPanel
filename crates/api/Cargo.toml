@@ -8,6 +8,9 @@ license.workspace = true
 axum = { version = "0.8.9", features = ["ws"] }
 futures-util = "0.3"
 chrono = "0.4"
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 fusionpanel-control-store = { path = "../control-store" }
 fusionpanel-agent-protocol = { path = "../agent-protocol" }
 fusionpanel-domain = { path = "../domain" }
