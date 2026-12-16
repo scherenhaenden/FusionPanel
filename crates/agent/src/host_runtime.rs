@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-static HOST_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static HOST_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
