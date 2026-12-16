@@ -27,7 +27,9 @@ use uuid::Uuid;
 
 use super::{
     node_jobs,
-    websites::{require_website_permission, website_authorization_context, WebsiteAuthorizationContext},
+    websites::{
+        require_website_permission, website_authorization_context, WebsiteAuthorizationContext,
+    },
     AppState, ErrorDetail, ErrorResponse,
 };
 
@@ -302,9 +304,7 @@ async fn create_target(
         ));
     }
     if webhook_secret.len() < 8 {
-        return Err(bad_request(
-            "webhook_secret must be at least 8 characters",
-        ));
+        return Err(bad_request("webhook_secret must be at least 8 characters"));
     }
 
     let spec = NewCicdGitTargetSpec {
@@ -389,8 +389,8 @@ async fn receive_webhook(
         return Err(unauthorized("Invalid X-Hub-Signature-256 signature"));
     }
 
-    let payload: WebhookPayload = serde_json::from_slice(&body)
-        .map_err(|_| bad_request("Invalid webhook JSON payload"))?;
+    let payload: WebhookPayload =
+        serde_json::from_slice(&body).map_err(|_| bad_request("Invalid webhook JSON payload"))?;
     let commit_sha = payload
         .commit_sha
         .or(payload.after)
@@ -407,8 +407,15 @@ async fn receive_webhook(
         .unwrap_or_else(|| target.branch.clone());
 
     let preview = payload.pr_number.is_some() || payload.create_preview;
-    super::webhook_runtime::enqueue(&state, &target, commit_sha, branch, payload.pr_number, preview).await
-
+    super::webhook_runtime::enqueue(
+        &state,
+        &target,
+        commit_sha,
+        branch,
+        payload.pr_number,
+        preview,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +526,10 @@ async fn trigger_build(
         )
         .map_err(map_store_err)?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "build": build, "execution_mode": "simulation" }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "build": build, "execution_mode": "simulation" })),
+    ))
 }
 
 async fn get_build(
@@ -625,7 +635,10 @@ async fn cleanup_preview(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteDelete, None)?;
     let preview_id = parse_uuid(&id)?;
-    if let Some(result) = super::webhook_runtime::enqueue_cleanup(&state, context.tenant_id.to_uuid(), preview_id).await? {
+    if let Some(result) =
+        super::webhook_runtime::enqueue_cleanup(&state, context.tenant_id.to_uuid(), preview_id)
+            .await?
+    {
         return Ok(Json(result));
     }
     let now = Utc::now().to_rfc3339();
@@ -647,18 +660,31 @@ async fn cleanup_expired_previews(
     require_website_permission(&context, Permission::SiteDelete, None)?;
     let tenant = context.tenant_id.to_uuid();
     let now = Utc::now();
-    let previews = state.control_store.lock().await.list_cicd_previews(tenant).map_err(map_store_err)?;
+    let previews = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_previews(tenant)
+        .map_err(map_store_err)?;
     let mut pending = 0;
     for preview in previews.iter().filter(|p| p.status == "active") {
         if DateTime::parse_from_rfc3339(&preview.expires_at).is_ok_and(|expires| expires <= now)
-            && super::webhook_runtime::enqueue_cleanup(&state, tenant, preview.id).await?.is_some()
+            && super::webhook_runtime::enqueue_cleanup(&state, tenant, preview.id)
+                .await?
+                .is_some()
         {
             pending += 1;
         }
     }
-    let cleaned_up = state.control_store.lock().await
-        .cleanup_expired_cicd_previews(tenant, &now.to_rfc3339()).map_err(map_store_err)?;
-    Ok(Json(json!({ "cleaned_up": cleaned_up, "cleanup_pending": pending })))
+    let cleaned_up = state
+        .control_store
+        .lock()
+        .await
+        .cleanup_expired_cicd_previews(tenant, &now.to_rfc3339())
+        .map_err(map_store_err)?;
+    Ok(Json(
+        json!({ "cleaned_up": cleaned_up, "cleanup_pending": pending }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -843,7 +869,10 @@ async fn request_promotion(
             .get_cicd_deploy_window(tenant_id, wid)
             .map_err(map_store_err)?
             .ok_or_else(|| not_found("Deployment window not found"))?;
-        if env == "staging" && window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+        if env == "staging"
+            && window.enabled
+            && !is_within_window(now_dt, &window.window_start, &window.window_end)
+        {
             initial_status = "scheduled";
             scheduled_for = Some(window.window_start);
         }
@@ -914,7 +943,8 @@ async fn approve_promotion(
             .get_cicd_deploy_window(tenant_id, wid)
             .map_err(map_store_err)?
         {
-            if window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+            if window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end)
+            {
                 final_status = "scheduled";
             }
         }
@@ -1245,10 +1275,19 @@ mod tests {
 
         // A signed webhook must not fabricate a successful build without a bound node.
         let valid_sig = sign_body("super-secret-webhook-key-99", wh_payload.as_bytes());
-        let response = router.clone().oneshot(Request::builder()
-            .method("POST").uri(format!("/v1/cicd/webhooks/{target_id}"))
-            .header("X-Hub-Signature-256", valid_sig).header("Content-Type", "application/json")
-            .body(Body::from(wh_payload)).unwrap()).await.unwrap();
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/cicd/webhooks/{target_id}"))
+                    .header("X-Hub-Signature-256", valid_sig)
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(wh_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 
@@ -1397,7 +1436,9 @@ mod tests {
                     .uri(format!("/v1/cicd/targets/{target_id}/builds"))
                     .header("Authorization", format!("Bearer {alice_token}"))
                     .header("Content-Type", "application/json")
-                    .body(Body::from(json!({ "commit_sha": "cafe1234567" }).to_string()))
+                    .body(Body::from(
+                        json!({ "commit_sha": "cafe1234567" }).to_string(),
+                    ))
                     .unwrap(),
             )
             .await

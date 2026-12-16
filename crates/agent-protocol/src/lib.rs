@@ -120,11 +120,16 @@ impl BuildHostPayload {
         if self.tenant_id.is_nil() || self.project_id.is_nil() || self.node_id.is_nil() {
             return Err(ValidationError::InvalidBuildOperation);
         }
-        if matches!(&self.action, BuildHostAction::BuildPreview { preview_id, .. } | BuildHostAction::PreviewDown { preview_id } if preview_id.is_nil()) {
+        if matches!(&self.action, BuildHostAction::BuildPreview { preview_id, .. } | BuildHostAction::PreviewDown { preview_id } if preview_id.is_nil())
+        {
             return Err(ValidationError::InvalidBuildOperation);
         }
-        if let BuildHostAction::Build { revision } | BuildHostAction::BuildPreview { revision, .. } = &self.action {
-            if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if let BuildHostAction::Build { revision }
+        | BuildHostAction::BuildPreview { revision, .. } = &self.action
+        {
+            if !matches!(revision.len(), 40 | 64)
+                || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+            {
                 return Err(ValidationError::InvalidBuildOperation);
             }
         }
@@ -3593,13 +3598,23 @@ mod build_host_validation_tests {
             tenant_id: Uuid::new_v4(),
             project_id: Uuid::new_v4(),
             node_id: Uuid::new_v4(),
-            action: BuildHostAction::Build { revision: "a".repeat(40) },
+            action: BuildHostAction::Build {
+                revision: "a".repeat(40),
+            },
         };
         assert_eq!(payload.validate(), Ok(()));
-        payload.action = BuildHostAction::Build { revision: "--help".into() };
-        assert_eq!(payload.validate(), Err(ValidationError::InvalidBuildOperation));
+        payload.action = BuildHostAction::Build {
+            revision: "--help".into(),
+        };
+        assert_eq!(
+            payload.validate(),
+            Err(ValidationError::InvalidBuildOperation)
+        );
         payload.action = BuildHostAction::GpuProbe;
         payload.node_id = Uuid::nil();
-        assert_eq!(payload.validate(), Err(ValidationError::InvalidBuildOperation));
+        assert_eq!(
+            payload.validate(),
+            Err(ValidationError::InvalidBuildOperation)
+        );
     }
 }

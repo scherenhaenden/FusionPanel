@@ -947,7 +947,9 @@ impl AgentWorker {
                 let future = crate::build_runtime::dispatch(node_id, payload);
                 tokio::pin!(future);
                 let mut renewal = tokio::time::interval_at(
-                    tokio::time::Instant::now() + Duration::from_secs(60), Duration::from_secs(60));
+                    tokio::time::Instant::now() + Duration::from_secs(60),
+                    Duration::from_secs(60),
+                );
                 let result = loop {
                     tokio::select! {
                         result = &mut future => break result,
@@ -959,9 +961,15 @@ impl AgentWorker {
                     }
                 };
                 match result {
-                    Ok(value) => OperationOutcome::success_with_result("Host operation completed".into(), value),
+                    Ok(value) => OperationOutcome::success_with_result(
+                        "Host operation completed".into(),
+                        value,
+                    ),
                     Err(error) => OperationOutcome {
-                        succeeded: false, log_text: error.clone(), error_text: Some(error), result: None,
+                        succeeded: false,
+                        log_text: error.clone(),
+                        error_text: Some(error),
+                        result: None,
                     },
                 }
             }

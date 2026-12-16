@@ -6,8 +6,7 @@ use fusionpanel_agent_protocol::{BuildHostAction, BuildHostPayload, MigrationSta
 use std::path::PathBuf;
 use uuid::Uuid;
 
-#[tokio::main]
-async fn main() {
+async fn validate_inputs() {
     // Invalid inputs must be rejected before any external command or inventory access.
     let config = BuildConfig {
         project_id: Uuid::nil(),
@@ -40,6 +39,16 @@ async fn main() {
         target_database_name: "fixture".into(),
     };
     assert!(execute_migration_stage(&migration).await.is_err());
+}
+
+#[tokio::test]
+async fn rejects_invalid_host_requests() {
+    validate_inputs().await;
+}
+
+#[tokio::main]
+async fn main() {
+    validate_inputs().await;
     let endpoint = std::env::var("FP_OTLP").expect("missing loopback receiver");
     let trace = export_network_telemetry(
         &endpoint,
