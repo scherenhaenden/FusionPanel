@@ -678,13 +678,7 @@ impl ControlStore {
                 id, tenant_id, source_instance_id, staging_domain, status,
                 last_push_files, last_push_db, last_push_plugins, last_pushed_at, created_at
              ) VALUES (?1, ?2, ?3, ?4, 'ready', 0, 0, 0, NULL, ?5)",
-            params![
-                id.to_string(),
-                tenant_id,
-                instance_id.to_string(),
-                domain,
-                now
-            ],
+            params![id.to_string(), tenant_id, instance_id.to_string(), domain, now],
         )?;
         Ok(WpStagingCloneRecord {
             id,

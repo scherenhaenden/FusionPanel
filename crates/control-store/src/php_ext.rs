@@ -190,9 +190,7 @@ pub fn validate_php_fpm_pool_spec(spec: &PhpFpmPoolSpec) -> Result<(), &'static 
         if spec.pm_start_servers < spec.pm_min_spare_servers
             || spec.pm_start_servers > spec.pm_max_spare_servers
         {
-            return Err(
-                "pm_start_servers must be between pm_min_spare_servers and pm_max_spare_servers",
-            );
+            return Err("pm_start_servers must be between pm_min_spare_servers and pm_max_spare_servers");
         }
     }
     if spec.memory_limit_mb < 16 || spec.memory_limit_mb > 4096 {
@@ -257,25 +255,13 @@ pub fn render_php_fpm_pool_config(pool: &PhpFpmPoolRecord) -> PhpFpmRenderedConf
     ];
     if pool.pm_mode == "dynamic" {
         lines.push(format!("pm.start_servers = {}", pool.pm_start_servers));
-        lines.push(format!(
-            "pm.min_spare_servers = {}",
-            pool.pm_min_spare_servers
-        ));
-        lines.push(format!(
-            "pm.max_spare_servers = {}",
-            pool.pm_max_spare_servers
-        ));
+        lines.push(format!("pm.min_spare_servers = {}", pool.pm_min_spare_servers));
+        lines.push(format!("pm.max_spare_servers = {}", pool.pm_max_spare_servers));
     }
     lines.push(format!("pm.status_path = /__fpm_status"));
-    lines.push(format!(
-        "slowlog = /var/log/php{}-fpm-{}.slow.log",
-        pool.php_version, pool.site_id
-    ));
+    lines.push(format!("slowlog = /var/log/php{}-fpm-{}.slow.log", pool.php_version, pool.site_id));
     lines.push("request_slowlog_timeout = 2s".to_string());
-    lines.push(format!(
-        "php_admin_value[memory_limit] = {}M",
-        pool.memory_limit_mb
-    ));
+    lines.push(format!("php_admin_value[memory_limit] = {}M", pool.memory_limit_mb));
     lines.push(format!(
         "php_admin_value[max_execution_time] = {}",
         pool.max_execution_time_secs
@@ -555,7 +541,11 @@ impl ControlStore {
             .expect("upserted php fpm pool"))
     }
 
-    pub fn delete_php_fpm_pool(&self, tenant_id: Uuid, site_id: Uuid) -> Result<bool, StoreError> {
+    pub fn delete_php_fpm_pool(
+        &self,
+        tenant_id: Uuid,
+        site_id: Uuid,
+    ) -> Result<bool, StoreError> {
         self.ensure_php_ext_tables()?;
         let affected = self.conn.execute(
             "DELETE FROM php_fpm_pools WHERE tenant_id = ?1 AND site_id = ?2",

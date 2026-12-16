@@ -514,11 +514,10 @@ impl ControlStore {
     ) -> Result<AuditHashChainEntry, StoreError> {
         self.ensure_compliance_ext_tables()?;
         let tx = self.conn.transaction()?;
-        let next_seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM audit_hash_chain",
-            [],
-            |r| r.get(0),
-        )?;
+        let next_seq: i64 = tx
+            .query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM audit_hash_chain", [], |r| {
+                r.get(0)
+            })?;
         let prev_hash: String = tx
             .query_row(
                 "SELECT entry_hash FROM audit_hash_chain WHERE tenant_id = ?1 ORDER BY seq DESC LIMIT 1",
@@ -530,7 +529,14 @@ impl ControlStore {
 
         let id = Uuid::new_v4();
         let entry_hash = compute_audit_entry_hash(
-            next_seq, tenant_id, &prev_hash, actor, action, resource, detail, now,
+            next_seq,
+            tenant_id,
+            &prev_hash,
+            actor,
+            action,
+            resource,
+            detail,
+            now,
         );
 
         tx.execute(
@@ -580,12 +586,8 @@ impl ControlStore {
              ORDER BY seq DESC
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(
-            params![tenant_id.to_string(), capped],
-            row_to_audit_chain_entry,
-        )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        let rows = stmt.query_map(params![tenant_id.to_string(), capped], row_to_audit_chain_entry)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn verify_audit_hash_chain(
@@ -925,8 +927,7 @@ impl ControlStore {
             params![tenant_id.to_string(), site_id.to_string(), capped],
             row_to_site_csp_report,
         )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     // -----------------------------------------------------------------------
@@ -984,8 +985,7 @@ impl ControlStore {
              ORDER BY created_at DESC, version DESC",
         )?;
         let rows = stmt.query_map([tenant_id.to_string()], row_to_release_provenance)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn get_release_provenance_by_version(
@@ -1178,8 +1178,7 @@ impl ControlStore {
              ORDER BY created_at DESC, id DESC",
         )?;
         let rows = stmt.query_map([tenant_id.to_string()], row_to_agpl_bundle)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn get_agpl_compliance_bundle(
@@ -1282,7 +1281,9 @@ fn row_to_site_csp_report(row: &rusqlite::Row<'_>) -> rusqlite::Result<SiteCspRe
     })
 }
 
-fn row_to_release_provenance(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReleaseProvenanceRecord> {
+fn row_to_release_provenance(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<ReleaseProvenanceRecord> {
     Ok(ReleaseProvenanceRecord {
         id: parse_uuid_col(row.get(0)?, 0)?,
         tenant_id: parse_uuid_col(row.get(1)?, 1)?,

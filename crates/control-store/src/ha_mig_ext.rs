@@ -323,8 +323,7 @@ pub fn parse_panel_manifest(source_panel: &str, raw: &str) -> Result<ParsedPanel
                             if let Some(rec) = parse_dns_line(&val) {
                                 dns_records.push(rec);
                             } else {
-                                warnings
-                                    .push(format!("Skipped unparseable HestiaCP DNS line: {val}"));
+                                warnings.push(format!("Skipped unparseable HestiaCP DNS line: {val}"));
                             }
                         }
                         _ => {}
@@ -382,8 +381,7 @@ pub fn parse_panel_manifest(source_panel: &str, raw: &str) -> Result<ParsedPanel
                             if let Some(rec) = parse_dns_line(&val) {
                                 dns_records.push(rec);
                             } else {
-                                warnings
-                                    .push(format!("Skipped unparseable cPanel DNS line: {val}"));
+                                warnings.push(format!("Skipped unparseable cPanel DNS line: {val}"));
                             }
                         }
                         _ => {}
@@ -720,8 +718,7 @@ impl ControlStore {
             "SELECT * FROM migration_manifests WHERE tenant_id = ?1 ORDER BY created_at DESC LIMIT 50",
         )?;
         let rows = stmt.query_map([tenant_id.to_string()], row_to_manifest)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn get_migration_manifest(
@@ -963,12 +960,11 @@ impl ControlStore {
 
     pub fn list_ha_peers(&self) -> Result<Vec<HaPeerRecord>, StoreError> {
         self.ensure_ha_mig_ext_tables()?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT * FROM ha_control_peers ORDER BY priority ASC, name ASC")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM ha_control_peers ORDER BY priority ASC, name ASC",
+        )?;
         let rows = stmt.query_map([], row_to_peer)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn upsert_ha_peer(
@@ -1053,8 +1049,7 @@ impl ControlStore {
         self.ensure_ha_mig_ext_tables()?;
         let peers = self.list_ha_peers()?;
         let total = u32::try_from(peers.len()).unwrap_or(0);
-        let healthy_count =
-            u32::try_from(peers.iter().filter(|p| p.healthy && !p.fenced).count()).unwrap_or(0);
+        let healthy_count = u32::try_from(peers.iter().filter(|p| p.healthy && !p.fenced).count()).unwrap_or(0);
         let quorum_needed = (total / 2) + 1;
         if total < 2 || healthy_count < quorum_needed {
             return Err(StoreError::Conflict {
@@ -1099,11 +1094,7 @@ impl ControlStore {
                 prev_leader_id.map(|id| id.to_string()),
                 target_peer_id.to_string(),
                 if rehearsal { 1 } else { 0 },
-                if fence_previous_leader && prev_leader_id.is_some() {
-                    1
-                } else {
-                    0
-                },
+                if fence_previous_leader && prev_leader_id.is_some() { 1 } else { 0 },
                 healthy_count,
                 total,
                 reason,
@@ -1126,9 +1117,9 @@ impl ControlStore {
 
     pub fn list_ha_failover_events(&self) -> Result<Vec<HaFailoverEventRecord>, StoreError> {
         self.ensure_ha_mig_ext_tables()?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT * FROM ha_failover_events ORDER BY created_at DESC LIMIT 20")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM ha_failover_events ORDER BY created_at DESC LIMIT 20",
+        )?;
         let rows = stmt.query_map([], |row| {
             let ev_raw: String = row.get("event_id")?;
             let prev_raw: Option<String> = row.get("previous_leader_id")?;
@@ -1139,16 +1130,13 @@ impl ControlStore {
                 new_leader_id: parse_uuid(&new_raw)?,
                 rehearsal: row.get::<_, i64>("rehearsal")? != 0,
                 fenced_previous: row.get::<_, i64>("fenced_previous")? != 0,
-                quorum_healthy_count: u32::try_from(row.get::<_, i64>("quorum_healthy_count")?)
-                    .unwrap_or(0),
-                quorum_total_count: u32::try_from(row.get::<_, i64>("quorum_total_count")?)
-                    .unwrap_or(0),
+                quorum_healthy_count: u32::try_from(row.get::<_, i64>("quorum_healthy_count")?).unwrap_or(0),
+                quorum_total_count: u32::try_from(row.get::<_, i64>("quorum_total_count")?).unwrap_or(0),
                 reason: row.get("reason")?,
                 created_at: row.get("created_at")?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn get_container_autoscale_policy(
@@ -1340,10 +1328,8 @@ impl ControlStore {
                     event_id: parse_uuid(&eid)?,
                     container_id: parse_uuid(&cid)?,
                     tenant_id: parse_uuid(&tid)?,
-                    previous_replicas: u32::try_from(row.get::<_, i64>("previous_replicas")?)
-                        .unwrap_or(1),
-                    desired_replicas: u32::try_from(row.get::<_, i64>("desired_replicas")?)
-                        .unwrap_or(1),
+                    previous_replicas: u32::try_from(row.get::<_, i64>("previous_replicas")?).unwrap_or(1),
+                    desired_replicas: u32::try_from(row.get::<_, i64>("desired_replicas")?).unwrap_or(1),
                     cpu_pct: row.get("cpu_pct")?,
                     mem_pct: row.get("mem_pct")?,
                     action: row.get("action")?,
@@ -1352,7 +1338,6 @@ impl ControlStore {
                 })
             },
         )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 }

@@ -333,8 +333,7 @@ impl ControlStore {
                 })
             },
         )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     // ----- Per-site / per-container resource samples ---------------------
@@ -394,8 +393,7 @@ impl ControlStore {
                 recorded_at: r.get(6)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn resource_history(
@@ -414,13 +412,7 @@ impl ControlStore {
              ORDER BY ts_unix ASC LIMIT ?5",
         )?;
         let rows = stmt.query_map(
-            params![
-                tenant_id.to_string(),
-                scope_kind,
-                scope_id,
-                since_unix,
-                limit as i64
-            ],
+            params![tenant_id.to_string(), scope_kind, scope_id, since_unix, limit as i64],
             |r| {
                 Ok(ResourceSample {
                     scope_kind: r.get(0)?,
@@ -433,8 +425,7 @@ impl ControlStore {
                 })
             },
         )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     // ----- TCP / ping checks ---------------------------------------------
@@ -479,9 +470,7 @@ impl ControlStore {
         self.ensure_telemetry_tables()?;
         self.conn
             .query_row(
-                &format!(
-                    "SELECT {CHECK_COLS} FROM network_checks WHERE id = ?1 AND tenant_id = ?2"
-                ),
+                &format!("SELECT {CHECK_COLS} FROM network_checks WHERE id = ?1 AND tenant_id = ?2"),
                 params![id.to_string(), tenant_id.to_string()],
                 map_check,
             )
@@ -495,8 +484,7 @@ impl ControlStore {
             "SELECT {CHECK_COLS} FROM network_checks WHERE tenant_id = ?1 ORDER BY name COLLATE NOCASE, id"
         ))?;
         let rows = stmt.query_map([tenant_id.to_string()], map_check)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn delete_network_check(&self, id: Uuid, tenant_id: Uuid) -> Result<bool, StoreError> {
@@ -516,8 +504,7 @@ impl ControlStore {
              ORDER BY created_at LIMIT 64"
         ))?;
         let rows = stmt.query_map([now_unix], map_check)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     /// Records a probe result. Opens an incident when `failure_threshold`
@@ -600,12 +587,7 @@ impl ControlStore {
     }
 
     /// Atomically claims the recovery slot if the cooldown has elapsed.
-    pub fn claim_recovery_slot(
-        &self,
-        id: Uuid,
-        now_rfc3339: &str,
-        now_unix: i64,
-    ) -> Result<bool, StoreError> {
+    pub fn claim_recovery_slot(&self, id: Uuid, now_rfc3339: &str, now_unix: i64) -> Result<bool, StoreError> {
         self.ensure_telemetry_tables()?;
         let n = self.conn.execute(
             "UPDATE network_checks SET last_recovery_at = ?1, last_recovery_unix = ?2
@@ -627,8 +609,7 @@ impl ControlStore {
              FROM telemetry_incidents WHERE tenant_id = ?1 ORDER BY started_at DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![tenant_id.to_string(), limit as i64], map_incident)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     // ----- Connectors ----------------------------------------------------
@@ -681,8 +662,7 @@ impl ControlStore {
                 created_at: r.get(7)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     pub fn delete_connector(&self, id: Uuid, tenant_id: Uuid) -> Result<bool, StoreError> {
@@ -713,8 +693,7 @@ impl ControlStore {
                 secret: r.get(4)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -765,15 +744,12 @@ impl ControlStore {
                 incident_id: parse_uuid(&i)?,
                 event: r.get(2)?,
                 status: r.get(3)?,
-                http_status: r
-                    .get::<_, Option<i64>>(4)?
-                    .and_then(|v| u16::try_from(v).ok()),
+                http_status: r.get::<_, Option<i64>>(4)?.and_then(|v| u16::try_from(v).ok()),
                 error_code: r.get(5)?,
                 created_at: r.get(6)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
     // ----- Status page ---------------------------------------------------
@@ -882,7 +858,9 @@ impl ControlStore {
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let any_down = components.iter().any(|c| c["status"] == "down");
+        let any_down = components
+            .iter()
+            .any(|c| c["status"] == "down");
         let any_unknown = components.iter().any(|c| c["status"] == "unknown");
         let overall = if any_down {
             "major_outage"
@@ -924,12 +902,8 @@ mod tests {
         let store = ControlStore::new_in_memory().unwrap();
         let node = Uuid::new_v4();
         let now = 2_000_000_000i64;
-        store
-            .record_metric_history(node, 10.0, 100, 900, 1, now - 120)
-            .unwrap();
-        store
-            .record_metric_history(node, 30.0, 300, 700, 3, now - 100)
-            .unwrap();
+        store.record_metric_history(node, 10.0, 100, 900, 1, now - 120).unwrap();
+        store.record_metric_history(node, 30.0, 300, 700, 3, now - 100).unwrap();
         let pts = store.metric_history(node, now - 600, 300, 100).unwrap();
         assert_eq!(pts.len(), 1);
         assert_eq!(pts[0].samples, 2);
@@ -946,9 +920,7 @@ mod tests {
     fn check_state_machine_opens_and_resolves_incident_once() {
         let mut store = ControlStore::new_in_memory().unwrap();
         let tenant = Uuid::new_v4();
-        let check = store
-            .create_network_check(tenant, &new_check("db", 2), "t0")
-            .unwrap();
+        let check = store.create_network_check(tenant, &new_check("db", 2), "t0").unwrap();
         assert_eq!(check.status, "unknown");
         // First failure: below threshold, no transition.
         assert!(store
@@ -986,33 +958,24 @@ mod tests {
         assert!(store.claim_recovery_slot(check.id, "r1", 1000).unwrap());
         assert!(!store.claim_recovery_slot(check.id, "r2", 1030).unwrap());
         assert!(store.claim_recovery_slot(check.id, "r3", 1061).unwrap());
-        assert!(store
-            .get_network_check(check.id, Uuid::new_v4())
-            .unwrap()
-            .is_none());
+        assert!(store.get_network_check(check.id, Uuid::new_v4()).unwrap().is_none());
     }
 
     #[test]
     fn public_status_hides_internals_and_respects_enabled_flag() {
         let store = ControlStore::new_in_memory().unwrap();
         let tenant = Uuid::new_v4();
-        store
-            .create_network_check(tenant, &new_check("api", 1), "t0")
-            .unwrap();
+        store.create_network_check(tenant, &new_check("api", 1), "t0").unwrap();
         let mut hidden = new_check("internal-db", 1);
         hidden.show_on_status_page = false;
         store.create_network_check(tenant, &hidden, "t0").unwrap();
-        store
-            .upsert_status_page(tenant, "acme", "Acme", true, "t")
-            .unwrap();
+        store.upsert_status_page(tenant, "acme", "Acme", true, "t").unwrap();
         let v = store.public_status("acme").unwrap().unwrap();
         let text = v.to_string();
         assert!(text.contains("api"));
         assert!(!text.contains("internal-db"));
         assert!(!text.contains("127.0.0.1"));
-        store
-            .upsert_status_page(tenant, "acme", "Acme", false, "t")
-            .unwrap();
+        store.upsert_status_page(tenant, "acme", "Acme", false, "t").unwrap();
         assert!(store.public_status("acme").unwrap().is_none());
         assert!(store.status_slug_taken("acme", Uuid::new_v4()).unwrap());
     }

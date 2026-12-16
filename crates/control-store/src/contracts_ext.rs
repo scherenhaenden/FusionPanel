@@ -26,8 +26,7 @@ pub const SUPPORTED_TERRAFORM_RESOURCES: &[&str] = &[
 const TS_SDK_SOURCE: &str = include_str!("../../../sdks/typescript/src/index.ts");
 const PY_SDK_SOURCE: &str = include_str!("../../../sdks/python/fusionpanel_sdk/__init__.py");
 const RUST_SDK_SOURCE: &str = include_str!("../../../sdks/rust/src/lib.rs");
-const TF_SCHEMA_SOURCE: &str =
-    include_str!("../../../sdks/terraform-provider-fusionpanel/schema.json");
+const TF_SCHEMA_SOURCE: &str = include_str!("../../../sdks/terraform-provider-fusionpanel/schema.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DriftCheckReport {
@@ -226,20 +225,12 @@ fn route_meta(method: &str, path: &str) -> (&'static str, &'static str, bool) {
     let has_body = matches!(method, "POST" | "PUT" | "PATCH");
     let summary = match (method, path) {
         ("GET", "/v1/openapi.json") => "Retrieve OpenAPI 3.1.0 contract specification",
-        ("POST", "/v1/contracts/drift-check") => {
-            "Verify zero drift between registered routes and OpenAPI spec"
-        }
+        ("POST", "/v1/contracts/drift-check") => "Verify zero drift between registered routes and OpenAPI spec",
         ("GET", "/v1/contracts/sdks") => "List deterministic typed SDK artifacts and checksums",
-        ("GET", "/v1/contracts/terraform/state") => {
-            "List tenant Terraform provider state resources"
-        }
-        ("POST", "/v1/contracts/terraform/plan") => {
-            "Compute deterministic Terraform execution plan"
-        }
+        ("GET", "/v1/contracts/terraform/state") => "List tenant Terraform provider state resources",
+        ("POST", "/v1/contracts/terraform/plan") => "Compute deterministic Terraform execution plan",
         ("POST", "/v1/contracts/terraform/apply") => "Apply Terraform resources to tenant state",
-        ("POST", "/v1/contracts/terraform/destroy") => {
-            "Destroy Terraform resources from tenant state"
-        }
+        ("POST", "/v1/contracts/terraform/destroy") => "Destroy Terraform resources from tenant state",
         _ => "Control plane operation",
     };
     (tag, summary, has_body)
@@ -396,11 +387,7 @@ pub fn evaluate_route_drift(
     let target_routes = registered_routes.unwrap_or(&canonical);
     let mut registered: BTreeSet<String> = BTreeSet::new();
     for (method, path) in target_routes {
-        registered.insert(format!(
-            "{} {}",
-            method.trim().to_ascii_uppercase(),
-            path.trim()
-        ));
+        registered.insert(format!("{} {}", method.trim().to_ascii_uppercase(), path.trim()));
     }
 
     let missing_in_spec: Vec<String> = registered.difference(&documented).cloned().collect();
@@ -519,15 +506,11 @@ fn parse_hcl_resources(content: &str) -> Result<Vec<TerraformResourceInput>, Sto
 
         let after_name = &after_q2[q2_end + 1..];
         let Some(brace_open) = after_name.find('{') else {
-            return Err(StoreError::Parse(
-                "Missing '{' in HCL resource block".into(),
-            ));
+            return Err(StoreError::Parse("Missing '{' in HCL resource block".into()));
         };
         let body_start = &after_name[brace_open + 1..];
         let Some(brace_close) = body_start.find('}') else {
-            return Err(StoreError::Parse(
-                "Missing '}' in HCL resource block".into(),
-            ));
+            return Err(StoreError::Parse("Missing '}' in HCL resource block".into()));
         };
         let body = &body_start[..brace_close];
         let mut attrs = Map::new();
@@ -539,18 +522,17 @@ fn parse_hcl_resources(content: &str) -> Result<Vec<TerraformResourceInput>, Sto
             if let Some((k, v)) = trimmed.split_once('=') {
                 let key = k.trim().to_string();
                 let val_raw = v.trim();
-                let val =
-                    if val_raw.starts_with('"') && val_raw.ends_with('"') && val_raw.len() >= 2 {
-                        Value::String(val_raw[1..val_raw.len() - 1].to_string())
-                    } else if val_raw == "true" {
-                        Value::Bool(true)
-                    } else if val_raw == "false" {
-                        Value::Bool(false)
-                    } else if let Ok(num) = val_raw.parse::<i64>() {
-                        json!(num)
-                    } else {
-                        Value::String(val_raw.to_string())
-                    };
+                let val = if val_raw.starts_with('"') && val_raw.ends_with('"') && val_raw.len() >= 2 {
+                    Value::String(val_raw[1..val_raw.len() - 1].to_string())
+                } else if val_raw == "true" {
+                    Value::Bool(true)
+                } else if val_raw == "false" {
+                    Value::Bool(false)
+                } else if let Ok(num) = val_raw.parse::<i64>() {
+                    json!(num)
+                } else {
+                    Value::String(val_raw.to_string())
+                };
                 attrs.insert(key, val);
             }
         }
@@ -580,7 +562,8 @@ pub fn parse_terraform_input(
     let trimmed = content.trim();
     if trimmed.contains("local-exec") || trimmed.contains("provisioner") {
         return Err(StoreError::Parse(
-            "Unsafe provisioner/local-exec blocks are prohibited in control-plane Terraform".into(),
+            "Unsafe provisioner/local-exec blocks are prohibited in control-plane Terraform"
+                .into(),
         ));
     }
     if let Some(items) = resources {
@@ -618,9 +601,7 @@ pub fn parse_terraform_input(
                 out.push(item);
             }
             if out.is_empty() {
-                return Err(StoreError::Parse(
-                    "No resources found in JSON manifest".into(),
-                ));
+                return Err(StoreError::Parse("No resources found in JSON manifest".into()));
             }
             Ok(out)
         }
@@ -685,22 +666,10 @@ impl ControlStore {
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (
-                id_s,
-                tenant_s,
-                address,
-                resource_type,
-                resource_name,
-                attrs_s,
-                state_serial,
-                status,
-                created_at,
-                updated_at,
-            ) = row?;
+            let (id_s, tenant_s, address, resource_type, resource_name, attrs_s, state_serial, status, created_at, updated_at) = row?;
             out.push(TerraformResourceRecord {
                 id: Uuid::parse_str(&id_s).map_err(|e| StoreError::Parse(e.to_string()))?,
-                tenant_id: Uuid::parse_str(&tenant_s)
-                    .map_err(|e| StoreError::Parse(e.to_string()))?,
+                tenant_id: Uuid::parse_str(&tenant_s).map_err(|e| StoreError::Parse(e.to_string()))?,
                 address,
                 resource_type,
                 resource_name,
@@ -884,10 +853,7 @@ impl ControlStore {
                 )?;
             }
         }
-        let summary = format!(
-            "Apply complete! Resources: {} added, {} changed, 0 destroyed.",
-            created, updated
-        );
+        let summary = format!("Apply complete! Resources: {} added, {} changed, 0 destroyed.", created, updated);
         tx.execute(
             "INSERT INTO terraform_runs (id, tenant_id, action, summary, to_add, to_change, to_destroy, state_serial, created_at)
              VALUES (?1, ?2, 'apply', ?3, ?4, ?5, 0, ?6, ?7)",
