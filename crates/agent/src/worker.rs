@@ -957,8 +957,11 @@ impl AgentWorker {
             }
             Ok(TypedOperation::BuildHost(payload)) => {
                 let node_id = Uuid::parse_str(&node.node_id).unwrap_or(Uuid::nil());
-                let future = crate::build_runtime::dispatch(node_id, payload);
+                let (log_sender, mut log_receiver) = tokio::sync::mpsc::channel(64);
+                let future =
+                    crate::build_runtime::dispatch_with_logs(node_id, payload, Some(log_sender));
                 tokio::pin!(future);
+                let mut logs_open = true;
                 let mut renewal = tokio::time::interval_at(
                     tokio::time::Instant::now() + Duration::from_secs(60),
                     Duration::from_secs(60),
@@ -966,6 +969,16 @@ impl AgentWorker {
                 let result = loop {
                     tokio::select! {
                         result = &mut future => break result,
+                        log = log_receiver.recv(), if logs_open => {
+                            match log {
+                                Some(log) => {
+                                    // Logs are best effort. A failed append must not
+                                    // turn a completed build into a failed build.
+                                    let _ = self.api.append_log(node, &job.id, log.stream.as_str(), &log.text).await;
+                                }
+                                None => logs_open = false,
+                            }
+                        }
                         _ = renewal.tick() => {
                             if self.api.append_log(node, &job.id, "system", "Build operation lease renewed").await.is_err() {
                                 break Err("build lease renewal failed".to_owned());
@@ -973,6 +986,17 @@ impl AgentWorker {
                         }
                     }
                 };
+                // Flush already queued frames within a bounded time before
+                // completing the job. The helper is finished at this point.
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Ok(log) = log_receiver.try_recv() {
+                        let _ = self
+                            .api
+                            .append_log(node, &job.id, log.stream.as_str(), &log.text)
+                            .await;
+                    }
+                })
+                .await;
                 match result {
                     Ok(value) => OperationOutcome::success_with_result(
                         "Host operation completed".into(),

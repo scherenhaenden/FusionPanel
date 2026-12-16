@@ -120,6 +120,16 @@ pub struct HelperInput {
     podman_preview_id: Option<Uuid>,
     #[serde(default)]
     cleanup: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    emit_logs: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+impl HelperInput {
+    pub fn wants_logs(&self) -> bool {
+        self.emit_logs
+    }
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -304,6 +314,13 @@ async fn remove_preview(preview: &PreviewInput) -> Result<Value, String> {
 
 /// Entry point for the separately installed unprivileged build helper.
 pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
+    build_helper_with_logs(input, None).await
+}
+
+pub async fn build_helper_with_logs(
+    input: HelperInput,
+    logs: Option<crate::build_logs::BuildLogSender>,
+) -> Result<Value, String> {
     if input.flavor == "podman-dockerfile" {
         if input.builder.is_some() || input.preview.is_some() {
             return Err("invalid Podman helper configuration".into());
@@ -323,13 +340,16 @@ pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
             (_, None) => None,
             _ => return Err("Podman preview not configured".into()),
         };
-        return crate::podman_host::build(&crate::podman_host::Config {
-            project_id: input.project_id,
-            git_url: &input.git_url,
-            revision: &input.revision,
-            scratch: &input.scratch,
-            preview,
-        })
+        return crate::podman_host::build_with_logs(
+            &crate::podman_host::Config {
+                project_id: input.project_id,
+                git_url: &input.git_url,
+                revision: &input.revision,
+                scratch: &input.scratch,
+                preview,
+            },
+            logs,
+        )
         .await;
     }
     if input.podman_preview.is_some() || input.podman_preview_id.is_some() {
@@ -355,13 +375,16 @@ pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
         },
         _ => return Err("invalid build flavor".into()),
     };
-    let image = host::build_git_image(&BuildConfig {
-        project_id: input.project_id,
-        git_url: input.git_url,
-        revision: input.revision,
-        scratch: input.scratch,
-        flavor,
-    })
+    let image = host::build_git_image_with_logs(
+        &BuildConfig {
+            project_id: input.project_id,
+            git_url: input.git_url,
+            revision: input.revision,
+            scratch: input.scratch,
+            flavor,
+        },
+        logs,
+    )
     .await?;
     if let Some(preview) = preview {
         if let Err(error) = deploy_preview(project_id, &scratch, &preview, &image).await {
@@ -387,6 +410,7 @@ async fn build_as_user(
     revision: String,
     preview: Option<Uuid>,
     cleanup: bool,
+    logs: Option<crate::build_logs::BuildLogSender>,
 ) -> Result<Value, String> {
     let user = project.build_user.ok_or("build user not configured")?;
     if user.is_empty()
@@ -443,6 +467,7 @@ async fn build_as_user(
         },
         podman_preview_id,
         cleanup,
+        emit_logs: logs.is_some(),
     };
     let encoded = serde_json::to_vec(&input).map_err(|_| "invalid helper input")?;
     let mut child = Command::new("/usr/sbin/runuser")
@@ -451,24 +476,39 @@ async fn build_as_user(
         .args(["-u", &user, "--", "/usr/local/bin/fusionpanel-build"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if logs.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| "cannot start build helper")?;
     let mut stdin = child.stdin.take().ok_or("missing helper stdin")?;
     let stdout = child.stdout.take().ok_or("missing helper stdout")?;
+    let stderr = child.stderr.take();
     let work = async {
         stdin
             .write_all(&encoded)
             .await
             .map_err(|_| "cannot send build input")?;
         drop(stdin);
-        let mut bytes = Vec::new();
-        stdout
-            .take(16385)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| "cannot read build output")?;
+        let read_output = async {
+            let mut bytes = Vec::new();
+            stdout
+                .take(16385)
+                .read_to_end(&mut bytes)
+                .await
+                .map_err(|_| "cannot read build output")?;
+            Ok::<_, String>(bytes)
+        };
+        let read_logs = async {
+            if let (Some(stderr), Some(sender)) = (stderr, logs) {
+                crate::build_logs::forward_frames(stderr, sender).await?;
+            }
+            Ok::<_, String>(())
+        };
+        let (bytes, ()) = tokio::try_join!(read_output, read_logs)?;
         if bytes.len() > 16384 {
             return Err("build output too large".to_owned());
         }
@@ -503,6 +543,15 @@ async fn build_as_user(
 }
 /// Execute only on the designated node and against its protected inventory.
 pub async fn dispatch(node: Uuid, payload: BuildHostPayload) -> Result<Value, String> {
+    dispatch_with_logs(node, payload, None).await
+}
+
+/// Deliver bounded best-effort build output while the operation is running.
+pub async fn dispatch_with_logs(
+    node: Uuid,
+    payload: BuildHostPayload,
+    logs: Option<crate::build_logs::BuildLogSender>,
+) -> Result<Value, String> {
     payload.validate().map_err(|_| "invalid build operation")?;
     if node.is_nil() || payload.node_id != node {
         return Err("node mismatch".into());
@@ -540,13 +589,15 @@ pub async fn dispatch(node: Uuid, payload: BuildHostPayload) -> Result<Value, St
         }
     }
     match payload.action {
-        BuildHostAction::Build { revision } => build_as_user(project, revision, None, false).await,
+        BuildHostAction::Build { revision } => {
+            build_as_user(project, revision, None, false, logs).await
+        }
         BuildHostAction::BuildPreview {
             revision,
             preview_id,
-        } => build_as_user(project, revision, Some(preview_id), false).await,
+        } => build_as_user(project, revision, Some(preview_id), false, logs).await,
         BuildHostAction::PreviewDown { preview_id } => {
-            build_as_user(project, String::new(), Some(preview_id), true).await
+            build_as_user(project, String::new(), Some(preview_id), true, logs).await
         }
         BuildHostAction::GpuProbe => {
             let gpus = host::probe_nvidia().await?;
