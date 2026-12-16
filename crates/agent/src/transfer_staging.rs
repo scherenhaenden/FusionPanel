@@ -86,7 +86,7 @@ impl TransferInventory {
         if !m.is_file() || m.len() > 1_048_576 {
             return Err("invalid transfer inventory file".into());
         }
-        let inventory: Self = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        let inventory: InventoryFile = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|_| "invalid transfer inventory")?;
         for entry in &inventory.sites {
             if entry.tenant_id.is_nil() || entry.site_id.is_nil() || entry.node_id.is_nil() {
