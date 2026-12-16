@@ -42,7 +42,11 @@ pub struct QuotaExceededError {
 
 impl std::fmt::Display for QuotaExceededError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Quota exceeded for one or more resources: {:?}", self.violations)
+        write!(
+            f,
+            "Quota exceeded for one or more resources: {:?}",
+            self.violations
+        )
     }
 }
 
@@ -71,11 +75,36 @@ impl TenantQuotaGuard {
             }
         };
 
-        check(request.domains as u64, usage.domain_count as u64, limits.max_domains as u64, "domains");
-        check(request.databases as u64, usage.database_count as u64, limits.max_databases as u64, "databases");
-        check(request.mailboxes as u64, usage.mailbox_count as u64, limits.max_mailboxes as u64, "mailboxes");
-        check(request.storage_bytes, usage.storage_bytes, limits.max_storage_bytes, "storage_bytes");
-        check(request.memory_bytes, usage.memory_bytes, limits.max_memory_bytes, "memory_bytes");
+        check(
+            request.domains as u64,
+            usage.domain_count as u64,
+            limits.max_domains as u64,
+            "domains",
+        );
+        check(
+            request.databases as u64,
+            usage.database_count as u64,
+            limits.max_databases as u64,
+            "databases",
+        );
+        check(
+            request.mailboxes as u64,
+            usage.mailbox_count as u64,
+            limits.max_mailboxes as u64,
+            "mailboxes",
+        );
+        check(
+            request.storage_bytes,
+            usage.storage_bytes,
+            limits.max_storage_bytes,
+            "storage_bytes",
+        );
+        check(
+            request.memory_bytes,
+            usage.memory_bytes,
+            limits.max_memory_bytes,
+            "memory_bytes",
+        );
 
         if violations.is_empty() {
             Ok(())
@@ -84,7 +113,10 @@ impl TenantQuotaGuard {
         }
     }
 
-    pub fn remaining_capacity(limits: &TenantQuotaLimits, usage: &TenantCurrentUsage) -> ResourceRequest {
+    pub fn remaining_capacity(
+        limits: &TenantQuotaLimits,
+        usage: &TenantCurrentUsage,
+    ) -> ResourceRequest {
         ResourceRequest {
             domains: limits.max_domains.saturating_sub(usage.domain_count),
             databases: limits.max_databases.saturating_sub(usage.database_count),

@@ -56,7 +56,9 @@ impl PerformanceTuner {
 
         // Validate Sysctl
         if self.sysctls.fs_file_max == 0 {
-            return Err(TunerError::InvalidSysctl("fs.file-max cannot be zero".into()));
+            return Err(TunerError::InvalidSysctl(
+                "fs.file-max cannot be zero".into(),
+            ));
         }
         if self.sysctls.net_ipv4_tcp_tw_reuse > 2 {
             return Err(TunerError::InvalidSysctl(
@@ -81,9 +83,12 @@ impl PerformanceTuner {
              * hard nproc {}\n\
              * soft memlock {}\n\
              * hard memlock {}\n",
-            self.ulimits.nofile, self.ulimits.nofile,
-            self.ulimits.nproc, self.ulimits.nproc,
-            self.ulimits.memlock, self.ulimits.memlock,
+            self.ulimits.nofile,
+            self.ulimits.nofile,
+            self.ulimits.nproc,
+            self.ulimits.nproc,
+            self.ulimits.memlock,
+            self.ulimits.memlock,
         )
     }
 

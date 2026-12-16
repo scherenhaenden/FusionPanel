@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
-use chrono::{DateTime, Utc, TimeZone, Datelike, Timelike};
+use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CronSchedule {
@@ -67,17 +67,19 @@ impl CronSchedule {
 
     pub fn next_execution(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         // Start from next minute
-        let mut current = after.with_second(0).unwrap().with_nanosecond(0).unwrap() + chrono::Duration::minutes(1);
+        let mut current = after.with_second(0).unwrap().with_nanosecond(0).unwrap()
+            + chrono::Duration::minutes(1);
 
         for _ in 0..10_000 {
-            if !self.months.contains(&(current.month() as u32)) {
+            if !self.months.contains(&(current.month())) {
                 current = advance_month(current);
                 continue;
             }
 
-            let dom_match = self.days_of_month.contains(&(current.day() as u32));
-            let current_dow = current.weekday().num_days_from_sunday() as u32;
-            let dow_match = self.days_of_week.contains(&current_dow) || (current_dow == 0 && self.days_of_week.contains(&7));
+            let dom_match = self.days_of_month.contains(&(current.day()));
+            let current_dow = current.weekday().num_days_from_sunday();
+            let dow_match = self.days_of_week.contains(&current_dow)
+                || (current_dow == 0 && self.days_of_week.contains(&7));
 
             let day_match = if self.dom_restricted && self.dow_restricted {
                 dom_match || dow_match
@@ -90,13 +92,13 @@ impl CronSchedule {
                 continue;
             }
 
-            if !self.hours.contains(&(current.hour() as u32)) {
+            if !self.hours.contains(&(current.hour())) {
                 current = advance_hour(current);
                 continue;
             }
 
-            if !self.minutes.contains(&(current.minute() as u32)) {
-                current = current + chrono::Duration::minutes(1);
+            if !self.minutes.contains(&(current.minute())) {
+                current += chrono::Duration::minutes(1);
                 continue;
             }
 
@@ -130,11 +132,17 @@ fn parse_field(field: &str, min: u32, max: u32) -> Result<BTreeSet<u32>, String>
             let (start, end) = if range_part == "*" {
                 (min, max)
             } else if let Some(dash_idx) = range_part.find('-') {
-                let start: u32 = range_part[..dash_idx].parse().map_err(|_| "Invalid range start".to_string())?;
-                let end: u32 = range_part[dash_idx + 1..].parse().map_err(|_| "Invalid range end".to_string())?;
+                let start: u32 = range_part[..dash_idx]
+                    .parse()
+                    .map_err(|_| "Invalid range start".to_string())?;
+                let end: u32 = range_part[dash_idx + 1..]
+                    .parse()
+                    .map_err(|_| "Invalid range end".to_string())?;
                 (start, end)
             } else {
-                let start: u32 = range_part.parse().map_err(|_| "Invalid range start".to_string())?;
+                let start: u32 = range_part
+                    .parse()
+                    .map_err(|_| "Invalid range start".to_string())?;
                 (start, max)
             };
 
@@ -148,8 +156,12 @@ fn parse_field(field: &str, min: u32, max: u32) -> Result<BTreeSet<u32>, String>
                 current += step;
             }
         } else if let Some(dash_idx) = part.find('-') {
-            let start: u32 = part[..dash_idx].parse().map_err(|_| "Invalid range start".to_string())?;
-            let end: u32 = part[dash_idx + 1..].parse().map_err(|_| "Invalid range end".to_string())?;
+            let start: u32 = part[..dash_idx]
+                .parse()
+                .map_err(|_| "Invalid range start".to_string())?;
+            let end: u32 = part[dash_idx + 1..]
+                .parse()
+                .map_err(|_| "Invalid range end".to_string())?;
 
             if start < min || end > max || start > end {
                 return Err("Invalid range bounds".to_string());
@@ -181,7 +193,11 @@ fn advance_month(dt: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 fn advance_day(dt: DateTime<Utc>) -> DateTime<Utc> {
-    (dt + chrono::Duration::days(1)).with_hour(0).unwrap().with_minute(0).unwrap()
+    (dt + chrono::Duration::days(1))
+        .with_hour(0)
+        .unwrap()
+        .with_minute(0)
+        .unwrap()
 }
 
 fn advance_hour(dt: DateTime<Utc>) -> DateTime<Utc> {

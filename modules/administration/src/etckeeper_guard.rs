@@ -55,9 +55,9 @@ impl EtckeeperGuard {
     pub fn get_status(&self) -> Result<GitStatus, EtckeeperError> {
         let output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["status", "--porcelain"])
+            .args(["status", "--porcelain"])
             .output()
-            .map_err(|e| EtckeeperError::IoError(e))?;
+            .map_err(EtckeeperError::IoError)?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -106,24 +106,32 @@ impl EtckeeperGuard {
         // Add all changes including untracked
         let add_output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["add", "-A"])
+            .args(["add", "-A"])
             .output()?;
 
         if !add_output.status.success() {
             let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
-            return Err(EtckeeperError::GitCommandFailed(format!("git add failed: {}", stderr)));
+            return Err(EtckeeperError::GitCommandFailed(format!(
+                "git add failed: {}",
+                stderr
+            )));
         }
 
         let commit_output = Command::new("git")
             .current_dir(&self.etc_path)
-            .args(&["commit", "-m", message])
+            .args(["commit", "-m", message])
             .output()?;
 
         if !commit_output.status.success() {
             let stderr = String::from_utf8_lossy(&commit_output.stderr).to_string();
             // git commit fails if there is nothing to commit, which is fine
-            if !stderr.contains("nothing to commit") && !String::from_utf8_lossy(&commit_output.stdout).contains("nothing to commit") {
-                return Err(EtckeeperError::GitCommandFailed(format!("git commit failed: {}", stderr)));
+            if !stderr.contains("nothing to commit")
+                && !String::from_utf8_lossy(&commit_output.stdout).contains("nothing to commit")
+            {
+                return Err(EtckeeperError::GitCommandFailed(format!(
+                    "git commit failed: {}",
+                    stderr
+                )));
             }
         }
 

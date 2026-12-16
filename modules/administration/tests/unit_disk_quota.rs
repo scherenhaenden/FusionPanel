@@ -53,13 +53,22 @@ fn test_parse_repquota_line_valid_exceeded() {
 #[test]
 fn test_parse_repquota_line_invalid_format() {
     let line = "jdoe";
-    assert_eq!(QuotaEnforcer::parse_repquota_line(line), Err(QuotaError::InvalidFormat));
+    assert_eq!(
+        QuotaEnforcer::parse_repquota_line(line),
+        Err(QuotaError::InvalidFormat)
+    );
 
     let line = "jdoe --- 50000 40000 60000 50 40 60";
-    assert_eq!(QuotaEnforcer::parse_repquota_line(line), Err(QuotaError::InvalidFormat));
+    assert_eq!(
+        QuotaEnforcer::parse_repquota_line(line),
+        Err(QuotaError::InvalidFormat)
+    );
 
     let line = "jdoe -- 50000 40000 60000 50 40";
-    assert_eq!(QuotaEnforcer::parse_repquota_line(line), Err(QuotaError::InvalidFormat));
+    assert_eq!(
+        QuotaEnforcer::parse_repquota_line(line),
+        Err(QuotaError::InvalidFormat)
+    );
 }
 
 #[test]
@@ -161,11 +170,14 @@ fn test_evaluate_quotas_inode_threshold_exceeded() {
     };
 
     let alerts = enforcer.evaluate(&data);
-    assert_eq!(alerts, vec![QuotaAlert::InodeThresholdExceeded {
-        used: 95,
-        total: 100,
-        threshold_pct: 90.0,
-    }]);
+    assert_eq!(
+        alerts,
+        vec![QuotaAlert::InodeThresholdExceeded {
+            used: 95,
+            total: 100,
+            threshold_pct: 90.0,
+        }]
+    );
 }
 
 #[test]
