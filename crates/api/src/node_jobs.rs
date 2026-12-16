@@ -77,6 +77,8 @@ struct AppendLogRequest {
     node_id: String,
     stream: String,
     text: String,
+    #[serde(default)]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -573,7 +575,13 @@ async fn append_job_log(
         .jobs_store
         .lock()
         .await
-        .append_log(&id, &node_id.to_string(), &request.stream, &text)
+        .append_log_fenced(
+            &id,
+            &node_id.to_string(),
+            request.claim_epoch,
+            &request.stream,
+            &text,
+        )
         .map_err(map_job_error)?;
     Ok(StatusCode::CREATED)
 }
@@ -600,6 +608,20 @@ async fn complete_job(
     {
         let mut jobs = state.jobs_store.lock().await;
         let current = jobs.get(&id).map_err(map_job_error)?;
+        // Even a terminal retry must refer to the current claim. Legacy
+        // clients may omit the epoch only on the first claim.
+        if request
+            .claim_epoch
+            .is_some_and(|epoch| epoch != current.claim_epoch)
+            || (request.claim_epoch.is_none() && current.claim_epoch > 1)
+        {
+            return Err(map_job_error(
+                fusionpanel_jobs::JobStoreError::StaleClaimEpoch {
+                    expected: request.claim_epoch.unwrap_or(0),
+                    actual: current.claim_epoch,
+                },
+            ));
+        }
         let is_same_terminal_retry = current.state == request.state
             && current.worker_id.as_deref() == Some(node_id.as_str())
             && matches!(
