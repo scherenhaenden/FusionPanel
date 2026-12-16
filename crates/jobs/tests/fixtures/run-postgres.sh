@@ -44,6 +44,9 @@ PY
 "$bindir/pg_ctl" -D "$scratch/data" -l "$scratch/postgres.log" -w start \
   -o "-h 127.0.0.1 -p $port -c unix_socket_directories=$scratch -c ssl=on -c ssl_cert_file=$scratch/server.crt -c ssl_key_file=$scratch/server.key" >/dev/null
 PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp
+PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp_online
+export FP_S46_JOBS_ONLINE_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp_online"
 export FP_S46_JOBS_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_JOBS_PG_CA="$scratch/ca.der" FP_S46_JOBS_PG_WRONG_CA="$scratch/wrong.der"
 cargo test --locked -p fusionpanel-jobs --test postgres_jobs_live -- --ignored --test-threads=1
+cargo test --locked -p fusionpanel-jobs --lib online_migration_replays_concurrent_writes -- --ignored --test-threads=1

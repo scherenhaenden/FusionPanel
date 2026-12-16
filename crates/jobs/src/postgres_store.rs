@@ -214,102 +214,115 @@ impl PostgresJobStore {
         if active || count != 0 {
             return Err(Error::MigrationConflict);
         }
-        {
-            let mut stmt = snapshot.prepare("SELECT id,kind,payload,state,worker_id,target_node,error_text,idempotency_key,idempotency_fingerprint,created_at,updated_at,claim_epoch,reconciled FROM jobs")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                    r.get::<_, Option<String>>(8)?,
-                    r.get::<_, String>(9)?,
-                    r.get::<_, String>(10)?,
-                    r.get::<_, i64>(11)?,
-                    r.get::<_, i64>(12)?,
-                ))
-            })?;
-            for row in rows {
-                let (
-                    id,
-                    kind,
-                    payload,
-                    state,
-                    worker,
-                    target,
-                    error,
-                    key,
-                    fingerprint,
-                    created,
-                    updated,
-                    epoch,
-                    reconciled,
-                ) = row?;
-                let _: Value = serde_json::from_str(&payload)
-                    .map_err(|_| Error::MalformedData("invalid SQLite payload".into()))?;
-                let _: JobState = state
-                    .parse()
-                    .map_err(|_| Error::MalformedData("invalid SQLite state".into()))?;
-                let created = parse_time(&created)?;
-                let updated = parse_time(&updated)?;
-                tx.execute("INSERT INTO fp_jobs(id,kind,payload,state,worker_id,target_node,error_text,idempotency_key,idempotency_fingerprint,created_at,updated_at,claim_epoch,reconciled)
-                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-                    &[&id,&kind,&payload,&state,&worker,&target,&error,&key,&fingerprint,&created,&updated,&epoch,&(reconciled != 0)])?;
-            }
-        }
-        {
-            let mut stmt = snapshot.prepare("SELECT job_id,sequence,stream,text,created_at FROM job_logs ORDER BY job_id,sequence")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })?;
-            for row in rows {
-                let (id, seq, stream, text, created) = row?;
-                let created = parse_time(&created)?;
-                tx.execute("INSERT INTO fp_job_logs(job_id,sequence,stream,text,created_at) VALUES($1,$2,$3,$4,$5)",
-                    &[&id,&seq,&stream,&text,&created])?;
-            }
-        }
-        // A persistent identity binds this exact source to the destination.
-        // Reuse it if a previous attempt committed the fence but not PostgreSQL.
-        snapshot.execute_batch(
-            "CREATE TABLE IF NOT EXISTS fp_job_migration_source (
-                singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_id TEXT NOT NULL
-            );",
-        )?;
-        let candidate = Uuid::new_v4().to_string();
-        snapshot.execute(
-            "INSERT OR IGNORE INTO fp_job_migration_source(singleton,source_id) VALUES(1,?1)",
-            [&candidate],
-        )?;
-        let source_id: String = snapshot.query_row(
-            "SELECT source_id FROM fp_job_migration_source WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )?;
-        if Uuid::parse_str(&source_id).is_err() {
-            return Err(Error::MigrationConflict);
-        }
-        for (name, action, table) in FENCE_TRIGGERS {
-            snapshot.execute_batch(&fence_sql(name, action, table).replacen(
-                "CREATE TRIGGER ",
-                "CREATE TRIGGER IF NOT EXISTS ",
-                1,
-            ))?;
-        }
-        verify_triggers(&snapshot)?;
+        copy_sqlite_rows(&snapshot, &mut tx, None)?;
+        let source_id = install_fence(&snapshot)?;
         // Commit the source fence first. If PostgreSQL commit subsequently fails,
         // SQLite remains fenced until an operator verifies the destination.
         snapshot.commit()?;
+        tx.execute(
+            "UPDATE fp_job_backend SET active=TRUE,migration_source=$1 WHERE singleton",
+            &[&source_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Copy while SQLite writers continue in WAL mode, then briefly lock writers
+    /// to replay changed job IDs and install the persistent source fence.
+    pub fn migrate_online_sqlite(&self, source: &mut JobStore) -> Result<()> {
+        self.migrate_online_with_snapshot_hook(source, || {})
+    }
+
+    fn migrate_online_with_snapshot_hook(
+        &self,
+        source: &mut JobStore,
+        after_snapshot: impl FnOnce(),
+    ) -> Result<()> {
+        let journal: String = source
+            .conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+        if !journal.eq_ignore_ascii_case("wal") {
+            return Err(Error::PostgresConfiguration(
+                "online migration requires SQLite WAL mode".into(),
+            ));
+        }
+        let mut client = self.client()?;
+        let mut tx = client.transaction()?;
+        let active: bool = tx
+            .query_one(
+                "SELECT active FROM fp_job_backend WHERE singleton FOR UPDATE",
+                &[],
+            )?
+            .try_get(0)?;
+        let count: i64 = tx
+            .query_one("SELECT count(*) FROM fp_jobs", &[])?
+            .try_get(0)?;
+        if active || count != 0 {
+            return Err(Error::MigrationConflict);
+        }
+
+        // Capture is installed atomically before establishing the read snapshot.
+        {
+            let capture = source
+                .conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            capture.execute_batch(
+                "CREATE TABLE IF NOT EXISTS fp_job_capture (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL
+                 );",
+            )?;
+            for (name, sql) in capture_triggers() {
+                capture.execute_batch(&sql.replacen(
+                    "CREATE TRIGGER ",
+                    "CREATE TRIGGER IF NOT EXISTS ",
+                    1,
+                ))?;
+                verify_capture_trigger(&capture, name, &sql)?;
+            }
+            capture.commit()?;
+        }
+
+        let snapshot = source.conn.transaction()?;
+        let watermark: i64 =
+            snapshot.query_row("SELECT COALESCE(MAX(seq),0) FROM fp_job_capture", [], |r| {
+                r.get(0)
+            })?;
+        for (name, sql) in capture_triggers() {
+            verify_capture_trigger(&snapshot, name, &sql)?;
+        }
+        after_snapshot();
+        copy_sqlite_rows(&snapshot, &mut tx, None)?;
+        snapshot.commit()?;
+
+        // BEGIN IMMEDIATE waits for the current writer and excludes new writers.
+        // Delete all changed destination jobs first, so unique idempotency keys
+        // can move between jobs without transient conflicts during replay.
+        let cutover = source
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for (name, sql) in capture_triggers() {
+            verify_capture_trigger(&cutover, name, &sql)?;
+        }
+        {
+            let mut statement = cutover.prepare(
+                "SELECT DISTINCT job_id FROM fp_job_capture WHERE seq>?1 ORDER BY job_id",
+            )?;
+            let ids = statement.query_map([watermark], |r| r.get::<_, String>(0))?;
+            for id in ids {
+                tx.execute("DELETE FROM fp_jobs WHERE id=$1", &[&id?])?;
+            }
+            let ids = statement.query_map([watermark], |r| r.get::<_, String>(0))?;
+            for id in ids {
+                copy_sqlite_rows(&cutover, &mut tx, Some(&id?))?;
+            }
+        }
+        let source_id = install_fence(&cutover)?;
+        // Leave the capture history for diagnosis; no more source writes are
+        // allowed after this commit.
+        for (name, _) in capture_triggers() {
+            cutover.execute_batch(&format!("DROP TRIGGER {name}"))?;
+        }
+        cutover.commit()?;
         tx.execute(
             "UPDATE fp_job_backend SET active=TRUE,migration_source=$1 WHERE singleton",
             &[&source_id],
@@ -564,6 +577,157 @@ impl PostgresJobStore {
     }
 }
 
+fn capture_triggers() -> Vec<(String, String)> {
+    let mut triggers = Vec::new();
+    for (table, column) in [("jobs", "id"), ("job_logs", "job_id")] {
+        for (action, references) in [
+            ("INSERT", &["NEW"][..]),
+            ("UPDATE", &["OLD", "NEW"][..]),
+            ("DELETE", &["OLD"][..]),
+        ] {
+            let name = format!("fp_capture_{table}_{}", action.to_lowercase());
+            let inserts = references
+                .iter()
+                .map(|reference| {
+                    format!("INSERT INTO fp_job_capture(job_id) VALUES ({reference}.{column});")
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let sql =
+                format!("CREATE TRIGGER {name} AFTER {action} ON {table} BEGIN {inserts} END");
+            triggers.push((name, sql));
+        }
+    }
+    triggers
+}
+
+fn verify_capture_trigger(conn: &rusqlite::Connection, name: &str, expected: &str) -> Result<()> {
+    let actual: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+            [name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if actual.as_deref() != Some(expected) {
+        return Err(Error::MigrationConflict);
+    }
+    Ok(())
+}
+
+fn install_fence(source: &rusqlite::Connection) -> Result<String> {
+    // A persistent identity binds this exact source to the destination.
+    // Reuse it if a previous attempt committed the fence but not PostgreSQL.
+    source.execute_batch(
+        "CREATE TABLE IF NOT EXISTS fp_job_migration_source (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_id TEXT NOT NULL
+            );",
+    )?;
+    let candidate = Uuid::new_v4().to_string();
+    source.execute(
+        "INSERT OR IGNORE INTO fp_job_migration_source(singleton,source_id) VALUES(1,?1)",
+        [&candidate],
+    )?;
+    let source_id: String = source.query_row(
+        "SELECT source_id FROM fp_job_migration_source WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    if Uuid::parse_str(&source_id).is_err() {
+        return Err(Error::MigrationConflict);
+    }
+    for (name, action, table) in FENCE_TRIGGERS {
+        source.execute_batch(&fence_sql(name, action, table).replacen(
+            "CREATE TRIGGER ",
+            "CREATE TRIGGER IF NOT EXISTS ",
+            1,
+        ))?;
+    }
+    verify_triggers(source)?;
+    Ok(source_id)
+}
+
+fn copy_sqlite_rows(
+    source: &rusqlite::Connection,
+    tx: &mut Transaction<'_>,
+    only: Option<&str>,
+) -> Result<()> {
+    {
+        let sql = match only {
+            Some(_) => "SELECT id,kind,payload,state,worker_id,target_node,error_text,idempotency_key,idempotency_fingerprint,created_at,updated_at,claim_epoch,reconciled FROM jobs WHERE id=?1",
+            None => "SELECT id,kind,payload,state,worker_id,target_node,error_text,idempotency_key,idempotency_fingerprint,created_at,updated_at,claim_epoch,reconciled FROM jobs WHERE ?1 IS NULL",
+        };
+        let mut stmt = source.prepare(sql)?;
+        let rows = stmt.query_map([only], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, i64>(11)?,
+                r.get::<_, i64>(12)?,
+            ))
+        })?;
+        for row in rows {
+            let (
+                id,
+                kind,
+                payload,
+                state,
+                worker,
+                target,
+                error,
+                key,
+                fingerprint,
+                created,
+                updated,
+                epoch,
+                reconciled,
+            ) = row?;
+            let _: Value = serde_json::from_str(&payload)
+                .map_err(|_| Error::MalformedData("invalid SQLite payload".into()))?;
+            let _: JobState = state
+                .parse()
+                .map_err(|_| Error::MalformedData("invalid SQLite state".into()))?;
+            let created = parse_time(&created)?;
+            let updated = parse_time(&updated)?;
+            tx.execute("INSERT INTO fp_jobs(id,kind,payload,state,worker_id,target_node,error_text,idempotency_key,idempotency_fingerprint,created_at,updated_at,claim_epoch,reconciled)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+                    &[&id,&kind,&payload,&state,&worker,&target,&error,&key,&fingerprint,&created,&updated,&epoch,&(reconciled != 0)])?;
+        }
+    }
+    {
+        let sql = match only {
+            Some(_) => "SELECT job_id,sequence,stream,text,created_at FROM job_logs WHERE job_id=?1 ORDER BY sequence",
+            None => "SELECT job_id,sequence,stream,text,created_at FROM job_logs WHERE ?1 IS NULL ORDER BY job_id,sequence",
+        };
+        let mut stmt = source.prepare(sql)?;
+        let rows = stmt.query_map([only], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, seq, stream, text, created) = row?;
+            let created = parse_time(&created)?;
+            tx.execute("INSERT INTO fp_job_logs(job_id,sequence,stream,text,created_at) VALUES($1,$2,$3,$4,$5)",
+                    &[&id,&seq,&stream,&text,&created])?;
+        }
+    }
+    Ok(())
+}
+
 fn verify_triggers(conn: &rusqlite::Connection) -> Result<()> {
     for (name, action, table) in FENCE_TRIGGERS {
         let sql: Option<String> = conn
@@ -614,4 +778,66 @@ fn check_worker(job: &Job, worker: &str, epoch: u64) -> Result<()> {
         return Err(Error::WrongWorker);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod online_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    #[ignore = "requires isolated TLS PostgreSQL fixture"]
+    fn online_migration_replays_concurrent_writes() {
+        let dsn = std::env::var("FP_S46_JOBS_ONLINE_PG_DSN").expect("fixture DSN required");
+        let ca = std::fs::read(std::env::var("FP_S46_JOBS_PG_CA").expect("fixture CA required"))
+            .unwrap();
+        let pg = PostgresJobStore::connect_with_ca(&dsn, &[ca]).unwrap();
+        struct SourceFile(std::path::PathBuf);
+        impl Drop for SourceFile {
+            fn drop(&mut self) {
+                for suffix in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{suffix}", self.0.display()));
+                }
+            }
+        }
+        let file =
+            SourceFile(std::env::temp_dir().join(format!("fp-online-{}.sqlite", Uuid::new_v4())));
+        let mut source = JobStore::new(&file.0).unwrap();
+        let raw = rusqlite::Connection::open(&file.0).unwrap();
+        raw.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        let changed = source.create("work", &json!({"n": 1})).unwrap();
+        let deleted = source.create("work", &json!({})).unwrap();
+
+        // Malformed source data aborts before the fence or activation.
+        raw.execute("UPDATE jobs SET payload='invalid' WHERE id=?1", [&changed])
+            .unwrap();
+        assert!(pg.migrate_online_sqlite(&mut source).is_err());
+        assert!(matches!(pg.list(), Err(Error::BackendInactive)));
+        raw.execute(
+            "UPDATE jobs SET payload='{\"n\":1}' WHERE id=?1",
+            [&changed],
+        )
+        .unwrap();
+
+        let mut inserted = None;
+        pg.migrate_online_with_snapshot_hook(&mut source, || {
+            // This independent writer commits after the read snapshot was taken.
+            raw.execute("UPDATE jobs SET payload='{\"n\":2}' WHERE id=?1", [&changed]).unwrap();
+            raw.execute("DELETE FROM jobs WHERE id=?1", [&deleted]).unwrap();
+            let writer = JobStore::new(&file.0).unwrap();
+            let id = writer.create("work", &json!({"n":3})).unwrap();
+            raw.execute(
+                "INSERT INTO job_logs(job_id,sequence,stream,text,created_at) VALUES(?1,1,'stdout','captured',?2)",
+                rusqlite::params![id, Utc::now().to_rfc3339()],
+            ).unwrap();
+            inserted = Some(id);
+        }).unwrap();
+        pg.verify_fenced_source(&source).unwrap();
+        assert_eq!(pg.get(&changed).unwrap().payload, json!({"n":2}));
+        assert!(matches!(pg.get(&deleted), Err(Error::NotFound(_))));
+        let inserted = inserted.unwrap();
+        assert_eq!(pg.get(&inserted).unwrap().payload, json!({"n":3}));
+        assert_eq!(pg.list_logs(&inserted).unwrap()[0].text, "captured");
+        assert!(source.create("work", &json!({})).is_err());
+    }
 }
