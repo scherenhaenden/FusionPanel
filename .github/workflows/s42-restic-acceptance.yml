@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
-      CARGO_TARGET_DIR: ${{ runner.temp }}/s42-restic-cargo
+      CARGO_TARGET_DIR: /tmp/s42-restic-cargo-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,5 +58,5 @@ jobs:
       - name: Remove only fixture artifacts
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/s42-restic-package" "$RUNNER_TEMP/s42-restic-cargo"
+          rm -rf -- "$RUNNER_TEMP/s42-restic-package" "$CARGO_TARGET_DIR"
           df -h "$RUNNER_TEMP"
