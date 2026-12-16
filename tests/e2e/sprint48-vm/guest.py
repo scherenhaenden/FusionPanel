@@ -43,10 +43,10 @@ assert image.startswith("fp.local/fixture@sha256:")
 run(ctr + ["images", "tag", "fp.local/fixture:v1", image])
 run(ctl + ["create", "namespace", "tenant-s48"])
 
-password, admin = secrets.token_hex(24), secrets.token_hex(32)
+admin = secrets.token_hex(32)
 db = str(root / "panel.sqlite")
 bootstrap = json.loads(run([str(payload / "fusionpanel-cli"), "--json", "bootstrap", "operator",
-    "--database-url", db, "--username", "s48-admin", "--password", password]))
+    "--database-url", db, "--username", "s48-admin"]))
 inventory = root / "inventory.json"
 inventory.write_text("[]")
 os.chmod(inventory, 0o600)
