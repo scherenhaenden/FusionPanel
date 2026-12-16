@@ -504,14 +504,26 @@ fn save_state(dir: &Path, project_id: Uuid, state: &LocalProjectState) -> Result
     fs::create_dir_all(dir)
         .map_err(|e| DeployError::new(format!("failed to create deploy state dir: {e}")))?;
     let path = dir.join(format!("{project_id}.json"));
-    let tmp = dir.join(format!("{project_id}.json.tmp"));
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = dir.join(format!(".{project_id}-{}.tmp", Uuid::new_v4()));
     let encoded = serde_json::to_vec_pretty(state)
         .map_err(|e| DeployError::new(format!("failed to encode deploy state: {e}")))?;
-    fs::write(&tmp, encoded)
-        .map_err(|e| DeployError::new(format!("failed to write deploy state: {e}")))?;
-    fs::rename(&tmp, &path)
-        .map_err(|e| DeployError::new(format!("failed to commit deploy state: {e}")))?;
-    Ok(())
+    let result = (|| -> Result<(), std::io::Error> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(|e| DeployError::new(format!("failed to commit deploy state: {e}")))
 }
 
 #[cfg(test)]
