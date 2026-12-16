@@ -2034,3 +2034,6 @@ mod tests {
         assert_eq!(store.list_nodes().unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod s50_disk_full_tests;
