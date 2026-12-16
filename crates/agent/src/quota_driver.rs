@@ -172,18 +172,38 @@ pub fn apply_user_quota(
 }
 
 fn parse_report(report: &str, uid: u32) -> Result<QuotaLimits, String> {
+    // A new UID can have no on-disk quota record yet. Only treat its
+    // absence as unlimited after recognizing the complete CSV report header.
+    let mut lines = report.lines();
+    if lines.next() != Some("User,BlockStatus,FileStatus,BlockUsed,BlockSoftLimit,BlockHardLimit,BlockGrace,FileUsed,FileSoftLimit,FileHardLimit,FileGrace") {
+        return Err("invalid quota report header".into());
+    }
     let name = format!("#{uid}");
-    let mut matches = report
-        .lines()
-        .filter(|line| line.split(',').next() == Some(name.as_str()));
-    let line = matches.next().ok_or("quota entry not found")?;
-    if matches.next().is_some() {
-        return Err("ambiguous quota entry".into());
+    let mut found = None;
+    for line in lines {
+        let fields: Vec<_> = line.split(',').collect();
+        if fields.len() != 11
+            || !fields[0]
+                .strip_prefix('#')
+                .is_some_and(|id| id.parse::<u32>().is_ok())
+        {
+            return Err("invalid quota report".into());
+        }
+        if fields[0] == name {
+            if found.is_some() {
+                return Err("ambiguous quota entry".into());
+            }
+            found = Some(fields);
+        }
     }
-    let fields: Vec<_> = line.split(',').collect();
-    if fields.len() != 11 {
-        return Err("invalid quota report".into());
-    }
+    let Some(fields) = found else {
+        return Ok(QuotaLimits {
+            block_soft: 0,
+            block_hard: 0,
+            inode_soft: 0,
+            inode_hard: 0,
+        });
+    };
     let number = |index: usize| {
         fields[index]
             .parse::<u64>()
@@ -213,6 +233,27 @@ fn validate_mount(allowed: &Path, requested: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn quota_csv_handles_new_users_without_accepting_invalid_reports() {
+        let header = "User,BlockStatus,FileStatus,BlockUsed,BlockSoftLimit,BlockHardLimit,BlockGrace,FileUsed,FileSoftLimit,FileHardLimit,FileGrace\n";
+        let empty = parse_report(header, 1001).unwrap();
+        assert_eq!(empty.block_hard, 0);
+        let report = format!("{header}#1001,ok,ok,1,6,8,,1,2,3,\n");
+        let limits = parse_report(&report, 1001).unwrap();
+        assert_eq!(
+            (
+                limits.block_soft,
+                limits.block_hard,
+                limits.inode_soft,
+                limits.inode_hard
+            ),
+            (6, 8, 2, 3)
+        );
+        assert!(parse_report("", 1001).is_err());
+        assert!(parse_report(&format!("{header}garbage\n"), 1001).is_err());
+        assert!(parse_report(&format!("{report}#1001,ok,ok,1,6,8,,1,2,3,\n"), 1001).is_err());
+    }
 
     struct Recorder(Mutex<Vec<QuotaLimits>>);
     impl QuotaCommand for Recorder {
