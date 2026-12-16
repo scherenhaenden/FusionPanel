@@ -42,6 +42,15 @@ pub struct Credentials {
     pub google_credentials_file: Option<PathBuf>,
     pub ssh_auth_sock: Option<PathBuf>,
     pub s3_ca_file: Option<PathBuf>,
+    /// Optional pinned SSH transport. Paths must be protected inventory files.
+    pub sftp_transport: Option<SftpTransport>,
+}
+
+/// Explicit SFTP connection settings for a protected private key and host key database.
+pub struct SftpTransport {
+    pub port: u16,
+    pub identity_file: PathBuf,
+    pub known_hosts: PathBuf,
 }
 
 fn component(value: &str) -> bool {
@@ -243,7 +252,6 @@ impl Restic {
             .arg("--no-cache")
             .arg("--repo")
             .arg(location)
-            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -278,9 +286,39 @@ impl Restic {
             }
             command.env("SSL_CERT_FILE", path);
         }
+        if let Some(transport) = &self.credentials.sftp_transport {
+            let safe_path = |path: &Path| {
+                policy.trusted_file(path)
+                    && path.to_str().is_some_and(|s| {
+                        s.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
+                    })
+            };
+            let private_key = std::fs::symlink_metadata(&transport.identity_file)
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o077 == 0);
+            if !matches!(self.repository, Repository::Sftp { .. })
+                || self.credentials.ssh_auth_sock.is_some()
+                || transport.port == 0
+                || !safe_path(&transport.identity_file)
+                || !safe_path(&transport.known_hosts)
+                || !private_key
+            {
+                return Err("invalid or untrusted SFTP transport".into());
+            }
+            // Restic splits sftp.args into argv and appends it to the SSH invocation.
+            // Restrict paths above so no option or shell syntax can be injected.
+            let ssh_args = format!(
+                "-F /dev/null -p {} -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none -oStrictHostKeyChecking=yes -oGlobalKnownHostsFile=/dev/null -oUserKnownHostsFile={} -oConnectTimeout=10 -i {}",
+                transport.port,
+                transport.known_hosts.display(),
+                transport.identity_file.display(),
+            );
+            command.arg("-o").arg(format!("sftp.args={ssh_args}"));
+        }
         if let Some(path) = &self.credentials.ssh_auth_sock {
             command.env("SSH_AUTH_SOCK", path);
         }
+        command.args(args);
         let mut child = command.spawn().map_err(|e| format!("start Restic: {e}"))?;
         let stdout = child.stdout.take().ok_or("missing Restic stdout")?;
         let work = async {
