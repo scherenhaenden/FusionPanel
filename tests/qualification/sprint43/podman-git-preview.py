@@ -80,8 +80,11 @@ int main(void) {
                 status = next((int(v.strip().split()[0]) for k, v in headers if k.lower() == "status"), 200)
                 self.send_response(status)
                 for k, v in headers:
-                    if k.lower() != "status":
+                    if k.lower() not in ("status", "content-length"):
                         self.send_header(k, v.strip())
+                # Git's GnuTLS client requires a complete response body.
+                # Python's HTTP server closes TLS without a close_notify.
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
             do_GET = handle_git
