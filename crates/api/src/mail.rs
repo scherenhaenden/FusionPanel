@@ -1371,11 +1371,18 @@ async fn enqueue_mail_job(
         "domain_id": domain_id,
         "request_id": req.request_id,
     });
-    let job_id = match state.jobs_store.lock().await.create_idempotent(
+    let node_id = match &req.operation {
+        Operation::MailDomainApply(payload) => payload.node_id,
+        Operation::MailDomainDelete(payload) => payload.node_id,
+        Operation::MailDkimApply(payload) => payload.node_id,
+        _ => return Err(node_jobs::internal_error()),
+    };
+    let job_id = match state.jobs_store.lock().await.create_targeted_idempotent(
         "agent_operation",
         &payload_value,
         &job_key,
         &fingerprint,
+        &node_id.to_string(),
     ) {
         Ok((job_id, _)) => job_id,
         Err(err) => {
@@ -2090,6 +2097,17 @@ mod tests {
         let domain_id = dom_resp["domain"]["id"].as_str().unwrap().to_string();
         assert_eq!(dom_resp["domain"]["queued_revision"], 1);
         assert!(dom_resp["domain"]["pending_job_id"].is_string());
+        let job_id = dom_resp["job"]["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            state
+                .jobs_store
+                .lock()
+                .await
+                .get_target_node(&job_id)
+                .unwrap()
+                .as_deref(),
+            Some(node_id.as_str())
+        );
 
         // Exact replay returns same domain & job
         let (status, replay_resp) = req_json(
