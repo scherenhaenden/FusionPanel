@@ -72,10 +72,16 @@ systemctl daemon-reload
 systemctl start "fusionpanel-site-$site.service"
 fp-acceptance nginx-rate
 grep -qx 'limit_rate 4096;' /etc/nginx/conf.d/fp-rate.conf
+cat > /etc/nginx/fp-fixture-rules.conf <<'RULES'
+SecRule REQUEST_HEADERS:Host "@streq blocked.invalid" "id:100001,phase:1,deny,status:403,log"
+RULES
+chmod 0644 /etc/nginx/fp-fixture-rules.conf
 fp-acceptance security
 nginx -t
 nginx -T > /tmp/fp-nginx-config 2>&1
 grep -q 'SecRuleEngine On' /tmp/fp-nginx-config
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 200
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: blocked.invalid' http://127.0.0.1/)" = 403
 grep -q 'Content-Security-Policy' /tmp/fp-nginx-config
 fail2ban-client status nginx-http-auth
 test "$(systemctl show -p Slice --value "fusionpanel-site-$site.service")" = fusionpanel-sites.slice

@@ -34,7 +34,7 @@ fn run() -> Result<(), String> {
             let site = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
             let runner = &R;
             (|| {
-                apply_host_security(root, &C::ModSecurity { enforce: true }, runner)?;
+                apply_host_security(root, &C::ModSecurity { enforce: true, rules_file: "/etc/nginx/fp-fixture-rules.conf".into() }, runner)?;
                 apply_host_security(root, &C::Fail2ban { max_retry: 5, ban_seconds: 600 }, runner)?;
                 apply_host_security(root, &C::ContentSecurityPolicy { image_origins: vec![] }, runner)?;
                 apply_site_service_security(root, &C::SitesSlice { memory_max_mib: 256, cpu_weight: 100 }, &[site], runner)?;
