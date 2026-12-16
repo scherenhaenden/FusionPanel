@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -276,6 +276,9 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
         }
         operation => tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _host_lock = crate::host_runtime::HOST_OPERATION_LOCK
+                .lock()
+                .map_err(|_| "host operation lock poisoned")?;
             match operation {
                 ServiceOperation::DnsSign { zone_id } => {
                     let z = data
@@ -355,5 +358,22 @@ pub async fn dispatch(expected_node: Uuid, request: &HostServiceRequest) -> Resu
         })
         .await
         .map_err(|_| "host service task failed")?,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn rejects_wrong_node_before_loading_inventory() {
+        let request = HostServiceRequest {
+            version: 3,
+            request_id: Uuid::new_v4(),
+            node_id: Uuid::new_v4(),
+            operation: ServiceOperation::DnsSign {
+                zone_id: Uuid::new_v4(),
+            },
+        };
+        assert!(dispatch(Uuid::new_v4(), &request).await.is_err());
     }
 }
