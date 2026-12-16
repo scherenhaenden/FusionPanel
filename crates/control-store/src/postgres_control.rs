@@ -139,9 +139,9 @@ impl PostgresControlStore {
         let seconds = lease_seconds(name, owner, ttl)?;
         let row = self.client.query_opt(
             "INSERT INTO fp_leader_leases(name,owner,token,expires_at)
-            VALUES($1,$2,1,clock_timestamp()+$3 * interval '1 second')
+            VALUES($1,$2,1,clock_timestamp()+$3::bigint * interval '1 second')
             ON CONFLICT(name) DO UPDATE SET owner=EXCLUDED.owner, token=fp_leader_leases.token+1,
-                expires_at=clock_timestamp()+$3 * interval '1 second'
+                expires_at=clock_timestamp()+$3::bigint * interval '1 second'
             WHERE fp_leader_leases.expires_at <= clock_timestamp() RETURNING token",
             &[&name, &owner, &seconds],
         )?;
@@ -154,7 +154,7 @@ impl PostgresControlStore {
     pub fn renew_leader(&mut self, lease: &LeaderLease, ttl: Duration) -> Result<bool> {
         let seconds = lease_seconds(&lease.name, lease.owner, ttl)?;
         Ok(self.client.execute(
-            "UPDATE fp_leader_leases SET expires_at=clock_timestamp()+$4 * interval '1 second'
+            "UPDATE fp_leader_leases SET expires_at=clock_timestamp()+$4::bigint * interval '1 second'
             WHERE name=$1 AND owner=$2 AND token=$3 AND expires_at>clock_timestamp()",
             &[&lease.name, &lease.owner, &lease.fencing_token, &seconds],
         )? == 1)
@@ -558,11 +558,47 @@ impl SqliteReplication {
                 return Err(invalid("replication stopped before fence"));
             }
         }
-        let n = target.client.execute("UPDATE fp_replica_state SET resource_active=TRUE WHERE source_id=$1 AND sequence >= $2", &[&self.source_id, &fence])?;
-        if n != 1 {
-            return Err(invalid("resource activation failed; SQLite remains fenced"));
+        // REPLACE may suppress SQLite DELETE triggers on other connections.
+        // Rebuild this frozen table from the authoritative source before activation.
+        let source = self.source.transaction()?;
+        let (_, schema, fenced) = source_metadata(&source)?;
+        if !fenced {
+            return Err(invalid("SQLite resource fence lost"));
         }
-        Ok(())
+        verify_manifest(&source, &schema)?;
+        let table = schema
+            .iter()
+            .find(|t| t.name == "resources")
+            .ok_or_else(|| invalid("resources table missing"))?;
+        let mut pg = target.client.transaction()?;
+        pg.query_one(
+            "SELECT resource_active FROM fp_replica_state WHERE source_id=$1 FOR UPDATE",
+            &[&self.source_id],
+        )?;
+        pg.execute(
+            "DELETE FROM fp_control_resources WHERE source_id=$1",
+            &[&self.source_id],
+        )?;
+        pg.execute(
+            "DELETE FROM fp_replica_rows WHERE source_id=$1 AND table_name='resources'",
+            &[&self.source_id],
+        )?;
+        {
+            let sql = format!(
+                "SELECT _rowid_,{} FROM resources ORDER BY _rowid_",
+                row_json(table, "")
+            );
+            let mut statement = source.prepare(&sql)?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let data: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                upsert_row(&mut pg, self.source_id, table, row.get(0)?, &data)?;
+            }
+        }
+        pg.execute("UPDATE fp_replica_state SET resource_active=TRUE WHERE source_id=$1 AND sequence >= $2", &[&self.source_id, &fence])?;
+        pg.commit()?;
+        source.commit()?;
+        return Ok(());
     }
 }
 fn cell<'a>(table: &TableSpec, data: &'a Value, name: &str) -> Result<&'a Value> {

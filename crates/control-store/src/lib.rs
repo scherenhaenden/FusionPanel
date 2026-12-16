@@ -135,7 +135,7 @@ pub use limits_ext::{
     TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
     SUPPORTED_QUOTA_DRIVERS,
 };
-pub use postgres_control::{ControlResourceBackend, LeaderLease, PostgresControlStore,
+pub use postgres_control::{ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore,
     ReplicationProgress, SqliteReplication};
 pub use php_ext::{
     is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
