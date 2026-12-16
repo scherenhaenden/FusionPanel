@@ -77,7 +77,7 @@ async fn billing_cycle_enforces_tenant_isolation_and_recovers_after_payment() {
     let other = Uuid::new_v4();
     let plan = Uuid::new_v4();
     let reseller = {
-        let store = state.control_store.lock().await;
+        let mut store = state.control_store.lock().await;
         for id in [tenant, other] {
             store
                 .create_resource(
