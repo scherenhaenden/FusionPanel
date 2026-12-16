@@ -658,6 +658,15 @@ mod tests {
             )
             .unwrap();
             store.create_user(&user).unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::tenant_admin(),
+                    scope: identity::Scope::Tenant {
+                        tenant_id: identity::TenantId::from(uuid::Uuid::from_u128(1)),
+                    },
+                })
+                .unwrap();
         }
 
         let make_app = || {
