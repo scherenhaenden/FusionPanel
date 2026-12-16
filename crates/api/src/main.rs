@@ -417,7 +417,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = tokio::task::spawn_blocking(resource_api::PostgresResources::from_env)
         .await
         .map_err(|_| "resource backend initialization failed")??;
-    plugins::spawn_dispatcher(state.clone());
+    plugins::spawn_dispatcher(state.clone(), backend.clone());
     let app = app(state);
     let app = if let Some(backend) = backend {
         backend.spawn_maintenance();
