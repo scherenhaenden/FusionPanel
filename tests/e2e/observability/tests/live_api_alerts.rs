@@ -547,6 +547,40 @@ async fn stop_process(child: &mut Child) {
     let _ = timeout(Duration::from_secs(5), child.wait()).await;
 }
 
+async fn start_http_target(client: &Client, port: u16, directory: &Path) -> Child {
+    let child = Command::new("python3")
+        .args([
+            "-m",
+            "http.server",
+            &port.to_string(),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+        ])
+        .arg(directory)
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start isolated HTTP target");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if client
+            .get(format!("http://127.0.0.1:{port}/"))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+        {
+            return child;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    panic!("HTTP target did not become ready");
+}
+
 #[tokio::test]
 #[ignore = "requires locally built FusionPanel API and agent binaries; run explicitly per README"]
 async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
@@ -579,33 +613,10 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         let _ = axum::serve(webhook_listener, webhook_app).await;
     });
 
-    // Target 1: 503 on first probe, 200 on second probe.
-    let target1_listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind target 1 listener");
-    let target1_port = target1_listener.local_addr().unwrap().port();
-    let target1_task = tokio::spawn(async move {
-        for (status, label) in [(503, "Service Unavailable"), (200, "OK")] {
-            let (stream, _) = target1_listener.accept().await.unwrap();
-            let mut reader = BufReader::new(stream);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).await.unwrap();
-                if line == "\r\n" || line.is_empty() {
-                    break;
-                }
-            }
-            let _ = reader
-                .get_mut()
-                .write_all(
-                    format!(
-                        "HTTP/1.1 {status} {label}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    )
-                    .as_bytes(),
-                )
-                .await;
-        }
-    });
+    // A real independent HTTP process is stopped and restarted below.
+    std::fs::write(temp.path().join("index.html"), "healthy target").unwrap();
+    let target1_port = reserve_loopback_port();
+    let mut target1 = start_http_target(&client, target1_port, temp.path()).await;
 
     // Target 2: stays 503 until disabled.
     let target2_listener = TcpListener::bind("127.0.0.1:0")
@@ -673,7 +684,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         .bearer_auth(&admin_token)
         .json(&json!({
             "name": "Measured outage target",
-            "url": format!("http://127.0.0.1:{target1_port}/health"),
+            "url": format!("http://127.0.0.1:{target1_port}/"),
             "expected_status": 200,
             "interval_seconds": 30,
             "timeout_millis": 1000,
@@ -689,7 +700,41 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         .to_owned();
     let target1_node_id = format!("uptime:{target1_id}");
 
-    let triggered1 = next_webhook(&mut webhook_receiver, "uptime trigger").await;
+    // Require a successful product probe before interrupting the target.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let checks = operator_json(
+            &client,
+            &api_url,
+            &admin_token,
+            &format!("/v1/uptime/targets/{target1_id}/checks"),
+        )
+        .await;
+        if checks["checks"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["success"] == true && row["http_status"] == 200)
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "initial healthy probe not recorded: {checks}"
+        );
+        sleep(Duration::from_millis(100)).await;
+    }
+    stop_process(&mut target1).await;
+    assert!(
+        client
+            .get(format!("http://127.0.0.1:{target1_port}/"))
+            .send()
+            .await
+            .is_err(),
+        "the stopped target must be unreachable"
+    );
+    let triggered1 = timeout(Duration::from_secs(45), webhook_receiver.recv())
+        .await
+        .expect("timed out waiting for real outage")
+        .expect("webhook receiver closed");
     verify_webhook_event(
         &triggered1,
         &webhook_secret,
@@ -698,6 +743,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         &rule_id,
     );
     assert!(!triggered1.delivery_id.is_empty());
+    let mut target1 = start_http_target(&client, target1_port, temp.path()).await;
 
     // Wait up to 45s for the 30s interval second probe to observe 200 OK and resolve.
     let resolved1 = timeout(Duration::from_secs(45), webhook_receiver.recv())
@@ -774,7 +820,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
     assert_eq!(cancelled["state"], "cancelled");
 
     stop_process(&mut api).await;
-    target1_task.abort();
+    stop_process(&mut target1).await;
     target2_task.abort();
     webhook_task.abort();
 }
