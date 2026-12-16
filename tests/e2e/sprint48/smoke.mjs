@@ -61,6 +61,10 @@ const inventory = JSON.stringify([{
   context: 's48', namespace: 'tenant-s48', ingress_class: 'nginx', cluster_issuer: null, allowed_images: [image],
 }]);
 docker(['exec', '-i', container, 'sh', '-ec', 'umask 077; cat > /opt/fp-s48/inventory.json'], inventory);
+// Normalize and inspect metadata only; never print the kubeconfig or its token.
+console.log(inside('sh', '-ec', 'chown root:root /opt/fp-s48/kubeconfig /opt/fp-s48/inventory.json; chmod 600 /opt/fp-s48/kubeconfig /opt/fp-s48/inventory.json; stat -c "%u %a %n" / /opt /opt/fp-s48 /opt/fp-s48/kubeconfig /opt/fp-s48/inventory.json'));
+const stored = JSON.parse(inside('cat', '/opt/fp-s48/inventory.json'));
+if (stored[0]?.cluster_id !== cluster) throw new Error('Inventory write failed');
 const endpoint = `/v1/kubernetes/clusters/${cluster}/sites/${site.id}`;
 const clusters = await api('GET', '/v1/kubernetes/clusters');
 if (clusters.clusters.length !== 1) throw new Error('Expected one authorized cluster');
