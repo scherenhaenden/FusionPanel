@@ -105,6 +105,20 @@ impl ApiJobs {
             create_targeted_idempotent(kind, payload, key, fingerprint, target)
         )
     }
+    pub(super) fn create_targeted_idempotent_with_id(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        key: &str,
+        fingerprint: &Value,
+        target: &str,
+        id: &str,
+    ) -> Result<(JobId, bool)> {
+        dispatch!(
+            self,
+            create_targeted_idempotent_with_id(kind, payload, key, fingerprint, target, id)
+        )
+    }
     pub(super) fn get(&self, id: &JobId) -> Result<Job> {
         dispatch!(self, get(id))
     }

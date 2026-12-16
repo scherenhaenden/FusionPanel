@@ -396,7 +396,7 @@ impl PostgresJobStore {
         key: &str,
         fingerprint: &Value,
     ) -> Result<(JobId, bool)> {
-        self.create_idempotent_targeted(kind, payload, key, fingerprint, None)
+        self.create_idempotent_targeted(kind, payload, key, fingerprint, None, None)
     }
 
     pub fn create_targeted_idempotent(
@@ -407,7 +407,22 @@ impl PostgresJobStore {
         fingerprint: &Value,
         target: &str,
     ) -> Result<(JobId, bool)> {
-        self.create_idempotent_targeted(kind, payload, key, fingerprint, Some(target))
+        self.create_idempotent_targeted(kind, payload, key, fingerprint, Some(target), None)
+    }
+
+    pub fn create_targeted_idempotent_with_id(
+        &self,
+        kind: &str,
+        payload: &Value,
+        key: &str,
+        fingerprint: &Value,
+        target: &str,
+        id: &str,
+    ) -> Result<(JobId, bool)> {
+        if Uuid::parse_str(id).map(|u| u.to_string()).ok().as_deref() != Some(id) {
+            return Err(Error::IdempotencyConflict);
+        }
+        self.create_idempotent_targeted(kind, payload, key, fingerprint, Some(target), Some(id))
     }
 
     fn create_idempotent_targeted(
@@ -417,6 +432,7 @@ impl PostgresJobStore {
         key: &str,
         fingerprint: &Value,
         target: Option<&str>,
+        requested_id: Option<&str>,
     ) -> Result<(JobId, bool)> {
         validate_target(target)?;
         let key = key.trim();
@@ -427,7 +443,9 @@ impl PostgresJobStore {
             serde_json::to_string(payload).map_err(|e| Error::MalformedData(e.to_string()))?;
         let fingerprint =
             serde_json::to_string(fingerprint).map_err(|e| Error::MalformedData(e.to_string()))?;
-        let id = Uuid::new_v4().to_string();
+        let id = requested_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         self.transaction(|tx| {
             let inserted = tx.execute("INSERT INTO fp_jobs(id,kind,payload,state,target_node,idempotency_key,idempotency_fingerprint)
                 VALUES($1,$2,$3,'queued',$4,$5,$6) ON CONFLICT(idempotency_key) DO NOTHING",
@@ -437,7 +455,8 @@ impl PostgresJobStore {
             let old_kind: String = row.try_get(1)?;
             let old_target: Option<String> = row.try_get(2)?;
             let old_fingerprint: Option<String> = row.try_get(3)?;
-            if old_kind != kind || old_target.as_deref() != target || old_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+            let old_id: String = row.try_get(0)?;
+            if requested_id.is_some_and(|id| id != old_id) || old_kind != kind || old_target.as_deref() != target || old_fingerprint.as_deref() != Some(fingerprint.as_str()) {
                 return Err(Error::IdempotencyConflict);
             }
             Ok((row.try_get(0)?,false))

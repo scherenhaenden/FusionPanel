@@ -399,6 +399,18 @@ impl ControlStore {
                 updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_cicd_promotions_tenant ON cicd_promotions(tenant_id);
+            CREATE TABLE IF NOT EXISTS cicd_production_requesters (
+                promotion_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                user_id TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cicd_release_links (
+                promotion_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                job_id TEXT NOT NULL UNIQUE,
+                image_digest TEXT NOT NULL,
+                approver TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS cicd_oidc_bindings (
                 id TEXT PRIMARY KEY,
@@ -1009,6 +1021,111 @@ impl ControlStore {
             )
             .optional()
             .map_err(StoreError::from)
+    }
+
+    pub fn record_cicd_production_requester(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+        user: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO cicd_production_requesters (promotion_id, tenant_id, user_id)
+             SELECT id, tenant_id, requested_by FROM cicd_promotions
+             WHERE id = ?1 AND tenant_id = ?2 AND requested_by = ?3
+             AND target_environment = 'production' AND status = 'pending_approval'",
+            params![promotion.to_string(), tenant.to_string(), user],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_cicd_production_requester(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+        user: &str,
+    ) -> Result<bool, StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM cicd_production_requesters
+             WHERE tenant_id = ?1 AND promotion_id = ?2 AND user_id = ?3)",
+                params![tenant.to_string(), promotion.to_string(), user],
+                |r| r.get(0),
+            )
+            .map_err(StoreError::from)
+    }
+
+    /// Return the immutable binding for an explicitly authorized release.
+    pub fn get_cicd_release_link(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+    ) -> Result<Option<(String, String, String)>, StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT job_id, image_digest, approver FROM cicd_release_links
+             WHERE tenant_id = ?1 AND promotion_id = ?2",
+                params![tenant.to_string(), promotion.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    /// Bind approval and the durable deployment job before publishing the job.
+    pub fn bind_cicd_release(
+        &mut self,
+        tenant: Uuid,
+        promotion: Uuid,
+        job: Uuid,
+        digest: &str,
+        approver: &str,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE cicd_promotions SET approved_by = ?1, status = 'releasing', updated_at = ?2
+             WHERE id = ?3 AND tenant_id = ?4 AND status = 'pending_approval'
+             AND target_environment = 'production' AND requested_by != ?1",
+            params![approver, now, promotion.to_string(), tenant.to_string()],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::IdempotencyConflict);
+        }
+        tx.execute(
+            "INSERT INTO cicd_release_links (promotion_id, tenant_id, job_id, image_digest, approver)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![promotion.to_string(), tenant.to_string(), job.to_string(), digest, approver],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Only an observed deployment job completion can finish an attested release.
+    pub fn finish_cicd_release(
+        &mut self,
+        job: Uuid,
+        status: &str,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        if !matches!(status, "deployed" | "release_failed" | "release_uncertain") {
+            return Err(StoreError::Parse("invalid release completion".into()));
+        }
+        self.conn.execute(
+            "UPDATE cicd_promotions SET status = ?1, updated_at = ?2
+             WHERE status = 'releasing' AND id IN (
+                 SELECT promotion_id FROM cicd_release_links WHERE job_id = ?3
+             )",
+            params![status, now, job.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn approve_cicd_promotion(
