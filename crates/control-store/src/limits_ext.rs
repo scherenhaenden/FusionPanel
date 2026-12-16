@@ -246,7 +246,13 @@ pub fn is_valid_safe_abs_path(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
 }
 
-pub fn compute_quota_state(used_mb: u64, soft_mb: u64, hard_mb: u64, used_inodes: u64, inodes_limit: u64) -> &'static str {
+pub fn compute_quota_state(
+    used_mb: u64,
+    soft_mb: u64,
+    hard_mb: u64,
+    used_inodes: u64,
+    inodes_limit: u64,
+) -> &'static str {
     if used_mb >= hard_mb || used_inodes >= inodes_limit {
         "hard_exceeded"
     } else if used_mb > soft_mb {
@@ -256,7 +262,11 @@ pub fn compute_quota_state(used_mb: u64, soft_mb: u64, hard_mb: u64, used_inodes
     }
 }
 
-pub fn compute_bandwidth_state(used_monthly_gb: f64, monthly_cap_gb: u64, enforce_cap: bool) -> &'static str {
+pub fn compute_bandwidth_state(
+    used_monthly_gb: f64,
+    monthly_cap_gb: u64,
+    enforce_cap: bool,
+) -> &'static str {
     if used_monthly_gb >= monthly_cap_gb as f64 {
         if enforce_cap {
             "cap_exceeded"
@@ -353,7 +363,11 @@ pub fn render_isolation_config(record: &TenantIsolationRecord) -> IsolationRende
         cpu = record.cpu_quota_pct,
         mem = record.memory_max_mb,
         tasks = record.tasks_max,
-        nnp = if record.no_new_privileges { "yes" } else { "no" },
+        nnp = if record.no_new_privileges {
+            "yes"
+        } else {
+            "no"
+        },
         ptmp = if record.private_tmp { "yes" } else { "no" },
     );
 
@@ -387,18 +401,18 @@ pub fn render_edge_optimization_config(
     record: &EdgeOptimizationRecord,
 ) -> EdgeOptimizationRenderedConfig {
     let mut lines = vec![
-        format!("# Edge Image & Compression Policy for site {}", record.site_id),
-        format!("brotli {};", if record.brotli_enabled { "on" } else { "off" }),
+        format!(
+            "# Edge Image & Compression Policy for site {}",
+            record.site_id
+        ),
+        format!(
+            "brotli {};",
+            if record.brotli_enabled { "on" } else { "off" }
+        ),
         "brotli_types text/plain text/css application/javascript application/json image/svg+xml;"
             .to_string(),
-        format!(
-            "image_filter_jpeg_quality {};",
-            record.quality
-        ),
-        format!(
-            "image_filter resize {} -;",
-            record.max_width_px
-        ),
+        format!("image_filter_jpeg_quality {};", record.quality),
+        format!("image_filter resize {} -;", record.max_width_px),
     ];
     if record.avif_enabled {
         lines.push("set $fp_accept_avif 1;".to_string());
@@ -581,7 +595,9 @@ impl ControlStore {
             ],
         )?;
 
-        Ok(self.get_site_disk_quota(tenant_id, site_id)?.expect("quota inserted"))
+        Ok(self
+            .get_site_disk_quota(tenant_id, site_id)?
+            .expect("quota inserted"))
     }
 
     pub fn update_site_disk_usage(
