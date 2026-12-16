@@ -41,6 +41,20 @@ async fn real_worker_reconnects_after_api_restart() {
     let wrong = client(&dir, "other", "ca.pem");
     assert_eq!(wrong.heartbeat(&node).await, Err(WorkerError::Transport));
     let trusted = client(&dir, "client", "ca.pem");
+    // Preserve the TLS error chain in this synthetic fixture for CI diagnosis.
+    let response = trusted
+        .client
+        .post(
+            trusted
+                .endpoint(&format!("v1/nodes/{node_id}/heartbeat"))
+                .unwrap(),
+        )
+        .bearer_auth("wrong-token")
+        .json(&EmptyRequest {})
+        .send()
+        .await
+        .unwrap_or_else(|error| panic!("enrolled fixture TLS failed: {error:?}"));
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let wrong_token = NodeCredentials {
         node_id: node_id.clone(),
         token: "wrong-token".into(),

@@ -175,10 +175,22 @@ async fn serve_configured(
                 let app = app.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await else { return; };
+                    let tls = match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await {
+                        Ok(Ok(tls)) => tls,
+                        Ok(Err(_error)) => {
+                            #[cfg(test)]
+                            eprintln!("fixture TLS handshake failed: {_error}");
+                            return;
+                        }
+                        Err(_) => return,
+                    };
                     let Some(cert) = tls.get_ref().1.peer_certificates().and_then(|c| c.first()) else { return; };
                     let fingerprint: [u8;32] = Sha256::digest(cert.as_ref()).into();
-                    let Some(&(node, expected)) = bindings.get(&fingerprint) else { return; };
+                    let Some(&(node, expected)) = bindings.get(&fingerprint) else {
+                        #[cfg(test)]
+                        eprintln!("fixture peer certificate not enrolled");
+                        return;
+                    };
                     let guarded = app.layer(middleware::from_fn(move |req: Request, next: Next| async move {
                         let token = req.headers().get(AUTHORIZATION).and_then(|h| h.to_str().ok())
                             .and_then(|h| h.strip_prefix("Bearer "));
