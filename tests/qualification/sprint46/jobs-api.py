@@ -104,7 +104,7 @@ def main():
             stop(primary)
             complete = {"node_id": node_id, "state": "succeeded", "claim_epoch": epoch}
             assert request(second, f"/v1/jobs/{job_id}/complete", dict(complete, claim_epoch=epoch+1), token)[0] == 409
-            assert request(second, f"/v1/jobs/{job_id}/complete", complete, token)[0] == 200
+            assert request(second, f"/v1/jobs/{job_id}/complete", complete, token)[0] == 204
             _, restarted = start(pg_env)
             assert request(restarted, f"/v1/jobs/{job_id}")[1]["job"]["state"] == "succeeded"
             assert request(restarted, log_path)[0] == 200
