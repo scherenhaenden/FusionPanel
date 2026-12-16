@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod operator;
+
 use clap::{Parser, Subcommand};
 use fusionpanel_control_store::{ControlStore, OwnershipMode};
 use identity::{PasswordManager, Role, RoleBinding, Scope, SqliteIdentityStore, TenantId, User};
@@ -21,6 +23,12 @@ struct Cli {
     #[arg(long)]
     json: bool,
 
+    #[arg(long, global = true, env = "FUSIONPANEL_TENANT_ID")]
+    tenant: Option<String>,
+
+    #[arg(long, global = true)]
+    idempotency_key: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -29,9 +37,42 @@ struct Cli {
 enum Commands {
     Health,
     Capabilities,
+    Sites {
+        #[command(subcommand)]
+        command: operator::Sites,
+    },
+    Backups {
+        #[command(subcommand)]
+        command: operator::Backups,
+    },
+    Ha {
+        #[command(subcommand)]
+        command: operator::Ha,
+    },
+    Migrations {
+        #[command(subcommand)]
+        command: operator::Migrations,
+    },
+    AuditVerify,
+    GaDrill {
+        #[arg(long)]
+        body: Option<std::path::PathBuf>,
+    },
+    IaC {
+        #[command(subcommand)]
+        command: IacCommands,
+    },
     Bootstrap {
         #[command(subcommand)]
         command: BootstrapCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum IacCommands {
+    Export {
+        #[arg(long, value_enum, default_value = "hcl")]
+        format: operator::ExportFormat,
     },
 }
 
@@ -80,7 +121,7 @@ struct ErrorDetails {
 enum CliError {
     #[error("Invalid command arguments: {0}")]
     InvalidArguments(String),
-    #[error("Missing token: FUSIONPANEL_TOKEN must be set for capabilities command")]
+    #[error("Missing token: FUSIONPANEL_TOKEN must be set for authenticated commands")]
     MissingToken,
     #[error("Network or parse error: {0}")]
     ReqwestError(#[from] reqwest::Error),
@@ -116,9 +157,43 @@ async fn run_cli(
 
     let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
 
-    match cli.command {
+    let action = match cli.command {
+        Commands::Sites { command } => Some(operator::Action::Sites(command)),
+        Commands::Backups { command } => Some(operator::Action::Backups(command)),
+        Commands::Ha { command } => Some(operator::Action::Ha(command)),
+        Commands::Migrations { command } => Some(operator::Action::Migrations(command)),
+        Commands::AuditVerify => Some(operator::Action::AuditVerify),
+        Commands::GaDrill { body } => Some(operator::Action::GaDrill { body }),
+        Commands::IaC {
+            command: IacCommands::Export { format },
+        } => Some(operator::Action::IacExport { format }),
+        command => {
+            return run_legacy(command, &cli.server, cli.json, env_token, output, client).await
+        }
+    };
+    operator::run(
+        action.unwrap(),
+        &cli.server,
+        env_token,
+        cli.tenant,
+        cli.idempotency_key,
+        cli.json,
+        &mut output,
+    )
+    .await
+}
+
+async fn run_legacy(
+    command: Commands,
+    server: &str,
+    json: bool,
+    env_token: Option<String>,
+    mut output: impl std::io::Write,
+    client: Client,
+) -> Result<(), CliError> {
+    match command {
         Commands::Health => {
-            let url = format!("{}/v1/health", cli.server);
+            let url = format!("{}/v1/health", server);
             let response = client.get(&url).send().await?;
             let status = response.status();
 
@@ -132,7 +207,7 @@ async fn run_cli(
             }
 
             let health: HealthResponse = response.json().await?;
-            if cli.json {
+            if json {
                 writeln!(output, "{}", serde_json::to_string(&health).unwrap()).unwrap();
             } else {
                 writeln!(output, "Status: {}", health.status).unwrap();
@@ -143,7 +218,7 @@ async fn run_cli(
         Commands::Capabilities => {
             let token = env_token.ok_or(CliError::MissingToken)?;
 
-            let url = format!("{}/v1/capabilities", cli.server);
+            let url = format!("{}/v1/capabilities", server);
             let response = client.get(&url).bearer_auth(token).send().await?;
 
             let status = response.status();
@@ -158,7 +233,7 @@ async fn run_cli(
             }
 
             let caps: CapabilitiesResponse = response.json().await?;
-            if cli.json {
+            if json {
                 writeln!(output, "{}", serde_json::to_string(&caps).unwrap()).unwrap();
             } else {
                 writeln!(output, "Capabilities:").unwrap();
@@ -222,7 +297,7 @@ async fn run_cli(
                     password: generated,
                 };
 
-                if cli.json {
+                if json {
                     writeln!(output, "{}", serde_json::to_string(&boot_output).unwrap()).unwrap();
                 } else {
                     writeln!(output, "Operator created successfully:").unwrap();
@@ -235,6 +310,11 @@ async fn run_cli(
                 }
             }
         },
+        _ => {
+            return Err(CliError::InvalidArguments(
+                "Unexpected operator command".into(),
+            ))
+        }
     }
 
     Ok(())
