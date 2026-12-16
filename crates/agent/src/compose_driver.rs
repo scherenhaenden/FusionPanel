@@ -64,15 +64,16 @@ fn definition(p: &ComposePayload) -> Value {
         let mounts: Vec<_> = svc.mounts.iter().map(|m| json!({
             "type": "volume", "source": m.source, "target": m.target, "read_only": m.read_only
         })).collect();
-        services.insert(
-            name.clone(),
-            json!({
-                "image": svc.image, "ports": ports, "volumes": mounts, "labels": owner,
-                "read_only": true, "cap_drop": ["ALL"],
-                "security_opt": ["no-new-privileges:true"], "user": "65534:65534",
-                "mem_limit": "256m", "cpus": 0.5, "pids_limit": 128
-            }),
-        );
+        let mut service = json!({
+            "image": svc.image, "ports": ports, "labels": owner,
+            "read_only": true, "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"], "user": "65534:65534",
+            "mem_limit": "256m", "cpus": 0.5, "pids_limit": 128
+        });
+        if !mounts.is_empty() {
+            service["volumes"] = json!(mounts);
+        }
+        services.insert(name.clone(), service);
     }
     let volumes: BTreeMap<_, _> = p
         .volume_names()
