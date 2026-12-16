@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["ws"] }
+futures-util = "0.3"
 chrono = "0.4"
 fusionpanel-control-store = { path = "../control-store" }
 fusionpanel-agent-protocol = { path = "../agent-protocol" }

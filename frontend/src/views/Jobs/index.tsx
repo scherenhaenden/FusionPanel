@@ -65,42 +65,54 @@ export const JobsView: React.FC = () => {
 
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stream: EventSource | undefined;
+    let streaming = false;
+    if (typeof EventSource !== 'undefined') {
+      stream = new EventSource(`/v1/realtime/jobs/${encodeURIComponent(selectedJobId)}`);
+      stream.onopen = () => { streaming = true; };
+      stream.onerror = () => { streaming = false; };
+      stream.addEventListener('job-log', (event) => {
+        if (!current) return;
+        try {
+          const incoming = JSON.parse((event as MessageEvent).data) as { logs: JobLogEntry[] };
+          setLogs((previous) => {
+            const entries = new Map(previous.map((log) => [log.sequence, log]));
+            for (const log of incoming.logs) entries.set(log.sequence, log);
+            return [...entries.values()].sort((a, b) => a.sequence - b.sequence);
+          });
+        } catch { streaming = false; }
+      });
+    }
     const poll = async () => {
       try {
-        const [job, jobLogs] = await Promise.all([
-          api.getJob(selectedJobId),
-          api.getJobLogs(selectedJobId),
-        ]);
+        const job = await api.getJob(selectedJobId);
         if (!current) return;
-        setSelectedJob(job);
-        setJobs((currentJobs) => {
-          const alreadyListed = currentJobs.some((currentJob) => currentJob.id === job.id);
-          return alreadyListed
-            ? currentJobs.map((currentJob) => (currentJob.id === job.id ? job : currentJob))
-            : [job, ...currentJobs];
-        });
-        setLogs(jobLogs);
-        setDetailsError(null);
-        if (activeStates.includes(job.state)) {
-          timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        if (!streaming || !activeStates.includes(job.state)) {
+          const jobLogs = await api.getJobLogs(selectedJobId);
+          if (!current) return;
+          setLogs(jobLogs);
         }
+        setSelectedJob(job);
+        setJobs((previous) => previous.some((item) => item.id === job.id)
+          ? previous.map((item) => item.id === job.id ? job : item) : [job, ...previous]);
+        setDetailsError(null);
+        if (activeStates.includes(job.state)) timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        else stream?.close();
       } catch (loadError) {
         if (current) {
           setDetailsError(messageFromError(loadError));
-          if (!selectedJob || activeStates.includes(selectedJob.state)) {
-            timer = setTimeout(() => void poll(), RETRY_INTERVAL_MS);
-          }
+          timer = setTimeout(() => void poll(), RETRY_INTERVAL_MS);
         }
       } finally {
         if (current) setDetailsLoading(false);
       }
     };
-
     setDetailsLoading(true);
     setDetailsError(null);
     void poll();
     return () => {
       current = false;
+      stream?.close();
       if (timer) clearTimeout(timer);
     };
   }, [selectedJobId, detailsRetry]);

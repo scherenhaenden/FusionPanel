@@ -29,6 +29,7 @@ mod net_db_ext;
 mod otel_ext;
 mod php_ext;
 mod telemetry;
+mod realtime;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
@@ -331,6 +332,7 @@ fn app(state: AppState) -> Router {
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(telemetry::routes())
+        .merge(realtime::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
