@@ -7,6 +7,23 @@ use std::process::Child;
 struct Fpm(Child);
 impl Drop for Fpm {
     fn drop(&mut self) {
+        // Let the master reap its workers before releasing the fixture directory.
+        if self.0.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", &self.0.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if self.0.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -134,7 +151,9 @@ fn real_fpm_pools_serve_distinct_tenants() {
         .arg(&config)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::from(
+            fs::File::create(root.join("fpm-stderr.log")).unwrap(),
+        ))
         .spawn()
         .unwrap();
     let mut fpm = Fpm(child);
