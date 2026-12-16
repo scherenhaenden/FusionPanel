@@ -22,8 +22,8 @@ mail="fp-s50-mail-$id"
 dns="fp-s50-dns-$id"
 net="fp-s50-net-$id"
 image="fp-s50-mail:$id"
-bind_image="ubuntu/bind9:9.18-22.04_beta"
-for name in "$mail" "$dns"; do
+signed="fp-s50-dnssec-$id"
+for name in "$mail" "$dns" "$signed"; do
     if docker container inspect "$name" >/dev/null 2>&1; then echo "Container name collision" >&2; exit 1; fi
 done
 if docker network inspect "$net" >/dev/null 2>&1 || docker image inspect "$image" >/dev/null 2>&1; then
@@ -33,7 +33,13 @@ scratch=$(mktemp -d "$RUNNER_TEMP/s50-dns-mail.XXXXXXXX")
 cleanup() {
     local rc=$?
     trap - EXIT
-    for name in "$mail" "$dns"; do
+    if test "$rc" -ne 0; then
+        echo "DNSSEC fixture diagnostics" >&2
+        docker logs --tail 35 "$signed" 2>&1 || true
+        echo "Mail service diagnostics" >&2
+        docker exec "$mail" sh -c 'tail -30 /tmp/opendkim-fixture.log 2>/dev/null || true; grep -Ei "warning|fatal|error|TLS|SSL" /var/log/mail.log | tail -8 || true' >&2 || true
+    fi
+    for name in "$mail" "$dns" "$signed"; do
         if test "$(docker container inspect --format '{{index .Config.Labels "fusionpanel.s50.fixture"}}' "$name" 2>/dev/null || true)" = "$id"; then
             docker container rm -f "$name" >/dev/null || rc=1
         fi
@@ -62,6 +68,7 @@ options {
 };
 controls {};
 zone "example.test" { type primary; file "/fixture/example.test.zone"; };
+zone "mail-e2e.local" { type primary; file "/fixture/mail-e2e.local.zone"; };
 CONF
 cat > "$scratch/dns/example.test.zone" <<'ZONE'
 $ORIGIN example.test.
@@ -71,16 +78,43 @@ $TTL 60
 ns IN A 192.0.2.53
 www IN A 192.0.2.10
 ZONE
+# Ephemeral DKIM key stays in the private scratch directory and mail container.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$scratch/dkim-private.pem" 2>/dev/null
+chmod 600 "$scratch/dkim-private.pem"
+python3 - "$scratch" <<'PYDNS'
+import base64
+from pathlib import Path
+import subprocess
+import sys
+scratch = Path(sys.argv[1])
+public = subprocess.run(["openssl", "pkey", "-in", str(scratch / "dkim-private.pem"),
+                         "-pubout", "-outform", "DER"], check=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE).stdout
+key = base64.b64encode(public).decode()
+chunks = ' '.join('"' + key[i:i+180] + '"' for i in range(0, len(key), 180))
+(scratch / "dns/mail-e2e.local.zone").write_text(
+    '$ORIGIN mail-e2e.local.\n$TTL 60\n'
+    '@ IN SOA ns.mail-e2e.local. hostmaster.mail-e2e.local. (2026010101 60 60 3600 60)\n'
+    '@ IN NS ns.mail-e2e.local.\nns IN A 192.0.2.53\n'
+    'default._domainkey IN TXT ("v=DKIM1; k=rsa; p=" ' + chunks + ')\n')
+PYDNS
 chmod 644 "$scratch/dns/"*
 docker network create --internal --label "$label" "$net" >/dev/null
-fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../sprint11" && pwd)
-docker build --label "$label" --tag "$image" --file "$fixture_dir/Dockerfile.mail" "$fixture_dir"
+fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+docker build --label "$label" --tag "$image" --file "$fixture_dir/sprint50/Dockerfile" "$fixture_dir"
 docker run -d --name "$mail" --label "$label" --network "$net" --memory 384m --memory-swap 384m \
-    --cpus 0.75 --pids-limit 256 "$image" >/dev/null
+    --cpus 0.75 --pids-limit 256 \
+    --mount "type=bind,src=$scratch/dkim-private.pem,dst=/run/fp-dkim-private.pem,readonly" \
+    --entrypoint /bin/sh "$image" /usr/local/bin/mail-dkim-entrypoint.sh >/dev/null
 docker run -d --name "$dns" --label "$label" --network "$net" --memory 192m --memory-swap 192m \
     --cpus 0.5 --pids-limit 128 \
     --mount "type=bind,src=$scratch/dns,dst=/fixture,readonly" \
-    --entrypoint /usr/sbin/named "$bind_image" -g -c /fixture/named.conf -u bind >/dev/null
+    --entrypoint /usr/sbin/named "$image" -g -c /fixture/named.conf -u bind >/dev/null
+docker create --name "$signed" --label "$label" --network "$net" --memory 192m --memory-swap 192m \
+    --cpus 0.5 --pids-limit 128 --entrypoint /bin/sh "$image" /tmp/dnssec.sh >/dev/null
+docker cp "$fixture_dir/sprint50/dnssec.sh" "$signed:/tmp/dnssec.sh"
+docker cp "$fixture_dir/sprint50/verify-dnssec.sh" "$signed:/tmp/verify-dnssec.sh"
+docker start "$signed" >/dev/null
 ready=0
 for _ in $(seq 1 60); do
     if docker exec "$mail" postfix status >/dev/null 2>&1 && docker exec "$mail" doveadm status 2>/dev/null >/dev/null; then
@@ -93,6 +127,15 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 test "$ready" = 1 || { echo "BLOCKED: mail services did not start" >&2; exit 1; }
+ready=0
+for _ in $(seq 1 15); do
+    if docker exec "$mail" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8891), 1).close()' >/dev/null 2>&1; then
+        ready=1; break
+    fi
+    sleep 1
+done
+test "$ready" = 1 || { echo "OpenDKIM did not start" >&2; exit 1; }
+docker exec "$signed" sh /tmp/verify-dnssec.sh
 docker exec "$mail" postconf mail_version
 docker exec "$mail" dovecot --version
 docker exec "$dns" /usr/sbin/named -v

@@ -1,4 +1,4 @@
-name: Sprint 50 DNS and mailbox restore
+name: Sprint 50 DNSSEC, DKIM and mailbox restore
 on:
   pull_request:
     branches: [sprint-50]
@@ -16,7 +16,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.head_ref == 'test/s50-dns-mail-restore')
+       (github.head_ref == 'test/s50-dns-mail-restore' || github.head_ref == 'test/s50-dnssec-dkim-crypto'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -24,5 +24,5 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run isolated BIND and Postfix/Dovecot restore
+      - name: Run isolated DNSSEC, DKIM and Postfix/Dovecot restore
         run: timeout 20m bash tests/e2e/network-services/fixtures/sprint50/run.sh
