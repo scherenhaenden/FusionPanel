@@ -12,8 +12,8 @@ use axum::{
     Json, Router,
 };
 use fusionpanel_control_store::{
-    ControlResourceBackend, OwnershipMode, PgControlError, PostgresControlStore, ResourceRecord,
-    StoreError,
+    ControlResourceBackend, LeaderHealth, LeaderLease, OwnershipMode, PgControlError,
+    PostgresControlStore, ResourceRecord, StoreError,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -50,6 +50,27 @@ impl PostgresResources {
         let store = PostgresControlStore::connect_with_ca(&dsn, source, &ca)
             .map_err(|_| "cannot connect to PostgreSQL resource backend with verified TLS")?;
         Ok(Some(Self(Arc::new(Mutex::new(store)))))
+    }
+
+    /// Each replica competes for the same source-scoped maintenance lease.
+    pub(super) fn spawn_maintenance(&self) {
+        let pg = self.clone();
+        let owner = Uuid::new_v4();
+        tokio::spawn(async move {
+            let mut lease: Option<LeaderLease> = None;
+            loop {
+                let previous = lease.take();
+                match pg
+                    .clone()
+                    .run(move |store| store.maintenance_tick(owner, previous))
+                    .await
+                {
+                    Ok(next) => lease = next,
+                    Err(_) => eprintln!("PostgreSQL maintenance lease unavailable"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        });
     }
 
     async fn run<T: Send + 'static>(
@@ -92,8 +113,23 @@ fn pg_error(error: PgControlError) -> ErrorResponse {
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/control/leader", get(leader))
         .route("/v1/control/resources", get(list).post(create))
         .route("/v1/control/resources/{id}", get(read).put(update))
+}
+
+async fn leader(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    pg: Option<Extension<PostgresResources>>,
+) -> Result<Json<Option<LeaderHealth>>, ErrorResponse> {
+    if !node_jobs::authorized_admin(&state, &headers) {
+        return Err(node_jobs::unauthorized());
+    }
+    let Some(Extension(pg)) = pg else {
+        return Err(node_jobs::bad_request());
+    };
+    Ok(Json(pg.run(|store| store.leader_health()).await?))
 }
 
 async fn tenant(state: &AppState, headers: &HeaderMap) -> Result<Uuid, ErrorResponse> {

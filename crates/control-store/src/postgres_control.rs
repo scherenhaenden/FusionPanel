@@ -76,6 +76,15 @@ pub struct LeaderLease {
     pub fencing_token: i64,
 }
 
+/// Last successful fenced maintenance pass for an active resource source.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeaderHealth {
+    pub owner: Uuid,
+    pub fencing_token: i64,
+    pub resource_count: i64,
+    pub checked_at: String,
+}
+
 impl PostgresControlStore {
     /// Require TLS with public WebPKI certificate verification.
     pub fn connect(dsn: &str, source: Uuid) -> Result<Self> {
@@ -125,6 +134,10 @@ impl PostgresControlStore {
             CREATE TABLE IF NOT EXISTS fp_leader_leases (
                 name TEXT PRIMARY KEY, owner UUID NOT NULL, token BIGINT NOT NULL CHECK (token > 0),
                 expires_at TIMESTAMPTZ NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS fp_leader_health (
+                source_id UUID PRIMARY KEY, owner UUID NOT NULL, token BIGINT NOT NULL,
+                resource_count BIGINT NOT NULL, checked_at TIMESTAMPTZ NOT NULL
             );
         ")?;
         Ok(Self { client, source })
@@ -190,6 +203,62 @@ impl PostgresControlStore {
         )?;
         tx.commit()?;
         Ok(next as u64)
+    }
+
+    /// Renew or acquire the source's maintenance lease and perform a fenced resource inventory.
+    pub fn maintenance_tick(
+        &mut self,
+        owner: Uuid,
+        previous: Option<LeaderLease>,
+    ) -> Result<Option<LeaderLease>> {
+        let name = format!("resource-maintenance:{}", self.source);
+        let ttl = Duration::from_secs(6);
+        let lease = match previous {
+            Some(lease) if lease.name == name && lease.owner == owner => {
+                if self.renew_leader(&lease, ttl)? {
+                    Some(lease)
+                } else {
+                    self.acquire_leader(&name, owner, ttl)?
+                }
+            }
+            _ => self.acquire_leader(&name, owner, ttl)?,
+        };
+        if let Some(ref lease) = lease {
+            let source = self.source;
+            self.with_leader(lease, |tx| {
+                Self::active(tx, source)?;
+                let count: i64 = tx.query_one(
+                    "SELECT count(*) FROM fp_control_resources WHERE source_id=$1", &[&source]
+                )?.get(0);
+                tx.execute(
+                    "INSERT INTO fp_leader_health(source_id,owner,token,resource_count,checked_at)
+                     VALUES($1,$2,$3,$4,clock_timestamp())
+                     ON CONFLICT(source_id) DO UPDATE SET owner=EXCLUDED.owner, token=EXCLUDED.token,
+                     resource_count=EXCLUDED.resource_count, checked_at=EXCLUDED.checked_at",
+                    &[&source, &lease.owner, &lease.fencing_token, &count],
+                )?;
+                Ok(())
+            })?;
+        }
+        Ok(lease)
+    }
+
+    /// Return a health record only while its matching lease is current.
+    pub fn leader_health(&mut self) -> Result<Option<LeaderHealth>> {
+        let name = format!("resource-maintenance:{}", self.source);
+        let row = self.client.query_opt(
+            "SELECT h.owner,h.token,h.resource_count,h.checked_at::text
+             FROM fp_leader_health h JOIN fp_leader_leases l
+             ON l.name=$2 AND l.owner=h.owner AND l.token=h.token
+             WHERE h.source_id=$1 AND l.expires_at>clock_timestamp()",
+            &[&self.source, &name],
+        )?;
+        Ok(row.map(|r| LeaderHealth {
+            owner: r.get(0),
+            fencing_token: r.get(1),
+            resource_count: r.get(2),
+            checked_at: r.get(3),
+        }))
     }
 
     /// Acquire an expired lease. Each new acquisition advances the fencing token.

@@ -143,8 +143,8 @@ pub use php_ext::{
     SUPPORTED_PM_MODES,
 };
 pub use postgres_control::{
-    ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore, ReplicationProgress,
-    SqliteReplication,
+    ControlResourceBackend, LeaderHealth, LeaderLease, PgControlError, PostgresControlStore,
+    ReplicationProgress, SqliteReplication,
 };
 pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,

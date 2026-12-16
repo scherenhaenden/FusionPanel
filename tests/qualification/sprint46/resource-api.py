@@ -157,8 +157,20 @@ def main():
             pg_env = dict(base_env, FUSIONPANEL_POSTGRES_DSN=dsn,
                           FUSIONPANEL_POSTGRES_SOURCE_ID=source,
                           FUSIONPANEL_POSTGRES_CA_DER=str(root/"ca.der"))
+            def wait_leader(port, previous=None):
+                deadline = time.monotonic() + 25
+                while time.monotonic() < deadline:
+                    status, health = request(port, "/v1/control/leader")
+                    if status == 200 and health and (previous is None or
+                            health["fencing_token"] > previous["fencing_token"]):
+                        return health
+                    time.sleep(0.5)
+                raise AssertionError("leader election timed out")
+
             primary, first = start(pg_env)
+            old_leader = wait_leader(first)
             _, second = start(pg_env)
+            assert wait_leader(second)["owner"] == old_leader["owner"]
             resource = str(uuid.uuid4())
             body = {"id": resource, "ownership_mode": "PlatformManaged", "desired_state": {"value": 1}}
             assert request(first, "/v1/control/resources", body)[0] == 200
@@ -169,6 +181,9 @@ def main():
             assert status == 200 and update["revision"] == 2
             assert request(first, path, {"expected_revision": 1, "desired_state": {"value": 3}})[0] == 409
             stop(primary)
+            new_leader = wait_leader(second, old_leader)
+            assert new_leader["owner"] != old_leader["owner"]
+            assert new_leader["resource_count"] >= 3
             assert request(second, path)[1]["revision"] == 2
             status, update = request(second, path, {"expected_revision": 2, "desired_state": {"value": 4}})
             assert status == 200 and update["revision"] == 3
@@ -176,7 +191,7 @@ def main():
             assert request(restarted, path)[1]["desired_state"]["value"] == 4
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT COUNT(*) FROM resources WHERE resource_id=?", (resource,)).fetchone()[0] == 0
-            print("PASS real PostgreSQL resource cutover, two API replicas, tenant isolation, CAS and restart")
+            print("PASS real PostgreSQL resource cutover, two API replicas, tenant isolation, CAS, restart and fenced leader promotion")
         finally:
             for proc in processes:
                 stop(proc)
