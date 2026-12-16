@@ -1,0 +1,50 @@
+name: Sprint 43 isolated host acceptance
+
+on:
+  push:
+    branches:
+      - test/s43-host-acceptance
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sprint43-host-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/test/s43-host-acceptance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: ${{ runner.temp }}/fp-s43-cargo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check disposable runner capacity and prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h "$RUNNER_TEMP"
+          free -h
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          test "$available" -ge 12582912
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends docker-ce-rootless-extras uidmap slirp4netns
+          command -v dockerd-rootless.sh
+          docker version
+          docker compose version
+          rustc --version
+      - name: Compile acceptance harness
+        run: timeout 35m cargo build --manifest-path tests/qualification/sprint43/Cargo.toml
+      - name: Exercise real isolated drivers
+        env:
+          FP_BIN: ${{ runner.temp }}/fp-s43-cargo/debug/sprint43-acceptance
+        run: timeout 30m bash tests/qualification/sprint43/run.sh
+      - name: Remove harness build artifacts
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/fp-s43-cargo"
