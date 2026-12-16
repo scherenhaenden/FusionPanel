@@ -1,0 +1,28 @@
+name: Sprint 48 rootless K3s feasibility
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-48]
+    paths:
+      - 'tests/e2e/sprint48-rootless/**'
+      - '.github/workflows/s48-rootless-probe.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s48-rootless-probe-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'test/s48-podman-rootless-probe')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Probe rootless Podman and K3s
+        run: bash tests/e2e/sprint48-rootless/probe.sh
