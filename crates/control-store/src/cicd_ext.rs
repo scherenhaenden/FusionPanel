@@ -1428,7 +1428,7 @@ mod webhook_build_tests {
 
     #[test]
     fn webhook_build_completion_is_atomic_and_idempotent() {
-        let store = ControlStore::new_in_memory().unwrap();
+        let mut store = ControlStore::new_in_memory().unwrap();
         let tenant = Uuid::new_v4();
         let target = store.create_cicd_git_target(tenant, &NewCicdGitTargetSpec {
             project_id: None, name: "fixture".into(), repo_url: "https://example.test/repo.git".into(),
