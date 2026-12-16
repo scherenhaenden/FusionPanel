@@ -45,7 +45,7 @@ print(f'trust-anchors {{ "test." static-key 257 3 13 "{key}"; }};')
 PY
 cat > named.conf <<'CONF'
 options {
-    directory "/tmp/fp-dnssec";
+    directory "/tmp";
     pid-file "/tmp/fp-dnssec-named.pid";
     session-keyfile "/tmp/fp-dnssec-session.key";
     managed-keys-directory "/tmp";
@@ -55,7 +55,7 @@ options {
     dnssec-validation no;
 };
 controls {};
-zone "test" { type primary; file "parent.signed"; };
-zone "example.test" { type primary; file "child.signed"; };
+zone "test" { type primary; file "/tmp/fp-dnssec/parent.signed"; };
+zone "example.test" { type primary; file "/tmp/fp-dnssec/child.signed"; };
 CONF
 exec /usr/sbin/named -g -c "$base/named.conf" -u bind
