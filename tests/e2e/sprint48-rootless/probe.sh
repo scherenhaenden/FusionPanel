@@ -46,7 +46,7 @@ import re, sys
 from pathlib import Path
 text = Path(sys.argv[1]).read_text(errors="replace")[:2000]
 text = re.sub(r"https?://[^\s]+", "<url>", text)
-text = re.sub(r"/[^\s'"\\]+", "<path>", text)
+text = re.sub(r"/\S+", "<path>", text)
 for line in text.splitlines()[:3]:
     print("Podman diagnostic:", "".join(c for c in line if c.isprintable())[:300])
 PYDIAG
