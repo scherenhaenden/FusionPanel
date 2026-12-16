@@ -247,6 +247,7 @@ impl ApiClient {
         job_id: &str,
         stream: &str,
         text: &str,
+        claim_epoch: Option<u64>,
     ) -> Result<(), WorkerError> {
         if !is_uuid(job_id) {
             return Err(WorkerError::InvalidResponse);
@@ -261,6 +262,7 @@ impl ApiClient {
                     node_id: &node.node_id,
                     stream,
                     text,
+                    claim_epoch,
                 },
             )
             .await?;
@@ -272,6 +274,7 @@ impl ApiClient {
         node: &NodeCredentials,
         job_id: &str,
         outcome: &OperationOutcome,
+        claim_epoch: Option<u64>,
     ) -> Result<(), WorkerError> {
         if !is_uuid(job_id) {
             return Err(WorkerError::InvalidResponse);
@@ -284,6 +287,7 @@ impl ApiClient {
                 &node.token,
                 &CompleteRequest {
                     node_id: &node.node_id,
+                    claim_epoch,
                     state: if outcome.succeeded {
                         "succeeded"
                     } else {
@@ -357,6 +361,8 @@ struct ClaimResponse {
 struct ClaimedJob {
     id: String,
     payload: Value,
+    #[serde(default)]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -364,12 +370,16 @@ struct AppendLogRequest<'a> {
     node_id: &'a str,
     stream: &'a str,
     text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct CompleteRequest<'a> {
     node_id: &'a str,
     state: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_epoch: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_text: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1220,17 +1230,22 @@ impl AgentWorker {
         if !log_text.is_empty() {
             if let Err(error) = self
                 .api
-                .append_log(node, &job.id, "system", &log_text)
+                .append_log(node, &job.id, "system", &log_text, job.claim_epoch)
                 .await
             {
                 // A claimed job whose output cannot be persisted must never be reported as
                 // successful. The reconciliation API remains available if completion also fails.
                 let failed = OperationOutcome::failure("Failed to persist operation output");
-                let _ = self.api.complete(node, &job.id, &failed).await;
+                let _ = self
+                    .api
+                    .complete(node, &job.id, &failed, job.claim_epoch)
+                    .await;
                 return Err(error);
             }
         }
-        self.api.complete(node, &job.id, &outcome).await
+        self.api
+            .complete(node, &job.id, &outcome, job.claim_epoch)
+            .await
     }
 
     pub async fn run(&mut self) -> Result<(), WorkerError> {
@@ -2200,6 +2215,7 @@ mod tests {
         let complete = serde_json::to_value(&CompleteRequest {
             node_id,
             state: "succeeded",
+            claim_epoch: Some(1),
             error_text: None,
             result: Some(&result_val),
         })

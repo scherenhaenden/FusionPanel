@@ -77,6 +77,8 @@ struct AppendLogRequest {
     node_id: String,
     stream: String,
     text: String,
+    #[serde(default)]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -573,7 +575,13 @@ async fn append_job_log(
         .jobs_store
         .lock()
         .await
-        .append_log(&id, &node_id.to_string(), &request.stream, &text)
+        .append_log_fenced(
+            &id,
+            &node_id.to_string(),
+            request.claim_epoch,
+            &request.stream,
+            &text,
+        )
         .map_err(map_job_error)?;
     Ok(StatusCode::CREATED)
 }
@@ -858,7 +866,9 @@ mod tests {
             control_store: Arc::new(Mutex::new(
                 fusionpanel_control_store::ControlStore::new_in_memory().unwrap(),
             )),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),

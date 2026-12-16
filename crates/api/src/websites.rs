@@ -1531,7 +1531,7 @@ mod tests {
             identity_store: identity_store.clone(),
             control_store: std::sync::Arc::new(tokio::sync::Mutex::new(control_store)),
             jobs_store: std::sync::Arc::new(tokio::sync::Mutex::new(
-                fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
             )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),

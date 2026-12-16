@@ -34,7 +34,7 @@ async fn serve_fixture() {
         )),
         control_store: Arc::new(tokio::sync::Mutex::new(store)),
         jobs_store: Arc::new(tokio::sync::Mutex::new(
-            fusionpanel_jobs::JobStore::new(&db).unwrap(),
+            crate::jobs_backend::ApiJobs::new(&db).unwrap(),
         )),
         metrics_store: crate::metrics::shared_store(),
         alerts_store: crate::alerts::test_store(),

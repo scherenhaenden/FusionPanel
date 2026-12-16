@@ -559,10 +559,10 @@ fn map_store_error(err: StoreError) -> ErrorResponse {
 mod tests {
     use super::*;
     use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use http_body_util::BodyExt;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use serde_json::Value;
