@@ -251,6 +251,36 @@ pub fn apply_php_pool(
         .fpm_binary
         .to_str()
         .ok_or("invalid PHP binary path")?;
+    let exec_start = runner.run(
+        Path::new("/usr/bin/systemctl"),
+        &[
+            "show",
+            "--property=ExecStart",
+            "--value",
+            &target.fpm_service,
+        ],
+    )?;
+    let exec_start =
+        std::str::from_utf8(&exec_start).map_err(|_| "invalid service configuration")?;
+    let argv = exec_start
+        .split_once("argv[]=")
+        .ok_or("cannot verify PHP service command")?
+        .1
+        .split(" ;")
+        .next()
+        .ok_or("invalid PHP service command")?;
+    let words: Vec<_> = argv.split_whitespace().collect();
+    let config_matches = words
+        .windows(2)
+        .any(|w| matches!(w[0], "-y" | "--fpm-config") && w[1] == fpm_config)
+        || words
+            .iter()
+            .any(|w| w.strip_prefix("--fpm-config=") == Some(fpm_config));
+    if words.first().copied() != Some(binary) || !config_matches {
+        return Err(
+            "PHP service does not explicitly use the validated binary and configuration".into(),
+        );
+    }
     trusted_path(
         target
             .nginx_include
