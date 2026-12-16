@@ -44,7 +44,7 @@ jobs:
           name="fp-s49-oci-$OWNER"
           docker run -d --name "$name" --label "fp.s49.oci=$OWNER" \
             --memory=256m --cpus=1 --security-opt=no-new-privileges \
-            -p 127.0.0.1::5000 registry:2.8.3 >/dev/null
+            -p 127.0.0.1::5000 registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
           port=$(docker port "$name" 5000/tcp | awk -F: '{print $NF}')
           [[ "$port" =~ ^[0-9]+$ ]]
           export FP_S49_OCI_REGISTRY_PORT="$port"

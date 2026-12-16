@@ -112,11 +112,23 @@ wrong = manifest("wrong", "application/octet-stream", catalog, config)
 with tempfile.TemporaryDirectory(prefix="fp-s49-oci-") as directory:
     root = Path(directory)
     cert, key = root / "cert.pem", root / "key.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-addext", "basicConstraints=critical,CA:TRUE",
-                    "-keyout", str(key), "-out", str(cert)], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ca, ca_key, csr = root / "ca.pem", root / "ca-key.pem", root / "request.pem"
+    extensions = root / "extensions.cnf"
+    extensions.write_text("basicConstraints=critical,CA:FALSE\n"
+                          "keyUsage=critical,digitalSignature,keyEncipherment\n"
+                          "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+
+    def openssl(*args):
+        subprocess.run(["openssl", *map(str, args)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=Fixture CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-keyout", ca_key, "-out", ca)
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+            "-keyout", key, "-out", csr)
+    openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key,
+            "-CAcreateserial", "-days", "1", "-extfile", extensions, "-out", cert)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
@@ -125,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix="fp-s49-oci-") as directory:
     thread.start()
     try:
         env = dict(os.environ, FP_S49_OCI_TLS_ORIGIN=f"https://127.0.0.1:{server.server_port}",
-                   FP_S49_OCI_CA=str(cert), FP_S49_OCI_VALID=valid, FP_S49_OCI_WRONG_TYPE=wrong)
+                   FP_S49_OCI_CA=str(ca), FP_S49_OCI_VALID=valid, FP_S49_OCI_WRONG_TYPE=wrong)
         subprocess.run(["cargo", "test", "--locked", "-p", "fusionpanel-plugin-runtime", "--lib",
                         "loopback_tests::hosted_oci_registry_catalog", "--", "--ignored", "--exact",
                         "--test-threads=1"], env=env, check=True, timeout=180)
