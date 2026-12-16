@@ -1,0 +1,54 @@
+name: Sprint 43 Compose lifecycle
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s43-compose-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    if: github.event.pull_request.head.ref == 'feat/s43-compose-smoke' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TARGET_DIR: /tmp/fp-s43-compose-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Confirm hosted runner and space
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          root=$(docker info --format '{{.DockerRootDir}}')
+          df -h "$root"
+          docker system df
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          docker compose version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build only the Compose harness
+        run: timeout 35m cargo build --manifest-path tests/qualification/sprint43/Cargo.toml --bin sprint43-compose
+      - name: Run isolated Compose lifecycle
+        env:
+          FP_S43_BINARY: /tmp/fp-s43-compose-${{ github.run_id }}/debug/sprint43-compose
+        run: timeout 10m node tests/qualification/sprint43/compose-fixture/run.mjs
+      - name: Remove scoped build artifacts
+        if: always()
+        run: |
+          if [ "$CARGO_TARGET_DIR" = "/tmp/fp-s43-compose-$GITHUB_RUN_ID" ]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
+          df -h / /tmp
+          docker system df
