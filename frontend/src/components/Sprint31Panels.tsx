@@ -34,6 +34,7 @@ function extractErr(err: unknown, fallback: string): string {
 export const Sprint31CicdPanels: React.FC = () => {
   const [targets, setTargets] = useState<CicdGitTargetRecord[]>([]);
   const [streamBuildId, setStreamBuildId] = useState<string | null>(null);
+  const [streamJobId, setStreamJobId] = useState<string | null>(null);
   const [builds, setBuilds] = useState<CicdBuildRecord[]>([]);
   const [previews, setPreviews] = useState<CicdPreviewRecord[]>([]);
   const [windows, setWindows] = useState<CicdDeployWindowRecord[]>([]);
@@ -155,6 +156,13 @@ export const Sprint31CicdPanels: React.FC = () => {
         commit_sha: commitSha.trim(),
         fail_phase: failPhase.trim() || undefined,
       });
+      if ('job_id' in build) {
+        setStreamBuildId(null);
+        setStreamJobId(build.job_id);
+        setCommitSha('');
+        setNotice(`Host build queued as job ${build.job_id}.`);
+        return;
+      }
       setBuilds((prev) => [build, ...prev]);
       if (build.status === 'succeeded') {
         setPreviewBuildId(build.id);
@@ -490,6 +498,15 @@ export const Sprint31CicdPanels: React.FC = () => {
           </button>
         </form>
 
+        {streamJobId && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs">Build job {streamJobId}</span>
+              <button type="button" className="underline" onClick={() => setStreamJobId(null)}>Close live logs</button>
+            </div>
+            <BuildLogStream jobId={streamJobId} onDone={() => { void loadAll(); }} />
+          </div>
+        )}
         <div className="space-y-2">
           {builds.map((b) => (
             <div key={b.id} className="p-3 rounded bg-slate-950 border border-slate-800 text-xs space-y-1.5">

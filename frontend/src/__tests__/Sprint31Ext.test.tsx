@@ -231,4 +231,30 @@ describe('Sprint 31 Panels (Git CI/CD, Previews, Two-Person Approvals & OIDC)', 
 
     await waitFor(() => expect(screen.getByText(/Verified Artifact: bundle.tar.gz/)).toBeInTheDocument());
   });
+
+it('opens the host build job stream when the trigger returns an accepted job', async () => {
+  mockedApi.triggerCicdBuild.mockResolvedValue({
+    job_id: 'job-host-1', request_id: 'request-1', execution_mode: 'host',
+  });
+  const original = global.EventSource;
+  const close = jest.fn();
+  const urls: string[] = [];
+  global.EventSource = class {
+    constructor(url: string) { urls.push(url); }
+    addEventListener = jest.fn();
+    close = close;
+  } as unknown as typeof EventSource;
+  try {
+    render(<Sprint31CicdPanels />);
+    await waitFor(() => expect(screen.getByLabelText('Build Target')).toHaveTextContent('web-app'));
+    fireEvent.change(screen.getByLabelText('Build Target'), { target: { value: 'tgt-1' } });
+    fireEvent.change(screen.getByLabelText('Build Commit SHA'), { target: { value: 'a'.repeat(40) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger Build' }));
+    await screen.findByText('Build job job-host-1');
+    await waitFor(() => expect(urls).toContain('/v1/realtime/build-jobs/job-host-1'));
+    expect(screen.getByText('Host build queued as job job-host-1.')).toBeInTheDocument();
+  } finally {
+    global.EventSource = original;
+  }
+});
 });

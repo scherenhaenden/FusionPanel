@@ -2673,12 +2673,14 @@ export const api = {
       language?: CicdBuildLanguage;
       fail_phase?: string;
     },
-  ): Promise<CicdBuildRecord> => {
-    const response = await apiClient.post<{ build: CicdBuildRecord }>(
+  ): Promise<CicdBuildRecord | { job_id: string; request_id: string; execution_mode: 'host' }> => {
+    const response = await apiClient.post<{ build: CicdBuildRecord } | {
+      job_id: string; request_id: string; execution_mode: 'host';
+    }>(
       `/v1/cicd/targets/${encodeURIComponent(targetId)}/builds`,
       payload,
     );
-    return response.data.build;
+    return 'build' in response.data ? response.data.build : response.data;
   },
 
   listCicdPreviews: async (): Promise<CicdPreviewRecord[]> => {
