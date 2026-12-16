@@ -120,11 +120,20 @@ fn real_fpm_pools_serve_distinct_tenants() {
         (Uuid::from_u128(2), "tenant-b"),
     ] {
         let socket = root.join(format!("{label}.sock"));
+        let site_root = root.join(label);
+        fs::create_dir(&site_root).unwrap();
+        fs::write(site_root.join("private.txt"), format!("{label}-private")).unwrap();
+        let other = if label == "tenant-a" {
+            "tenant-b"
+        } else {
+            "tenant-a"
+        };
         let target = PhpPoolTarget {
             site_id: id,
             user: user.clone(),
             uid: 1,
             nginx_user: user.clone(),
+            site_root: site_root.clone(),
             pool_directory: root.clone(),
             nginx_include: root.join(format!("{label}.nginx")),
             fpm_binary: binary.clone(),
@@ -134,8 +143,16 @@ fn real_fpm_pools_serve_distinct_tenants() {
         let (pool, nginx) = render_php_pool(&target, socket.to_str().unwrap());
         assert!(nginx.contains(&format!("fastcgi_pass unix:{};", socket.display())));
         contents.push_str(&pool);
-        let script = root.join(format!("{label}.php"));
-        fs::write(&script, format!("<?php echo '{label}';")).unwrap();
+        std::os::unix::fs::symlink(
+            root.join(other).join("private.txt"),
+            site_root.join("cross-link"),
+        )
+        .unwrap();
+        let script = site_root.join("index.php");
+        let body = format!(
+            "<?php $own = file_get_contents(__DIR__ . '/private.txt'); $cross = @file_get_contents(__DIR__ . '/../{other}/private.txt'); $link = @file_get_contents(__DIR__ . '/cross-link'); $widen = @ini_set('open_basedir', '/'); echo $own . ':' . ($cross === false ? 'blocked' : 'leaked') . ':' . ($link === false ? 'blocked' : 'leaked') . ':' . ($widen === false ? 'locked' : 'widened');"
+        );
+        fs::write(&script, body).unwrap();
         sockets.push(socket);
         scripts.push(script);
     }
@@ -167,7 +184,12 @@ fn real_fpm_pools_serve_distinct_tenants() {
         assert!(Instant::now() < deadline, "PHP-FPM startup timed out");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(request(&sockets[0], &scripts[0]).ends_with("tenant-a"));
-    assert!(request(&sockets[1], &scripts[1]).ends_with("tenant-b"));
+    // The test runner can read both files. PHP must reject the other site.
+    assert_eq!(
+        fs::read(root.join("tenant-b/private.txt")).unwrap(),
+        b"tenant-b-private"
+    );
+    assert!(request(&sockets[0], &scripts[0]).ends_with("tenant-a-private:blocked:blocked:locked"));
+    assert!(request(&sockets[1], &scripts[1]).ends_with("tenant-b-private:blocked:blocked:locked"));
     drop(fpm);
 }

@@ -1,0 +1,84 @@
+name: Sprint 42 PHP runtime confinement
+
+on:
+  pull_request:
+    branches: [sprint-42]
+    paths:
+      - 'crates/agent/src/host_services.rs'
+      - 'crates/agent/src/php_wp_host.rs'
+      - 'crates/agent/src/php_wp_host/**'
+      - '.github/workflows/s42-php-confinement.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s42-php-confinement-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  php-confinement:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s42-php-isolation')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: /tmp/s42-php-confinement-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp "$RUNNER_TEMP"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          test "$available" -ge 10485760
+          echo 'Current UID map:'
+          cat /proc/self/uid_map
+          grep '^CapEff:' /proc/self/status
+      - name: Extract PHP-FPM without installation
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/s42-php-confinement-package"
+          cd "$RUNNER_TEMP/s42-php-confinement-package"
+          packages=(php8.3-fpm)
+          for package in libapparmor1 libargon2-1 libsodium23 libxml2 libpcre2-8-0; do
+            if apt-cache show "$package" >/dev/null 2>&1; then packages+=("$package"); fi
+          done
+          apt-get download "${packages[@]}"
+          mkdir extracted
+          for package in ./*.deb; do dpkg-deb -x "$package" extracted; done
+          libs=$(find "$PWD/extracted" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)
+          fpm="$PWD/extracted/usr/sbin/php-fpm8.3"
+          test -x "$fpm"
+          missing=$(LD_LIBRARY_PATH="$libs" ldd "$fpm" 2>&1 | grep 'not found' || true)
+          if test -n "$missing"; then echo "$missing"; exit 1; fi
+          LD_LIBRARY_PATH="$libs" "$fpm" -n -v
+          echo "FP_TEST_FPM=$fpm" >> "$GITHUB_ENV"
+          echo "FP_TEST_FPM_LIBS=$libs" >> "$GITHUB_ENV"
+          echo "FP_TEST_USER=$(id -un)" >> "$GITHUB_ENV"
+      - name: Verify PHP inventory boundaries
+        run: |
+          set -euo pipefail
+          timeout 24m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib \
+            host_services::tests::rejects_shared_php_inventory \
+            -- --exact --test-threads=1
+      - name: Exercise cross-site file denial in real PHP-FPM
+        run: |
+          set -euo pipefail
+          timeout 24m cargo test --locked --manifest-path crates/agent/Cargo.toml --lib \
+            php_wp_host::live_tests::real_fpm_pools_serve_distinct_tenants \
+            -- --ignored --exact --test-threads=1 2>&1 | tee "$RUNNER_TEMP/s42-php-confinement-result"
+          grep -F 'real_fpm_pools_serve_distinct_tenants ... ok' "$RUNNER_TEMP/s42-php-confinement-result"
+      - name: Remove task-owned artifacts
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/s42-php-confinement-package" "$CARGO_TARGET_DIR" "$RUNNER_TEMP/s42-php-confinement-result"
+          df -h "$RUNNER_TEMP"
