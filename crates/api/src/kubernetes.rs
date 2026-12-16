@@ -90,13 +90,17 @@ fn kubectl_binary() -> Result<PathBuf, String> {
         if fixture_uid(&path).is_none() {
             return Err("invalid hosted fixture".into());
         }
-        protected(&path)?;
+        protected_with_limit(&path, 256 * 1024 * 1024)?;
         return Ok(path);
     }
     Ok(PathBuf::from("/usr/bin/kubectl"))
 }
 
 fn protected(path: &FsPath) -> Result<(), String> {
+    protected_with_limit(path, 1024 * 1024)
+}
+
+fn protected_with_limit(path: &FsPath, max_bytes: u64) -> Result<(), String> {
     #[cfg(feature = "s48-user-acceptance")]
     let fixture_owner = fixture_uid(path);
     #[cfg(not(feature = "s48-user-acceptance"))]
@@ -111,7 +115,7 @@ fn protected(path: &FsPath) -> Result<(), String> {
         }
     }
     let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    if !m.is_file() || m.mode() & 0o007 != 0 || m.len() > 1024 * 1024 {
+    if !m.is_file() || m.mode() & 0o007 != 0 || m.len() > max_bytes {
         return Err("invalid protected file".into());
     }
     Ok(())
