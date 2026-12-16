@@ -62,6 +62,12 @@ cleanup() {
       if grep -q 'error while loading shared libraries' "$log_file"; then echo "Diagnostic: missing shared library"; fi
       if grep -q 'No such file or directory' "$log_file"; then echo "Diagnostic: missing file"; fi
       if grep -q 'Agent stopped:' "$log_file"; then echo "Diagnostic: agent worker stopped"; fi
+      if grep -q 'Agent authentication was rejected' "$log_file"; then echo "Diagnostic: agent authentication rejected"; fi
+      if grep -q 'Agent configuration is invalid' "$log_file"; then echo "Diagnostic: agent configuration invalid"; fi
+      if grep -q 'API returned an invalid response' "$log_file"; then echo "Diagnostic: invalid API response"; fi
+      if grep -q 'API transport failed' "$log_file"; then echo "Diagnostic: API transport failed"; fi
+      if grep -q 'API returned HTTP status 4' "$log_file"; then echo "Diagnostic: API client error"; fi
+      if grep -q 'API returned HTTP status 5' "$log_file"; then echo "Diagnostic: API server error"; fi
       if grep -q 'Timed out waiting for API' "$log_file"; then echo "Diagnostic: API readiness timeout"; fi
     fi
   fi
