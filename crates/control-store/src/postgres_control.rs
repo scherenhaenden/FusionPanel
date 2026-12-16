@@ -608,7 +608,7 @@ impl SqliteReplication {
         pg.execute("UPDATE fp_replica_state SET resource_active=TRUE WHERE source_id=$1 AND sequence >= $2", &[&self.source_id, &fence])?;
         pg.commit()?;
         source.commit()?;
-        return Ok(());
+        Ok(())
     }
 }
 fn cell<'a>(table: &TableSpec, data: &'a Value, name: &str) -> Result<&'a Value> {
