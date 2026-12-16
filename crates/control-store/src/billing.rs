@@ -144,19 +144,9 @@ fn valid_key(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
-fn invoice_row(
-    row: &rusqlite::Row<'_>,
-) -> rusqlite::Result<(
-    String,
-    String,
-    i64,
-    i64,
-    String,
-    i64,
-    String,
-    String,
-    Option<i64>,
-)> {
+type InvoiceRow = (String, String, i64, i64, String, i64, String, String, Option<i64>);
+
+fn invoice_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InvoiceRow> {
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -169,19 +159,7 @@ fn invoice_row(
         row.get(8)?,
     ))
 }
-fn decode_invoice(
-    r: (
-        String,
-        String,
-        i64,
-        i64,
-        String,
-        i64,
-        String,
-        String,
-        Option<i64>,
-    ),
-) -> Result<Invoice, BillingError> {
+fn decode_invoice(r: InvoiceRow) -> Result<Invoice, BillingError> {
     Ok(Invoice {
         id: Uuid::parse_str(&r.0).map_err(|_| BillingError::Invalid)?,
         reseller: Uuid::parse_str(&r.1).map_err(|_| BillingError::Invalid)?,
@@ -580,6 +558,7 @@ impl ControlStore {
     }
     /// Accept an already authenticated provider event. Event IDs are globally
     /// unique and the digest fences conflicting replays.
+    #[expect(clippy::too_many_arguments, reason = "Preserve the authenticated payment event storage contract")]
     pub fn apply_billing_payment(
         &mut self,
         event_id: &str,
@@ -846,7 +825,7 @@ pub fn invoice_pdf(invoice: &Invoice) -> Vec<u8> {
         stream.push_str(&format!("({escaped}) Tj\n"));
     }
     stream.push_str("ET\n");
-    let objects=vec![
+    let objects=[
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
