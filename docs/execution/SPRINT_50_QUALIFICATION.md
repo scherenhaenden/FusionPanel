@@ -41,3 +41,35 @@ At this checkpoint [PR #874](https://github.com/scherenhaenden/FusionPanel/pull/
 [PR #875](https://github.com/scherenhaenden/FusionPanel/pull/875)
 (PHP-FPM isolation with real non-root UIDs) remain open. Their results are
 pending merge and verification against the integrated sprint commit.
+
+## Recovery and provenance checkpoint (2026-12-16)
+
+The following hosted runs completed successfully at exact commit
+`07cd1e7c1ddaf0e2ef3a0d074942069b5567cc42`.
+
+- [PostgreSQL chaos](https://github.com/scherenhaenden/FusionPanel/actions/runs/49818807569)
+  exercised isolated infrastructure partition, node kill, manual promotion,
+  backup restore and bounded disk-full behavior. Promotion was manual. This
+  does not establish automatic application failover or separate-host recovery.
+- [Release provenance dry-run](https://github.com/scherenhaenden/FusionPanel/actions/runs/49818813949)
+  signed and verified a source archive and rejected tampering and an unrelated
+  key. The key was ephemeral on the runner. Official release identity,
+  independently trusted signing, package provenance and publication remain
+  separate gates.
+- [SQLite disk-full recovery](https://github.com/scherenhaenden/FusionPanel/actions/runs/49818819963)
+  exercised real `SQLITE_FULL` through a connection page limit, checked
+  integrity and committed data after reopening, and verified a subsequent
+  write. It did not fill the host filesystem.
+
+[PR #914](https://github.com/scherenhaenden/FusionPanel/pull/914), merged at
+`f258e8418b6803f379d9b3094dbe9630a892b3d4`, passed the
+[API/SQLite recovery fixture](https://github.com/scherenhaenden/FusionPanel/actions/runs/49818976690)
+on PR head `b97145495d88cecaf3954c0c0aeadab6d4378f87`. Two real API
+processes shared a disposable SQLite database. The test cut a loopback proxy
+connection, killed the primary, manually switched the proxy to the secondary,
+restored an online snapshot to a separate file and checked tenant-scoped
+website records and a post-restore write across restart. Tenant records were
+seeded in the fixture. The test does not qualify separate hosts, PostgreSQL
+application failover or automatic routing. Writes committed after the
+snapshot are absent from the restored database, as expected for this recovery
+point.
