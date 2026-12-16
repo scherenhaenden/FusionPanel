@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt, path::Path};
 use uuid::Uuid;
 
+/// Event data and optional trusted tenant for plugin delivery.
+pub struct PluginAlertContext<'a> {
+    pub payload: &'a str,
+    pub tenant: Option<Uuid>,
+}
+
 const MAX_ALERT_RULES: i64 = 100;
 const MAX_DELIVERY_HISTORY: i64 = 1_000;
 const MAX_UPTIME_TARGETS: i64 = 100;
@@ -505,7 +511,17 @@ impl AlertStore {
         now: &str,
         payload: &str,
     ) -> Result<Option<String>, AlertStoreError> {
-        self.transition_and_enqueue_plugin(rule_id, node_id, active, value, now, payload, None)
+        self.transition_and_enqueue_plugin(
+            rule_id,
+            node_id,
+            active,
+            value,
+            now,
+            PluginAlertContext {
+                payload,
+                tenant: None,
+            },
+        )
     }
 
     /// The optional tenant is supplied by trusted operator configuration.
@@ -516,9 +532,10 @@ impl AlertStore {
         active: bool,
         value: f64,
         now: &str,
-        payload: &str,
-        plugin_tenant: Option<Uuid>,
+        plugin: PluginAlertContext<'_>,
     ) -> Result<Option<String>, AlertStoreError> {
+        let payload = plugin.payload;
+        let plugin_tenant = plugin.tenant;
         if let Some(target_id) = node_id.strip_prefix("uptime:") {
             let enabled: bool = self.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM uptime_targets WHERE id = ?1 AND enabled = 1)",
