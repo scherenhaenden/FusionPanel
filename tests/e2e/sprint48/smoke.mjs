@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted')
   throw new Error('Requires a disposable GitHub-hosted runner');
@@ -26,9 +27,9 @@ docker(['exec', '-d', '-e', `FUSIONPANEL_ADMIN_TOKEN=${token}`,
   '-e', 'FUSIONPANEL_LISTEN=0.0.0.0:8080',
   '-e', 'FUSIONPANEL_K8S_INVENTORY=/opt/fp-s48/inventory.json',
   container, 'sh', '-ec', 'exec /opt/fp-s48/api > /opt/fp-s48/api.log 2>&1']);
-const port = docker(['port', container, '8080/tcp']).split(':').at(-1);
-if (!/^\d+$/.test(port)) throw new Error('Invalid port');
-const url = `http://127.0.0.1:${port}`;
+const address = docker(['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container]);
+if (isIP(address) !== 4) throw new Error('Invalid internal address');
+const url = `http://${address}:8080`;
 let ready = false;
 for (let i = 0; i < 60; i++) {
   try { ready = (await fetch(url + '/v1/health', { signal: AbortSignal.timeout(1000) })).ok; } catch {}

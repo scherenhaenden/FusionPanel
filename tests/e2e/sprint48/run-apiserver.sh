@@ -70,7 +70,7 @@ docker start "$prefix-api" >/dev/null
 
 docker build --label "fp.s48.owner=$owner" -t "$image" -f "$root/tests/e2e/sprint48/Dockerfile" "$root/tests/e2e/sprint48"
 docker run -d --name "$prefix-app" --label "fp.s48.owner=$owner" --network "$network" \
-  --security-opt=no-new-privileges --memory=1536m --cpus=1 --pids-limit=256 -p 127.0.0.1::8080 "$image" >/dev/null
+  --security-opt=no-new-privileges --memory=1536m --cpus=1 --pids-limit=256 "$image" >/dev/null
 docker cp "$root/target/debug/fusionpanel-api" "$prefix-app:/opt/fp-s48/api"
 docker cp "$root/target/debug/fusionpanel-cli" "$prefix-app:/opt/fp-s48/cli"
 docker cp "$scratch/kubectl" "$prefix-app:/usr/bin/kubectl"

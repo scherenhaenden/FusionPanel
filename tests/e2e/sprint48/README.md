@@ -4,7 +4,7 @@ The restricted GitHub-hosted workflow starts a real Kubernetes API server and
 etcd on an internal Docker network. It generates an ephemeral CA and token,
 and exercises FusionPanel's authenticated deployment, repeat reconciliation,
 scale, status and deletion against the API server with a real kubectl client.
-Only the app's loopback HTTP port is published. Containers have CPU, memory
+No container ports are published; the hosted runner accesses the app through its internal bridge address. Containers have CPU, memory
 and PID limits. Cleanup checks ownership labels before removing resources.
 
 There are no worker nodes, scheduler, controller manager, ingress controller,
