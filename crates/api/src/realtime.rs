@@ -26,6 +26,9 @@ use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+#[cfg(all(feature = "s44-user-acceptance", not(debug_assertions)))]
+compile_error!("s44-user-acceptance is restricted to debug fixture builds");
+
 fn slots() -> Arc<Semaphore> {
     static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| Arc::new(Semaphore::new(64))).clone()
@@ -274,13 +277,45 @@ struct SshTarget {
     known_hosts: PathBuf,
 }
 
+// The hosted fixture can use its own private files without changing the
+// production root-owned inventory policy. The feature is absent from releases.
+#[cfg(feature = "s44-user-acceptance")]
+fn fixture_uid(path: &FsPath) -> Option<u32> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return None;
+    }
+    let dir = PathBuf::from(std::env::var_os("FUSIONPANEL_S44_FIXTURE_DIR")?);
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    if dir.parent()? != home
+        || !dir.file_name()?.to_str()?.starts_with(".fp-s44-")
+        || !path.starts_with(&dir)
+    {
+        return None;
+    }
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let uid = status
+        .lines()
+        .find(|line| line.starts_with("Uid:"))?
+        .split_whitespace()
+        .nth(2)?
+        .parse::<u32>()
+        .ok()?;
+    (uid != 0).then_some(uid)
+}
+
 fn trusted_file(path: &FsPath, secret: bool) -> Result<(), String> {
+    #[cfg(feature = "s44-user-acceptance")]
+    let fixture_owner = fixture_uid(path);
+    #[cfg(not(feature = "s44-user-acceptance"))]
+    let fixture_owner: Option<u32> = None;
     if !path.is_absolute() || std::fs::canonicalize(path).map_err(|e| e.to_string())? != path {
         return Err("untrusted path".into());
     }
     for p in path.ancestors() {
         let m = std::fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-        if m.uid() != 0 || m.mode() & 0o022 != 0 {
+        if (m.uid() != 0 && Some(m.uid()) != fixture_owner) || m.mode() & 0o022 != 0 {
             return Err("untrusted ownership".into());
         }
     }
@@ -299,7 +334,7 @@ fn target_for(tenant: Uuid, site: Uuid) -> Result<SshTarget, String> {
     if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 1048576 {
         return Err("SSH inventory too large".into());
     }
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = std::fs::read(&path).map_err(|e| e.to_string())?;
     let targets: Vec<SshTarget> = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     let mut matched = targets
         .into_iter()
@@ -321,6 +356,15 @@ fn target_for(tenant: Uuid, site: Uuid) -> Result<SshTarget, String> {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     {
         return Err("invalid SSH target".into());
+    }
+    #[cfg(feature = "s44-user-acceptance")]
+    if fixture_uid(&path).is_some()
+        && (target.host != "127.0.0.1"
+            || Some(target.user.as_str()) != std::env::var("USER").ok().as_deref()
+            || fixture_uid(&target.identity_file).is_none()
+            || fixture_uid(&target.known_hosts).is_none())
+    {
+        return Err("invalid hosted fixture target".into());
     }
     trusted_file(&target.identity_file, true)?;
     trusted_file(&target.known_hosts, false)?;

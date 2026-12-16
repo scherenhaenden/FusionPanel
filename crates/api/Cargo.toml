@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Hosted, unprivileged acceptance fixture only. Never enable in release builds.
+s44-user-acceptance = []
+
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 futures-util = "0.3"
