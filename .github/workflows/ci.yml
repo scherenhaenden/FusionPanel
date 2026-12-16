@@ -110,6 +110,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Audit Unsafe Code
         run: ./scripts/ci/audit_unsafe.sh
+      - name: Check generated Rust SDK
+        run: python3 scripts/ci/generate_rust_sdk.py --check
       - name: Check Mock Bypasses
         run: ./scripts/ci/check_mock_bypasses.sh
 

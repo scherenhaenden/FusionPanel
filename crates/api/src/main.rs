@@ -4,7 +4,11 @@ mod admin;
 mod admin_ext;
 mod alerts;
 mod audit_mfa;
+mod backup_ext;
 mod backups;
+mod cicd_ext;
+mod cloudpanel_ext;
+mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -14,19 +18,16 @@ mod deployments;
 mod dns;
 mod files;
 mod ga_ext;
+mod ha_mig_ext;
+mod host_security_api;
+mod kubernetes;
+mod limits_ext;
 mod mail;
 mod metrics;
 mod migrations;
 mod mobility_ext;
-mod node_jobs;
-mod kubernetes;
-mod backup_ext;
-mod cicd_ext;
-mod cloudpanel_ext;
-mod compliance_ext;
-mod ha_mig_ext;
-mod limits_ext;
 mod net_db_ext;
+mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod telemetry;
@@ -329,6 +330,7 @@ fn app(state: AppState) -> Router {
         .merge(php_ext::routes())
         .merge(cicd_ext::routes())
         .merge(limits_ext::routes())
+        .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
