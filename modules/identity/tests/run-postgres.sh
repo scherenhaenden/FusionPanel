@@ -48,7 +48,9 @@ PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp_recov
 export FP_S46_IDENTITY_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_IDENTITY_RECOVERY_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp_recovery"
 export FP_S46_IDENTITY_PG_CA="$scratch/ca.der" FP_S46_IDENTITY_PG_WRONG_CA="$scratch/wrong.der"
-if [[ ${FP_S46_IDENTITY_API_TEST:-0} == 1 ]]; then
+if [[ ${FP_S46_FAILOVER_TEST:-0} == 1 ]]; then
+  python3 -B tests/qualification/s46-api-failover-mtls.py
+elif [[ ${FP_S46_IDENTITY_API_TEST:-0} == 1 ]]; then
   PGPASSWORD="$password" "$bindir/createdb" -h 127.0.0.1 -p "$port" -U fp fp_api
   export FUSIONPANEL_IDENTITY_POSTGRES_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp_api"
   export FUSIONPANEL_IDENTITY_POSTGRES_CA_DER="$scratch/ca.der"
