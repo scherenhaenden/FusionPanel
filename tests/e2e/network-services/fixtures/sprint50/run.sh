@@ -103,7 +103,9 @@ docker network create --internal --label "$label" "$net" >/dev/null
 fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 docker build --label "$label" --tag "$image" --file "$fixture_dir/sprint50/Dockerfile" "$fixture_dir"
 docker run -d --name "$mail" --label "$label" --network "$net" --memory 384m --memory-swap 384m \
-    --cpus 0.75 --pids-limit 256 "$image" >/dev/null
+    --cpus 0.75 --pids-limit 256 \
+    --mount "type=bind,src=$scratch/dkim-private.pem,dst=/run/fp-dkim-private.pem,readonly" \
+    --entrypoint /bin/sh "$image" /usr/local/bin/mail-dkim-entrypoint.sh >/dev/null
 docker run -d --name "$dns" --label "$label" --network "$net" --memory 192m --memory-swap 192m \
     --cpus 0.5 --pids-limit 128 \
     --mount "type=bind,src=$scratch/dns,dst=/fixture,readonly" \
@@ -125,18 +127,6 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 test "$ready" = 1 || { echo "BLOCKED: mail services did not start" >&2; exit 1; }
-docker exec -i "$mail" sh -ec '
-    root=/var/lib/fusionpanel/mail/dkim
-    umask 077
-    cat > "$root/keys/default.private"
-    chown opendkim:opendkim "$root/keys/default.private"
-    printf "%s\n" "default._domainkey.mail-e2e.local mail-e2e.local:default:$root/keys/default.private" > "$root/KeyTable"
-    printf "%s\n" "*@mail-e2e.local default._domainkey.mail-e2e.local" > "$root/SigningTable"
-    chmod 644 "$root/KeyTable" "$root/SigningTable"
-    kill "$(cat /run/opendkim/opendkim.pid)"
-    sleep 1
-' < "$scratch/dkim-private.pem"
-docker exec -d "$mail" sh -c 'exec /usr/sbin/opendkim -f -x /etc/opendkim.conf > /tmp/opendkim-fixture.log 2>&1'
 ready=0
 for _ in $(seq 1 15); do
     if docker exec "$mail" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8891), 1).close()' >/dev/null 2>&1; then

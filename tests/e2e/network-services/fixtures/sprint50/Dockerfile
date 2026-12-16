@@ -7,5 +7,6 @@ RUN sed -i "s|http://security.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu
     opendkim opendkim-tools openssl postfix python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY sprint11/mail-entrypoint.sh /usr/local/bin/mail-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/mail-entrypoint.sh
+COPY sprint50/mail-dkim-entrypoint.sh /usr/local/bin/mail-dkim-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/mail-entrypoint.sh /usr/local/bin/mail-dkim-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/mail-entrypoint.sh"]
