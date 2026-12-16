@@ -8,6 +8,7 @@ import { apiClient } from '../api/client';
 
 jest.mock('../api', () => ({
   api: {
+    getWhiteLabelProfile: jest.fn().mockResolvedValue(null),
     getHealth: jest.fn().mockResolvedValue({ status: 'ok', service: 'fusionpanel-api', version: 'test' }),
     getCapabilities: jest.fn().mockResolvedValue({ capabilities: [] }),
     getMe: jest.fn().mockResolvedValue({ user_id: 'test-user', tenant_id: 'test-tenant', roles: ['operator'] }),

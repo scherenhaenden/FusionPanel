@@ -44,10 +44,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/migrations/{id}/mappings",
             get(get_mappings).put(update_mappings),
         )
-        .route(
-            "/v1/migrations/{id}/cutover-control",
-            post(cutover_control),
-        )
+        .route("/v1/migrations/{id}/cutover-control", post(cutover_control))
         .route(
             "/v1/migrations/{id}/restore-point",
             post(create_restore_point),
@@ -149,7 +146,10 @@ async fn import_manifest(
         .unwrap_or("ssh_pull")
         .trim()
         .to_ascii_lowercase();
-    if !matches!(mode.as_str(), "ssh_pull" | "exporter_bundle" | "same_server") {
+    if !matches!(
+        mode.as_str(),
+        "ssh_pull" | "exporter_bundle" | "same_server"
+    ) {
         return Err(bad_request(
             "transport_mode must be one of: ssh_pull, exporter_bundle, same_server",
         ));
@@ -211,7 +211,14 @@ async fn import_manifest(
         ..Default::default()
     };
     let manifest_record = store
-        .save_migration_manifest(plan.plan_id, tenant_id, &parsed, &conflicts, &transport, &now)
+        .save_migration_manifest(
+            plan.plan_id,
+            tenant_id,
+            &parsed,
+            &conflicts,
+            &transport,
+            &now,
+        )
         .map_err(map_store_err)?;
 
     Ok((
@@ -652,7 +659,13 @@ async fn upsert_ha_peer(
         .control_store
         .lock()
         .await
-        .upsert_ha_peer(name, endpoint, &role, req.priority, &Utc::now().to_rfc3339())
+        .upsert_ha_peer(
+            name,
+            endpoint,
+            &role,
+            req.priority,
+            &Utc::now().to_rfc3339(),
+        )
         .map_err(map_store_err)?;
     Ok((StatusCode::CREATED, Json(json!({ "peer": peer }))))
 }
@@ -909,7 +922,10 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         let plan_id = h_res["plan"]["plan_id"].as_str().unwrap();
-        assert_eq!(h_res["manifest"]["domains"][0]["domain"], "hestia.example.test");
+        assert_eq!(
+            h_res["manifest"]["domains"][0]["domain"],
+            "hestia.example.test"
+        );
         assert_eq!(h_res["manifest"]["databases"][0], "admin_wp");
 
         // 2. Import cPanel cpmove & Plesk XML manifests
@@ -941,7 +957,10 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::CREATED);
-        assert_eq!(p_res["manifest"]["mail_accounts"][0], "postmaster@plesk.example.test");
+        assert_eq!(
+            p_res["manifest"]["mail_accounts"][0],
+            "postmaster@plesk.example.test"
+        );
 
         // Conflict detection on duplicate domain
         let (s, _) = call(
@@ -974,7 +993,9 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(tr_res["manifest"]["transport"]["has_ssh_key"], true);
-        assert!(tr_res["manifest"]["transport"].get("ssh_private_key").is_none());
+        assert!(tr_res["manifest"]["transport"]
+            .get("ssh_private_key")
+            .is_none());
 
         let (s, pf_res) = call(
             &router,
