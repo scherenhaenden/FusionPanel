@@ -58,6 +58,7 @@ enum Commands {
         #[arg(long)]
         body: Option<std::path::PathBuf>,
     },
+    #[command(name = "iac")]
     IaC {
         #[command(subcommand)]
         command: IacCommands,
