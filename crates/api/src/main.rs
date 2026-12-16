@@ -34,6 +34,7 @@ mod host_security_api;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
+mod plugins;
 mod telemetry;
 mod realtime;
 mod websites;
@@ -335,6 +336,7 @@ fn app(state: AppState) -> Router {
         .merge(admin_ext::routes())
         .merge(billing::routes())
         .merge(php_ext::routes())
+        .merge(plugins::routes())
         .merge(cicd_ext::routes())
         .merge(build_runtime::routes())
         .merge(limits_ext::routes())
@@ -402,6 +404,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     alerts::spawn_uptime_monitor(state.clone());
     billing::spawn_reconciliation(state.clone());
+    plugins::spawn_dispatcher(state.clone());
     let app = app(state);
 
     let listener = TcpListener::bind(&listen_addr).await?;
