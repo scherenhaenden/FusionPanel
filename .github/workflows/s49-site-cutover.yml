@@ -1,0 +1,75 @@
+name: Sprint 49 reversible static site cutover
+on:
+  pull_request:
+    branches: [sprint-49]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s49-cutover-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  cutover:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s49-site-cutover')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s49-cutover-${{ github.run_id }}-${{ github.run_attempt }}
+      OWNER: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check resources and build
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path crates/agent/Cargo.toml --all -- --check
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Run isolated real API, agents, MinIO and HTTP probes
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          minio="fp-s49-cutover-minio-$OWNER"
+          runner="fp-s49-cutover-runner-$OWNER"
+          image="fp-s49-cutover-fixture:$OWNER"
+          export MINIO_ROOT_USER=fpfixture MINIO_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MINIO_ROOT_PASSWORD"
+          docker build --label "fp.s49.cutover=$OWNER" -t "$image" tests/qualification/s49-cutover
+          docker run -d --name "$minio" --label "fp.s49.cutover=$OWNER" --network none \
+            --memory=512m --cpus=1 --security-opt=no-new-privileges \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD ghcr.io/coollabsio/minio@sha256:4f75fd76598afa23919555d1363e1fb13c632d9bcd4ce8edcf21d3cca2ed0579 server /data >/dev/null
+          docker run -d --name "$runner" --label "fp.s49.cutover=$OWNER" --network "container:$minio" \
+            --memory=768m --cpus=1.5 --security-opt=no-new-privileges "$image" sleep 600 >/dev/null
+          docker cp "$CARGO_TARGET_DIR/debug/fusionpanel-api" "$runner:/usr/local/bin/fusionpanel-api"
+          docker cp "$CARGO_TARGET_DIR/debug/fusionpanel-agent" "$runner:/usr/local/bin/fusionpanel-agent"
+          docker cp tests/qualification/s49-cutover/fixture.py "$runner:/fixture.py"
+          docker cp tests/qualification/s49-relay/bucket.py "$runner:/bucket.py"
+          docker exec -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted \
+            -e "FP_S49_RELAY_ACCESS=$MINIO_ROOT_USER" -e "FP_S49_RELAY_SECRET=$MINIO_ROOT_PASSWORD" \
+            -e FP_S49_RELAY_ENDPOINT=http://127.0.0.1:9000 -e FP_S49_CUTOVER_FIXTURE=true "$runner" python3 /fixture.py
+      - name: Remove only this run's resources
+        if: always()
+        run: |
+          set -euo pipefail
+          for name in "fp-s49-cutover-runner-$OWNER" "fp-s49-cutover-minio-$OWNER"; do
+            owner=$(docker inspect -f '{{ index .Config.Labels "fp.s49.cutover" }}' "$name" 2>/dev/null || true)
+            if [[ "$owner" = "$OWNER" ]]; then docker rm -f -v "$name"; fi
+          done
+          image="fp-s49-cutover-fixture:$OWNER"
+          owner=$(docker image inspect -f '{{ index .Config.Labels "fp.s49.cutover" }}' "$image" 2>/dev/null || true)
+          if [[ "$owner" = "$OWNER" ]]; then docker image rm "$image"; fi
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s49-cutover-$OWNER" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi

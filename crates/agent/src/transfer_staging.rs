@@ -62,6 +62,7 @@ pub struct StagedSnapshot {
 
 type Result<T> = std::result::Result<T, String>;
 
+pub mod cutover;
 pub mod relay;
 
 fn protected(path: &Path, owner: u32) -> Result<()> {

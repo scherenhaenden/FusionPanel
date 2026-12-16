@@ -42,6 +42,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/v1/mobility/staging/{site_id}", post(stage_workload))
         .route("/v1/mobility/relay/{site_id}", post(relay_workload))
+        .route("/v1/mobility/cutover/{site_id}", post(cutover_workload))
         .route("/v1/mobility/atomic-provision", post(atomic_provision))
         .route("/v1/mobility/transactions", get(list_transactions))
 }
@@ -406,6 +407,133 @@ async fn relay_workload(
         StatusCode::ACCEPTED,
         Json(json!({"transfer_id":body.transfer_id,
         "job_id":job_id,"phase":phase,"cutover":false})),
+    ))
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum CutoverAction {
+    Activate,
+    Rollback,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CutoverRequest {
+    transfer_id: Uuid,
+    target_node_id: Uuid,
+    import_job_id: String,
+    operation_id: Uuid,
+    action: CutoverAction,
+}
+
+/// Activate or roll back only the verified import on its authorized target.
+/// Placement and public routing remain unchanged.
+async fn cutover_workload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(site_id): Path<Uuid>,
+    Json(body): Json<CutoverRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    if body.operation_id.is_nil() || Uuid::parse_str(&body.import_job_id).is_err() {
+        return Err(bad_request(
+            "Valid operation and import job identities required",
+        ));
+    }
+    let tenant = context.tenant_id.to_uuid();
+    let source = {
+        let store = state.control_store.lock().await;
+        let site = store
+            .get_website_for_tenant(site_id, tenant)
+            .map_err(map_store_err)?;
+        if !matches!(site.spec, WebsiteSpec::Static { .. })
+            || site.state != fusionpanel_control_store::WebsiteState::Active
+        {
+            return Err(conflict("Cutover requires an active static website"));
+        }
+        let placement = store
+            .get_workload_placement_by_site(site_id, tenant)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Site placement not found"))?;
+        let nodes = store.list_nodes().map_err(map_store_err)?;
+        for node in [placement.node_id, body.target_node_id] {
+            if store.get_node_tenant(node).map_err(map_store_err)? != Some(Some(tenant))
+                || !nodes
+                    .iter()
+                    .any(|n| n.node_id == node && n.eligible && !n.revoked)
+            {
+                return Err(not_found("Node not available to tenant"));
+            }
+        }
+        placement.node_id
+    };
+    let payload = TransferStagePayload {
+        transfer_id: body.transfer_id,
+        tenant_id: tenant,
+        site_id,
+        source_node_id: source,
+        target_node_id: body.target_node_id,
+    };
+    payload
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    {
+        let jobs = state.jobs_store.lock().await;
+        let job = jobs
+            .get(&body.import_job_id)
+            .map_err(node_jobs::map_job_error)?;
+        let target = jobs
+            .get_target_node(&job.id)
+            .map_err(node_jobs::map_job_error)?;
+        let request: Request =
+            serde_json::from_value(job.payload).map_err(|_| conflict("Invalid import job"))?;
+        if job.kind != "agent_operation"
+            || job.state != fusionpanel_jobs::JobState::Succeeded
+            || target.as_deref() != Some(body.target_node_id.to_string().as_str())
+            || !matches!(request.operation, Operation::TransferRelayImport(ref p) if p == &payload)
+        {
+            return Err(conflict("Import job does not match the completed transfer"));
+        }
+    }
+    let (operation, action) = match body.action {
+        CutoverAction::Activate => (
+            Operation::TransferCutoverActivate(payload.clone()),
+            "activate",
+        ),
+        CutoverAction::Rollback => (
+            Operation::TransferCutoverRollback(payload.clone()),
+            "rollback",
+        ),
+    };
+    let request = Request {
+        version: 1,
+        request_id: body.operation_id,
+        operation,
+    };
+    request
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    let value = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
+    let fingerprint =
+        json!({"action":action,"identity":payload,"import_job_id":body.import_job_id});
+    let key = format!("cutover:{tenant}:{site_id}:{}", body.operation_id);
+    let (job_id, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent(
+            "agent_operation",
+            &value,
+            &key,
+            &fingerprint,
+            &body.target_node_id.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"job_id":job_id,"action":action,"public_cutover":false})),
     ))
 }
 

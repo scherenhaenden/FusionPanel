@@ -443,6 +443,7 @@ enum TypedOperation {
     SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
     TransferStage(fusionpanel_agent_protocol::TransferStagePayload, bool),
     TransferRelay(fusionpanel_agent_protocol::TransferStagePayload, bool, bool),
+    TransferCutover(fusionpanel_agent_protocol::TransferStagePayload, bool),
     MigrationStage(Box<fusionpanel_agent_protocol::MigrationStagePayload>),
     MigrationCutover(Box<fusionpanel_agent_protocol::MigrationCutoverPayload>),
     MigrationRollback(Box<fusionpanel_agent_protocol::MigrationRollbackPayload>),
@@ -1179,6 +1180,20 @@ impl AgentWorker {
                     Err(_) => OperationOutcome::failure("Invalid registered node identity"),
                 }
             }
+            Ok(TypedOperation::TransferCutover(payload, rollback)) => {
+                match Uuid::parse_str(&node.node_id) {
+                    Ok(node_id) => match crate::transfer_staging::cutover::execute(&payload, node_id, rollback).await {
+                        Ok(()) => OperationOutcome::success_with_result(
+                            "Local static-site cutover completed",
+                            json!({"transfer_id":payload.transfer_id,"state":if rollback {"local_rolled_back"} else {"local_active"},"public_cutover":false}),
+                        ),
+                        Err(_) => OperationOutcome::failure(
+                            "Local cutover failed; inspect protected cutover journal before recovery",
+                        ),
+                    },
+                    Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+                }
+            }
             Ok(TypedOperation::TransferStage(payload, recovery)) => {
                 match Uuid::parse_str(&node.node_id) {
                     Ok(node_id) => match tokio::task::spawn_blocking(move || {
@@ -1487,6 +1502,12 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::SecretRotate(payload) => {
             Ok(TypedOperation::SecretRotate(Box::new(payload)))
         }
+        ProtocolOperation::TransferCutoverActivate(payload) => {
+            Ok(TypedOperation::TransferCutover(payload, false))
+        }
+        ProtocolOperation::TransferCutoverRollback(payload) => {
+            Ok(TypedOperation::TransferCutover(payload, true))
+        }
         ProtocolOperation::TransferRelayExport(payload) => {
             Ok(TypedOperation::TransferRelay(payload, true, false))
         }
@@ -1619,6 +1640,7 @@ fn execute_operation(
         | TypedOperation::SecretRotate(_)
         | TypedOperation::TransferStage(_, _)
         | TypedOperation::TransferRelay(_, _, _)
+        | TypedOperation::TransferCutover(_, _)
         | TypedOperation::MigrationStage(_)
         | TypedOperation::MigrationCutover(_)
         | TypedOperation::MigrationRollback(_) => {

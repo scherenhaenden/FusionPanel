@@ -96,6 +96,10 @@ pub enum Operation {
     TransferRelayImport(TransferStagePayload),
     #[serde(rename = "transfer.relay.recover")]
     TransferRelayRecover(TransferStagePayload),
+    #[serde(rename = "transfer.cutover.activate")]
+    TransferCutoverActivate(TransferStagePayload),
+    #[serde(rename = "transfer.cutover.rollback")]
+    TransferCutoverRollback(TransferStagePayload),
     #[serde(rename = "migration.stage")]
     MigrationStage(MigrationStagePayload),
     #[serde(rename = "migration.cutover")]
@@ -1288,7 +1292,9 @@ impl Request {
             | Operation::TransferRecover(payload)
             | Operation::TransferRelayExport(payload)
             | Operation::TransferRelayImport(payload)
-            | Operation::TransferRelayRecover(payload) => payload.validate(),
+            | Operation::TransferRelayRecover(payload)
+            | Operation::TransferCutoverActivate(payload)
+            | Operation::TransferCutoverRollback(payload) => payload.validate(),
             Operation::MigrationStage(payload) => payload.validate(),
             Operation::MigrationCutover(payload) => payload.validate(),
             Operation::MigrationRollback(payload) => payload.validate(),

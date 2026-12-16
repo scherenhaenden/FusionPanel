@@ -337,6 +337,8 @@ async fn enqueue_job(
             | "transfer.relay.export"
             | "transfer.relay.import"
             | "transfer.relay.recover"
+            | "transfer.cutover.activate"
+            | "transfer.cutover.rollback"
     ) {
         return Err(ErrorResponse {
             error: ErrorDetail {
