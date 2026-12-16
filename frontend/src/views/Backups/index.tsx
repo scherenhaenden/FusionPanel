@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, BackupScheduleRecord, DatabaseRecord, WebsiteRecord } from '../../api';
 import {
@@ -248,17 +249,13 @@ export const BackupsView: React.FC = () => {
                       type="button"
                       onClick={() => void api.cancelBackupSchedule(sched.id).then(loadData)}
                       className="rounded bg-amber-700 px-2.5 py-1 text-white hover:bg-amber-600"
-                    >
-                      Cancel
-                    </button>
+                    >{t("Cancel")}</button>
                   )}
                   <button
                     type="button"
                     onClick={() => void api.deleteBackupSchedule(sched.id).then(loadData)}
                     className="rounded border border-red-800 px-2.5 py-1 text-red-300 hover:bg-red-950"
-                  >
-                    Delete
-                  </button>
+                  >{t("Delete")}</button>
                 </div>
               </div>
             ))}
@@ -377,7 +374,7 @@ export const BackupsView: React.FC = () => {
           />
           <button
             type="submit"
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+            className="rounded brand-button px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
           >
             Add Destination
           </button>
@@ -409,9 +406,7 @@ export const BackupsView: React.FC = () => {
                     type="button"
                     onClick={() => void api.deleteBackupDestination(d.id).then(loadData)}
                     className="rounded border border-red-800 px-2 py-1 text-red-300 hover:bg-red-950"
-                  >
-                    Remove
-                  </button>
+                  >{t("Remove")}</button>
                 </div>
               </div>
             ))}

@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
@@ -401,7 +402,7 @@ export const WebsitesView: React.FC = () => {
     <main className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Websites</h1>
+          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">{t("Websites")}</h1>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Create and manage static sites and reverse proxies.</p>
         </div>
         {!selectedSiteId && (
@@ -409,9 +410,7 @@ export const WebsitesView: React.FC = () => {
             type="button"
             onClick={() => { setCreateError(null); setIsCreateModalOpen(true); }}
             className="rounded bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700"
-          >
-            Create website
-          </button>
+          >{t("Create website")}</button>
         )}
       </header>
 
@@ -419,7 +418,7 @@ export const WebsitesView: React.FC = () => {
       {loadError && (
         <div role="alert" className="rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
           <p>{loadError}</p>
-          <button type="button" onClick={() => void loadSites()} className="mt-2 underline">Retry</button>
+          <button type="button" onClick={() => void loadSites()} className="mt-2 underline">{t("Retry")}</button>
         </div>
       )}
       {operationError && (
@@ -430,7 +429,7 @@ export const WebsitesView: React.FC = () => {
 
       {pendingOperations.length > 0 && (
         <section aria-labelledby="pending-website-operations" className="rounded border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800">
-          <h2 id="pending-website-operations" className="font-medium text-gray-900 dark:text-white">Pending website operations</h2>
+          <h2 id="pending-website-operations" className="font-medium text-gray-900 dark:text-white">{t("Pending website operations")}</h2>
           <ul className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-200">
             {pendingOperations.map((operation) => (
               <li key={operation.siteId}>
@@ -451,7 +450,7 @@ export const WebsitesView: React.FC = () => {
           {detailError && (
             <div role="alert" className="mb-4 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
               <p>{detailError}</p>
-              {selectedSite && <button type="button" onClick={() => void handleSelectSite(selectedSite)} className="mt-2 underline">Retry</button>}
+              {selectedSite && <button type="button" onClick={() => void handleSelectSite(selectedSite)} className="mt-2 underline">{t("Retry")}</button>}
             </div>
           )}
           {selectedSite && (
@@ -466,7 +465,7 @@ export const WebsitesView: React.FC = () => {
               onClose={handleCloseDetails}
             />
           )}
-          {!selectedSite && !isDetailLoading && <p role="status">Website not found.</p>}
+          {!selectedSite && !isDetailLoading && <p role="status">{t("Website not found.")}</p>}
         </section>
       ) : (
         <SiteList

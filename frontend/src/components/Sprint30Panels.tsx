@@ -1,3 +1,4 @@
+import { t } from '../localization';
 import React, { FormEvent, useEffect, useState } from 'react';
 import { api, DatabaseRecord, WebsiteRecord } from '../api';
 import {
@@ -268,7 +269,7 @@ export const PhpSitePoolsPanel: React.FC<{ sites: WebsiteRecord[] }> = ({ sites 
             </label>
             <button
               type="submit"
-              className="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+              className="px-3 py-1.5 text-xs font-medium rounded brand-button text-white "
             >
               Provision PHP Pool
             </button>
@@ -425,7 +426,7 @@ export const ProtectedPhpMyAdminPanel: React.FC<{ databases: DatabaseRecord[] }>
         />
         <button
           type="submit"
-          className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+          className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
         >
           Create Session
         </button>
@@ -443,9 +444,7 @@ export const ProtectedPhpMyAdminPanel: React.FC<{ databases: DatabaseRecord[] }>
                   type="button"
                   onClick={() => void handleRevoke(s.id)}
                   className="px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700"
-                >
-                  Revoke
-                </button>
+                >{t("Revoke")}</button>
               )}
             </li>
           ))}

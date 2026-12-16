@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useEffect, useState } from 'react';
 import {
   ApplyWebsiteTlsRequest,
@@ -148,7 +149,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           <dd className="mt-1 text-gray-900 dark:text-white">{site.kind === 'static' ? 'Static site' : 'Reverse proxy'}</dd>
         </div>
         <div>
-          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">State</dt>
+          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">{t("State")}</dt>
           <dd className="mt-1 text-gray-900 dark:text-white">{stateLabels[site.state]}</dd>
         </div>
         <div>
@@ -180,7 +181,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
         </div>
       )}
       <div>
-        <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Created</dt>
+        <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">{t("Created")}</dt>
         <dd className="mt-1 text-gray-900 dark:text-white">{site.created_at}</dd>
       </div>
       <div>
@@ -325,7 +326,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           <button
             type="submit"
             disabled={!canConfigureTls || !onApplyTls}
-            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
           >
             {isTlsSubmitting
               ? 'Applying TLS…'

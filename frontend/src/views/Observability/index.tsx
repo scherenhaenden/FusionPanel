@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ContainerRecord } from '../../api';
@@ -294,19 +295,19 @@ export const ObservabilityView: React.FC = () => {
       {diagnostics && (
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="p-4 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">Websites</div>
+            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">{t("Websites")}</div>
             <div className="text-2xl font-semibold text-gray-900 dark:text-white">
               {diagnostics.summary.websites_count}
             </div>
           </div>
           <div className="p-4 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">Containers</div>
+            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">{t("Containers")}</div>
             <div className="text-2xl font-semibold text-gray-900 dark:text-white">
               {diagnostics.summary.containers_count}
             </div>
           </div>
           <div className="p-4 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">Network Checks</div>
+            <div className="text-xs uppercase text-gray-500 dark:text-gray-400">{t("Network Checks")}</div>
             <div className="text-2xl font-semibold text-gray-900 dark:text-white">
               {diagnostics.summary.checks_count}
             </div>
@@ -322,11 +323,11 @@ export const ObservabilityView: React.FC = () => {
 
       {/* Network Checks & Auto-Recovery */}
       <section className="p-4 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 space-y-4">
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Network Checks</h2>
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{t("Network Checks")}</h2>
 
         <form onSubmit={handleCreateCheck} className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">Name</label>
+            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">{t("Name")}</label>
             <input
               type="text"
               required
@@ -358,7 +359,7 @@ export const ObservabilityView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">Port</label>
+            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">{t("Port")}</label>
             <input
               type="number"
               disabled={checkKind !== 'tcp'}
@@ -374,7 +375,7 @@ export const ObservabilityView: React.FC = () => {
               onChange={(e) => setCheckRecoveryContainer(e.target.value)}
               className="w-full px-3 py-1.5 text-sm rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
             >
-              <option value="">None</option>
+              <option value="">{t("None")}</option>
               {containers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -393,7 +394,7 @@ export const ObservabilityView: React.FC = () => {
             </label>
             <button
               type="submit"
-              className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+              className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
             >
               Add Check
             </button>
@@ -407,11 +408,11 @@ export const ObservabilityView: React.FC = () => {
             <table className="w-full text-sm text-left">
               <thead className="text-xs uppercase text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
                 <tr>
-                  <th className="py-2 pr-3">Name</th>
+                  <th className="py-2 pr-3">{t("Name")}</th>
                   <th className="py-2 pr-3">Target</th>
-                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">{t("Status")}</th>
                   <th className="py-2 pr-3">Latency</th>
-                  <th className="py-2 pr-3">Actions</th>
+                  <th className="py-2 pr-3">{t("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y dark:divide-gray-700">
@@ -435,16 +436,12 @@ export const ObservabilityView: React.FC = () => {
                         type="button"
                         onClick={() => void handleRunCheck(c.id)}
                         className="px-2 py-1 text-xs rounded bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200"
-                      >
-                        Run Now
-                      </button>
+                      >{t("Run Now")}</button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteCheck(c.id)}
                         className="px-2 py-1 text-xs rounded bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300"
-                      >
-                        Delete
-                      </button>
+                      >{t("Delete")}</button>
                     </td>
                   </tr>
                 ))}
@@ -513,7 +510,7 @@ export const ObservabilityView: React.FC = () => {
             />
             <button
               type="submit"
-              className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+              className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
             >
               Add Connector
             </button>
@@ -533,9 +530,7 @@ export const ObservabilityView: React.FC = () => {
                     type="button"
                     onClick={() => void handleDeleteConnector(conn.id)}
                     className="px-2 py-1 text-xs rounded bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300"
-                  >
-                    Delete
-                  </button>
+                  >{t("Delete")}</button>
                 </li>
               ))}
             </ul>
@@ -573,8 +568,8 @@ export const ObservabilityView: React.FC = () => {
               }}
               className="px-2.5 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
             >
-              <option value="container">Containers</option>
-              <option value="site">Websites</option>
+              <option value="container">{t("Containers")}</option>
+              <option value="site">{t("Websites")}</option>
             </select>
           </div>
 
@@ -706,7 +701,7 @@ export const ObservabilityView: React.FC = () => {
           </label>
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Save Status Page
           </button>

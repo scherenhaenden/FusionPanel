@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useState } from 'react';
 import { WebsiteRecord } from '../../api';
 
@@ -32,8 +33,8 @@ export const SiteList: React.FC<SiteListProps> = ({ sites, pendingSiteIds, onSel
             <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">Configuration</th>
             <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">TLS / SSL</th>
             <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">PHP-FPM</th>
-            <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">State</th>
-            <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">Actions</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">{t("State")}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-semibold">{t("Actions")}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -95,9 +96,7 @@ export const SiteList: React.FC<SiteListProps> = ({ sites, pendingSiteIds, onSel
                         type="button"
                         onClick={() => setConfirmingSiteId(null)}
                         className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700"
-                      >
-                        Cancel
-                      </button>
+                      >{t("Cancel")}</button>
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
