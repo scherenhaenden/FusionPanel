@@ -298,7 +298,9 @@ pub fn wordpress_action(
         WordPressAction::VerifyCoreChecksums => args.extend(["core", "verify-checksums"]),
         WordPressAction::RedisEnable => args.extend(["redis", "enable"]),
         WordPressAction::RedisDisable => args.extend(["redis", "disable"]),
-        WordPressAction::CacheFlush => args.extend(["cache", "flush"]),
+        WordPressAction::CacheFlush => {
+            return Err("cache flush requires verified per-site Redis isolation".into());
+        }
     }
     runner
         .run(Path::new("/usr/sbin/runuser"), &args)
