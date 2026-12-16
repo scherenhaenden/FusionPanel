@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! FusionPanel Rust SDK (v1.0.0)
 //! Generated deterministically from OpenAPI 3.1.0 contract.
 
