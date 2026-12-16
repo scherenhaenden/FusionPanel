@@ -47,4 +47,4 @@ jobs:
       - name: Exercise authenticated billing and reseller routes against PostgreSQL
         env:
           FUSIONPANEL_BILLING_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
-        run: cargo test --locked -p fusionpanel-api billing_postgres_http_cycle -- --ignored
+        run: cargo test --locked -p fusionpanel-api billing::cycle_tests::billing_ -- --include-ignored
