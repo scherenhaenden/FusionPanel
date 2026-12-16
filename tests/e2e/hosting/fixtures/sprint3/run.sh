@@ -299,7 +299,7 @@ export FUSIONPANEL_S3_NGINX_URL="http://127.0.0.1:${nginx_port}"
 export FUSIONPANEL_S3_NGINX_CONFIG="$fixture_dir/nginx.conf"
 
 "$browser_dir/node_modules/.bin/playwright" test \
-  --config "$hosting_dir/playwright.sprint3.config.mjs"
+  --config "$hosting_dir/playwright.sprint3.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-3"
 
 if compose exec -T node sh -c \
   'test -d /etc/nginx/fusionpanel/sites-enabled \

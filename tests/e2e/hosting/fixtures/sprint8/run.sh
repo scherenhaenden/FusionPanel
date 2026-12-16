@@ -81,4 +81,4 @@ export FUSIONPANEL_FRONTEND_URL="http://127.0.0.1:${api_port}"
 export FUSIONPANEL_NGINX_URL="http://127.0.0.1:${nginx_port}"
 
 "$browser_dir/node_modules/.bin/playwright" test \
-  --config "$hosting_dir/playwright.sprint8.config.mjs"
+  --config "$hosting_dir/playwright.sprint8.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-8"
