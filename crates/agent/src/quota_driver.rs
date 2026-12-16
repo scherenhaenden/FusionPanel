@@ -1,8 +1,11 @@
 //! Linux user block and inode quota management through quota-tools.
 #![forbid(unsafe_code)]
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Kernel quota limits in 1 KiB blocks and inode counts. Zero means unlimited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,37 +35,98 @@ pub trait QuotaCommand: Send + Sync {
 
 pub struct SystemQuotaCommand;
 
+const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Drain stdout concurrently so a full pipe cannot block the child. Stop reading
+// after the limit and close the pipe, allowing the child to terminate.
+fn run_command(command: &mut Command) -> Result<Vec<u8>, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start quota command: {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("quota command stdout unavailable")?;
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout
+            .take(MAX_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(e) => format!("quota command wait failed: {e}"),
+                    _ => "quota command timed out".into(),
+                });
+            }
+        }
+    };
+    let bytes = receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| "quota command output timed out")?
+        .map_err(|e| format!("quota command output failed: {e}"))?;
+    if bytes.len() as u64 > MAX_OUTPUT {
+        return Err("quota command output exceeds limit".into());
+    }
+    if !status.success() {
+        return Err(format!("quota command exited with {status}"));
+    }
+    Ok(bytes)
+}
+
 impl QuotaCommand for SystemQuotaCommand {
     fn read(&self, mount: &Path, uid: u32) -> Result<QuotaLimits, String> {
-        let output = Command::new("/usr/sbin/repquota")
-            .env("LC_ALL", "C")
-            .args(["-n", "-v", "-u", "-O", "csv"])
-            .arg(mount)
-            .output()
-            .map_err(|e| format!("cannot run repquota: {e}"))?;
-        if !output.status.success() {
-            return Err(format!("repquota failed with status {}", output.status));
-        }
-        parse_report(&String::from_utf8_lossy(&output.stdout), uid)
+        let bytes = run_command(
+            Command::new("/usr/sbin/repquota")
+                .env("LC_ALL", "C")
+                .args(["-n", "-v", "-u", "-O", "csv"])
+                .arg(mount),
+        )?;
+        parse_report(&String::from_utf8_lossy(&bytes), uid)
     }
     fn set(&self, mount: &Path, uid: u32, limits: QuotaLimits) -> Result<(), String> {
-        let output = Command::new("/usr/sbin/setquota")
-            .args([
-                "-u",
-                &uid.to_string(),
-                &limits.block_soft.to_string(),
-                &limits.block_hard.to_string(),
-                &limits.inode_soft.to_string(),
-                &limits.inode_hard.to_string(),
-            ])
-            .arg(mount)
-            .output()
-            .map_err(|e| format!("cannot run setquota: {e}"))?;
-        if !output.status.success() {
-            return Err(format!("setquota failed with status {}", output.status));
-        }
-        Ok(())
+        run_command(
+            Command::new("/usr/sbin/setquota")
+                .args([
+                    "-u",
+                    &uid.to_string(),
+                    &limits.block_soft.to_string(),
+                    &limits.block_hard.to_string(),
+                    &limits.inode_soft.to_string(),
+                    &limits.inode_hard.to_string(),
+                ])
+                .arg(mount),
+        )
+        .map(|_| ())
     }
+}
+
+fn restore(
+    runner: &dyn QuotaCommand,
+    mount: &Path,
+    uid: u32,
+    previous: QuotaLimits,
+) -> Result<(), String> {
+    runner.set(mount, uid, previous)?;
+    let observed = runner.read(mount, uid)?;
+    if observed != previous {
+        return Err("rollback readback differs".into());
+    }
+    Ok(())
 }
 
 /// Apply limits to a non-root UID on an explicitly configured mount point.
@@ -83,9 +147,9 @@ pub fn apply_user_quota(
     let previous = runner.read(&mount, uid)?;
     previous.validate()?;
     if let Err(error) = runner.set(&mount, uid, limits) {
-        return match runner.set(&mount, uid, previous) {
+        return match restore(runner, &mount, uid, previous) {
             Ok(()) => Err(format!(
-                "quota change failed; previous limits restored: {error}"
+                "quota change failed; previous limits verified: {error}"
             )),
             Err(rollback) => Err(format!(
                 "quota change failed: {error}; rollback failed: {rollback}"
@@ -99,8 +163,8 @@ pub fn apply_user_quota(
                 Ok(_) => "quota readback differs".to_string(),
                 Err(error) => format!("quota readback failed: {error}"),
             };
-            match runner.set(&mount, uid, previous) {
-                Ok(()) => Err(format!("{reason}; previous limits reapplied")),
+            match restore(runner, &mount, uid, previous) {
+                Ok(()) => Err(format!("{reason}; previous limits verified")),
                 Err(error) => Err(format!("{reason}; rollback failed: {error}")),
             }
         }
