@@ -391,6 +391,7 @@ struct CompleteRequest<'a> {
 
 #[derive(Debug)]
 enum TypedOperation {
+    HostService(fusionpanel_agent_protocol::host_v3::HostServiceRequest),
     Host(fusionpanel_agent_protocol::host_v2::HostRequest),
     SystemInfo,
     SiteValidate {
@@ -639,6 +640,18 @@ impl AgentWorker {
         let mut extra_secret: Option<String> = None;
         let mut extra_secrets: Vec<String> = Vec::new();
         let outcome = match parse_operation(&job.payload) {
+            Ok(TypedOperation::HostService(request)) => match Uuid::parse_str(&node.node_id) {
+                Ok(node_id) => match crate::host_services::dispatch(node_id, &request).await {
+                    Ok(result) => OperationOutcome::success_with_result(
+                        "Host service operation completed".into(),
+                        result,
+                    ),
+                    Err(_) => OperationOutcome::failure(
+                        "Host service operation failed; inspect local inventory and service state",
+                    ),
+                },
+                Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+            },
             Ok(TypedOperation::Host(request)) => match Uuid::parse_str(&node.node_id) {
                 Ok(node_id) => match tokio::task::spawn_blocking(move || {
                     crate::host_runtime::dispatch_host_operation(node_id, &request)
@@ -1321,6 +1334,15 @@ fn site_spec_to_managed(spec: fusionpanel_agent_protocol::SiteSpec) -> ManagedSi
 }
 
 fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> {
+    if payload.get("version").and_then(Value::as_u64) == Some(3) {
+        let request: fusionpanel_agent_protocol::host_v3::HostServiceRequest =
+            serde_json::from_value(payload.clone())
+                .map_err(|_| OperationOutcome::failure("Malformed host service request"))?;
+        request
+            .validate()
+            .map_err(|_| OperationOutcome::failure("Invalid host service request"))?;
+        return Ok(TypedOperation::HostService(request));
+    }
     if payload.get("version").and_then(Value::as_u64) == Some(2) {
         let request: fusionpanel_agent_protocol::host_v2::HostRequest =
             serde_json::from_value(payload.clone())
@@ -1459,6 +1481,9 @@ fn execute_operation(
     site_operations: &dyn ManagedSiteOperations,
 ) -> OperationOutcome {
     match operation {
+        TypedOperation::HostService(_) => {
+            OperationOutcome::failure("Host service operation requires async worker execution")
+        }
         TypedOperation::Host(_) => {
             OperationOutcome::failure("Host operation requires asynchronous worker execution")
         }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod host_v3;
 pub mod node_auth;
 
 use serde::{Deserialize, Serialize};
