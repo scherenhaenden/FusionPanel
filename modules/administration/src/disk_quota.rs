@@ -52,7 +52,11 @@ pub enum QuotaAlert {
     SpaceSoftLimitExceeded(u64, u64),
     InodeHardLimitExceeded(u64, u64),
     InodeSoftLimitExceeded(u64, u64),
-    InodeThresholdExceeded { used: u64, total: u64, threshold_pct: f64 },
+    InodeThresholdExceeded {
+        used: u64,
+        total: u64,
+        threshold_pct: f64,
+    },
 }
 
 pub struct QuotaEnforcer {
@@ -70,19 +74,32 @@ impl QuotaEnforcer {
         let mut alerts = Vec::new();
 
         if data.space_hard_limit > 0 && data.space_used >= data.space_hard_limit {
-            alerts.push(QuotaAlert::SpaceHardLimitExceeded(data.space_used, data.space_hard_limit));
+            alerts.push(QuotaAlert::SpaceHardLimitExceeded(
+                data.space_used,
+                data.space_hard_limit,
+            ));
         } else if data.space_soft_limit > 0 && data.space_used >= data.space_soft_limit {
-            alerts.push(QuotaAlert::SpaceSoftLimitExceeded(data.space_used, data.space_soft_limit));
+            alerts.push(QuotaAlert::SpaceSoftLimitExceeded(
+                data.space_used,
+                data.space_soft_limit,
+            ));
         }
 
         if data.inode_hard_limit > 0 {
             if data.inode_used >= data.inode_hard_limit {
-                alerts.push(QuotaAlert::InodeHardLimitExceeded(data.inode_used, data.inode_hard_limit));
+                alerts.push(QuotaAlert::InodeHardLimitExceeded(
+                    data.inode_used,
+                    data.inode_hard_limit,
+                ));
             } else if data.inode_soft_limit > 0 && data.inode_used >= data.inode_soft_limit {
-                alerts.push(QuotaAlert::InodeSoftLimitExceeded(data.inode_used, data.inode_soft_limit));
+                alerts.push(QuotaAlert::InodeSoftLimitExceeded(
+                    data.inode_used,
+                    data.inode_soft_limit,
+                ));
             }
 
-            let threshold_limit = (data.inode_hard_limit as f64 * (self.inode_soft_threshold_pct / 100.0)) as u64;
+            let threshold_limit =
+                (data.inode_hard_limit as f64 * (self.inode_soft_threshold_pct / 100.0)) as u64;
             if data.inode_used >= threshold_limit && data.inode_used < data.inode_hard_limit {
                 alerts.push(QuotaAlert::InodeThresholdExceeded {
                     used: data.inode_used,
@@ -91,7 +108,10 @@ impl QuotaEnforcer {
                 });
             }
         } else if data.inode_soft_limit > 0 && data.inode_used >= data.inode_soft_limit {
-            alerts.push(QuotaAlert::InodeSoftLimitExceeded(data.inode_used, data.inode_soft_limit));
+            alerts.push(QuotaAlert::InodeSoftLimitExceeded(
+                data.inode_used,
+                data.inode_soft_limit,
+            ));
         }
 
         alerts
@@ -112,7 +132,9 @@ impl QuotaEnforcer {
         let block_status = chars.next().unwrap_or(' ');
         let inode_status = chars.next().unwrap_or(' ');
 
-        if (block_status != '+' && block_status != '-') || (inode_status != '+' && inode_status != '-') {
+        if (block_status != '+' && block_status != '-')
+            || (inode_status != '+' && inode_status != '-')
+        {
             return Err(QuotaError::InvalidFormat);
         }
 

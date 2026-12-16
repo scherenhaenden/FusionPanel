@@ -119,7 +119,10 @@ fn test_conflict_copytruncate_create() {
         .create("0644", "root", "root")
         .build();
 
-    assert!(matches!(result, Err(LogrotateError::ConflictCopytruncateCreate)));
+    assert!(matches!(
+        result,
+        Err(LogrotateError::ConflictCopytruncateCreate)
+    ));
 }
 
 #[test]

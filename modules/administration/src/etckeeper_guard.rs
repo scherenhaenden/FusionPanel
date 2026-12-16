@@ -111,7 +111,10 @@ impl EtckeeperGuard {
 
         if !add_output.status.success() {
             let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
-            return Err(EtckeeperError::GitCommandFailed(format!("git add failed: {}", stderr)));
+            return Err(EtckeeperError::GitCommandFailed(format!(
+                "git add failed: {}",
+                stderr
+            )));
         }
 
         let commit_output = Command::new("git")
@@ -122,8 +125,13 @@ impl EtckeeperGuard {
         if !commit_output.status.success() {
             let stderr = String::from_utf8_lossy(&commit_output.stderr).to_string();
             // git commit fails if there is nothing to commit, which is fine
-            if !stderr.contains("nothing to commit") && !String::from_utf8_lossy(&commit_output.stdout).contains("nothing to commit") {
-                return Err(EtckeeperError::GitCommandFailed(format!("git commit failed: {}", stderr)));
+            if !stderr.contains("nothing to commit")
+                && !String::from_utf8_lossy(&commit_output.stdout).contains("nothing to commit")
+            {
+                return Err(EtckeeperError::GitCommandFailed(format!(
+                    "git commit failed: {}",
+                    stderr
+                )));
             }
         }
 

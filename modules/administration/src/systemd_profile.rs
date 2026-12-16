@@ -23,7 +23,11 @@ pub struct SystemdProfile {
 }
 
 impl SystemdProfile {
-    pub fn new(name: impl Into<String>, description: impl Into<String>, exec_start: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        exec_start: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
@@ -50,7 +54,11 @@ impl SystemdProfile {
         self
     }
 
-    pub fn add_env(&mut self, key: impl Into<String>, value: impl Into<String>) -> Result<&mut Self, SystemdProfileError> {
+    pub fn add_env(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<&mut Self, SystemdProfileError> {
         let key = key.into();
         let value = value.into();
 

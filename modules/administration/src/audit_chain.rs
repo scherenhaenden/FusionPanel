@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,8 @@ pub enum AuditVerificationError {
     ModifiedRecord(u64),
 }
 
-pub const GENESIS_PREV_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const GENESIS_PREV_HASH: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
 
 pub fn compute_hash(
     id: u64,
@@ -34,7 +35,10 @@ pub fn compute_hash(
     details: &str,
     prev_hash: &str,
 ) -> String {
-    let input = format!("{}:{}:{}:{}:{}:{}", id, tenant_id, timestamp, action, details, prev_hash);
+    let input = format!(
+        "{}:{}:{}:{}:{}:{}",
+        id, tenant_id, timestamp, action, details, prev_hash
+    );
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
@@ -47,10 +51,19 @@ pub struct AuditHashChain {
 
 impl AuditHashChain {
     pub fn new() -> Self {
-        Self { records: Vec::new() }
+        Self {
+            records: Vec::new(),
+        }
     }
 
-    pub fn append(&mut self, id: u64, tenant_id: String, timestamp: u64, action: String, details: String) -> AuditRecord {
+    pub fn append(
+        &mut self,
+        id: u64,
+        tenant_id: String,
+        timestamp: u64,
+        action: String,
+        details: String,
+    ) -> AuditRecord {
         let prev_hash = if let Some(last) = self.records.last() {
             last.hash.clone()
         } else {

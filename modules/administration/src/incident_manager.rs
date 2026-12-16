@@ -48,8 +48,14 @@ pub struct Alert {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventType {
     Created,
-    StateChanged { from: IncidentState, to: IncidentState },
-    SeverityEscalated { from: Severity, to: Severity },
+    StateChanged {
+        from: IncidentState,
+        to: IncidentState,
+    },
+    SeverityEscalated {
+        from: Severity,
+        to: Severity,
+    },
     NoteAdded(String),
     AlertRepeated(String),
 }
@@ -104,10 +110,13 @@ impl IncidentManager {
 
     pub fn receive_alert(&mut self, alert: Alert, now: DateTime<Utc>) -> Uuid {
         let fingerprint = alert.fingerprint.clone();
-        
+
         if let Some(&id) = self.active_incidents.get(&fingerprint) {
-            let incident = self.incidents.get_mut(&id).expect("Incident should exist if in active_incidents");
-            
+            let incident = self
+                .incidents
+                .get_mut(&id)
+                .expect("Incident should exist if in active_incidents");
+
             let time_since_last = now.signed_duration_since(incident.last_alert_time);
             if time_since_last <= self.dedup_window {
                 incident.duplicate_count = incident.duplicate_count.saturating_add(1);
@@ -117,12 +126,12 @@ impl IncidentManager {
                     event_type: EventType::AlertRepeated(alert.message.clone()),
                 });
             }
-            
+
             incident.last_alert_time = now;
             incident.latest_alert_message = alert.message;
             return id;
         }
-        
+
         let id = Uuid::new_v4();
         let incident = Incident {
             id,
@@ -142,7 +151,7 @@ impl IncidentManager {
             duplicate_count: 0,
             latest_alert_message: alert.message,
         };
-        
+
         self.incidents.insert(id, incident);
         self.active_incidents.insert(fingerprint, id);
         id
@@ -157,7 +166,10 @@ impl IncidentManager {
         incident.acknowledged_at = Some(now);
         incident.timeline.push(TimelineEvent {
             timestamp: now,
-            event_type: EventType::StateChanged { from: IncidentState::Open, to: IncidentState::Acknowledged },
+            event_type: EventType::StateChanged {
+                from: IncidentState::Open,
+                to: IncidentState::Acknowledged,
+            },
         });
         Ok(())
     }
@@ -171,7 +183,10 @@ impl IncidentManager {
         incident.resolved_at = Some(now);
         incident.timeline.push(TimelineEvent {
             timestamp: now,
-            event_type: EventType::StateChanged { from: IncidentState::Acknowledged, to: IncidentState::Resolved },
+            event_type: EventType::StateChanged {
+                from: IncidentState::Acknowledged,
+                to: IncidentState::Resolved,
+            },
         });
         Ok(())
     }
@@ -185,17 +200,25 @@ impl IncidentManager {
         incident.closed_at = Some(now);
         incident.timeline.push(TimelineEvent {
             timestamp: now,
-            event_type: EventType::StateChanged { from: IncidentState::Resolved, to: IncidentState::Closed },
+            event_type: EventType::StateChanged {
+                from: IncidentState::Resolved,
+                to: IncidentState::Closed,
+            },
         });
-        
+
         if self.active_incidents.get(&incident.fingerprint) == Some(&id) {
             self.active_incidents.remove(&incident.fingerprint);
         }
-        
+
         Ok(())
     }
 
-    pub fn add_note(&mut self, id: Uuid, note: String, now: DateTime<Utc>) -> Result<(), IncidentError> {
+    pub fn add_note(
+        &mut self,
+        id: Uuid,
+        note: String,
+        now: DateTime<Utc>,
+    ) -> Result<(), IncidentError> {
         let incident = self.incidents.get_mut(&id).ok_or(IncidentError::NotFound)?;
         incident.timeline.push(TimelineEvent {
             timestamp: now,
@@ -220,20 +243,24 @@ impl IncidentManager {
             if let Some(mut incident) = self.incidents.remove(&id) {
                 let old_sev = incident.current_severity;
                 let new_sev = old_sev.escalate();
-                
+
                 if self.active_incidents.get(&incident.fingerprint) == Some(&id) {
                     self.active_incidents.remove(&incident.fingerprint);
                 }
-                
+
                 incident.current_severity = new_sev;
                 incident.fingerprint.severity = new_sev;
                 incident.last_escalated_at = now;
                 incident.timeline.push(TimelineEvent {
                     timestamp: now,
-                    event_type: EventType::SeverityEscalated { from: old_sev, to: new_sev },
+                    event_type: EventType::SeverityEscalated {
+                        from: old_sev,
+                        to: new_sev,
+                    },
                 });
-                
-                self.active_incidents.insert(incident.fingerprint.clone(), id);
+
+                self.active_incidents
+                    .insert(incident.fingerprint.clone(), id);
                 self.incidents.insert(id, incident);
             }
         }
@@ -242,14 +269,16 @@ impl IncidentManager {
     pub fn mtta(&self) -> Option<Duration> {
         let mut total_ms = 0;
         let mut count = 0;
-        
+
         for incident in self.incidents.values() {
             if let Some(ack) = incident.acknowledged_at {
-                total_ms += ack.signed_duration_since(incident.created_at).num_milliseconds();
+                total_ms += ack
+                    .signed_duration_since(incident.created_at)
+                    .num_milliseconds();
                 count += 1;
             }
         }
-        
+
         if count > 0 {
             Some(Duration::milliseconds(total_ms / count))
         } else {
@@ -260,14 +289,16 @@ impl IncidentManager {
     pub fn mttr(&self) -> Option<Duration> {
         let mut total_ms = 0;
         let mut count = 0;
-        
+
         for incident in self.incidents.values() {
             if let Some(res) = incident.resolved_at {
-                total_ms += res.signed_duration_since(incident.created_at).num_milliseconds();
+                total_ms += res
+                    .signed_duration_since(incident.created_at)
+                    .num_milliseconds();
                 count += 1;
             }
         }
-        
+
         if count > 0 {
             Some(Duration::milliseconds(total_ms / count))
         } else {

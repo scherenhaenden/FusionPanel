@@ -94,8 +94,8 @@ fn test_multi_resource_violation() {
     };
 
     let request = ResourceRequest {
-        domains: 4,     // 2 + 4 = 6 > 5
-        databases: 3,   // 1 + 3 = 4 > 3
+        domains: 4,   // 2 + 4 = 6 > 5
+        databases: 3, // 1 + 3 = 4 > 3
         mailboxes: 4,
         storage_bytes: 600, // 500 + 600 = 1100 > 1000
         memory_bytes: 800,
@@ -105,14 +105,14 @@ fn test_multi_resource_violation() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.violations.len(), 3);
-    
+
     assert!(err.violations.contains(&QuotaViolation {
         resource: "domains".to_string(),
         requested_total: 6,
         limit: 5,
         remaining: 3,
     }));
-    
+
     assert!(err.violations.contains(&QuotaViolation {
         resource: "databases".to_string(),
         requested_total: 4,
@@ -154,7 +154,7 @@ fn test_zero_quota_edge_cases() {
         storage_bytes: 0,
         memory_bytes: 0,
     };
-    
+
     assert!(TenantQuotaGuard::evaluate(&limits, &usage, &request_zero).is_ok());
 
     // Requesting anything should fail
