@@ -88,12 +88,12 @@ struct CapabilitiesResponse {
     unavailable: Vec<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorResponse {
     error: ErrorDetail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorDetail {
     code: &'static str,
     message: &'static str,

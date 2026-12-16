@@ -540,7 +540,7 @@ fn parse_request(header: &[u8], token: &str, port: u16) -> Result<(String, usize
         let (name, value) = line.split_once(':').ok_or("invalid header")?;
         if name.is_empty()
             || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || value.bytes().any(|b| b < 32 || b >= 127)
+            || value.bytes().any(|b| !(32..127).contains(&b))
         {
             return Err("invalid header".into());
         }
