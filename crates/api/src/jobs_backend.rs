@@ -12,7 +12,7 @@ type Result<T> = std::result::Result<T, JobStoreError>;
 
 pub(super) enum ApiJobs {
     Sqlite(JobStore),
-    Postgres(PostgresJobStore),
+    Postgres(Box<PostgresJobStore>),
 }
 
 // The PostgreSQL client is synchronous. Hand the Tokio worker to the runtime
@@ -77,7 +77,7 @@ impl ApiJobs {
         let source = JobStore::new(path)?;
         let pg = PostgresJobStore::connect_with_ca(&dsn, &roots)?;
         pg.verify_fenced_source(&source)?;
-        Ok(Self::Postgres(pg))
+        Ok(Self::Postgres(Box::new(pg)))
     }
 
     pub(super) fn create(&self, kind: &str, payload: &Value) -> Result<JobId> {
