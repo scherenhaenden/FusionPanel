@@ -56,6 +56,7 @@ impl JobStore {
                 payload TEXT NOT NULL,
                 state TEXT NOT NULL,
                 worker_id TEXT,
+                target_node TEXT,
                 error_text TEXT,
                 idempotency_key TEXT UNIQUE,
                 idempotency_fingerprint TEXT,
@@ -80,6 +81,9 @@ impl JobStore {
                 [],
             )?;
         }
+        if !Self::has_column(&tx, "target_node")? {
+            tx.execute("ALTER TABLE jobs ADD COLUMN target_node TEXT", [])?;
+        }
         if !Self::has_column(&tx, "claim_epoch")? {
             tx.execute(
                 "ALTER TABLE jobs ADD COLUMN claim_epoch INTEGER NOT NULL DEFAULT 0",
@@ -102,13 +106,43 @@ impl JobStore {
 
     /// Create a new job.
     pub fn create(&self, kind: &str, payload: &Value) -> Result<JobId, JobStoreError> {
+        self.create_with_target(kind, payload, None)
+    }
+
+    /// Create a job claimable only by the specified node's worker.
+    pub fn create_targeted(
+        &self,
+        kind: &str,
+        payload: &Value,
+        target_node: &str,
+    ) -> Result<JobId, JobStoreError> {
+        if target_node.is_empty() || target_node.len() > 255
+            || target_node.trim() != target_node || target_node.chars().any(char::is_control)
+        {
+            return Err(JobStoreError::MalformedData("invalid target node".into()));
+        }
+        self.create_with_target(kind, payload, Some(target_node))
+    }
+
+    /// Inspect the target without changing the existing Job wire format.
+    pub fn get_target_node(&self, id: &JobId) -> Result<Option<String>, JobStoreError> {
+        self.conn.query_row("SELECT target_node FROM jobs WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?.ok_or_else(|| JobStoreError::NotFound(id.clone()))
+    }
+
+    fn create_with_target(
+        &self,
+        kind: &str,
+        payload: &Value,
+        target_node: Option<&str>,
+    ) -> Result<JobId, JobStoreError> {
         let id = Uuid::new_v4().to_string();
         let payload_str = serde_json::to_string(payload)
             .map_err(|error| JobStoreError::MalformedData(error.to_string()))?;
         let now = Utc::now().to_rfc3339();
         self.conn.execute(
-            "INSERT INTO jobs (id, kind, payload, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![id, kind, payload_str, JobState::Queued.as_str(), now],
+            "INSERT INTO jobs (id, kind, payload, state, created_at, updated_at, target_node) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            params![id, kind, payload_str, JobState::Queued.as_str(), now, target_node],
         )?;
         Ok(id)
     }
@@ -213,13 +247,14 @@ impl JobStore {
 
         let job_id: Option<String> = {
             let mut stmt = tx.prepare(
-                "SELECT id FROM jobs WHERE state = ?1 OR (state = ?2 AND julianday(updated_at) <= julianday(?3)) ORDER BY CASE WHEN state = ?1 THEN 0 ELSE 1 END, created_at ASC, id ASC LIMIT 1",
+                "SELECT id FROM jobs WHERE (state = ?1 OR (state = ?2 AND julianday(updated_at) <= julianday(?3))) AND (target_node IS NULL OR target_node = ?4) ORDER BY CASE WHEN state = ?1 THEN 0 ELSE 1 END, created_at ASC, id ASC LIMIT 1",
             )?;
             stmt.query_row(
                 params![
                     JobState::Queued.as_str(),
                     JobState::Running.as_str(),
-                    lease_cutoff
+                    lease_cutoff,
+                    worker_id
                 ],
                 |row| row.get(0),
             )
@@ -579,6 +614,35 @@ impl JobStore {
 mod lease_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn targeted_jobs_cannot_be_claimed_or_reclaimed_by_other_nodes() {
+        let mut store = JobStore::in_memory().unwrap();
+        let targeted = store.create_targeted("agent_operation", &json!({}), "node-a").unwrap();
+        let legacy = store.create("legacy", &json!({})).unwrap();
+        assert_eq!(store.get_target_node(&targeted).unwrap().as_deref(), Some("node-a"));
+        assert_eq!(store.get_target_node(&legacy).unwrap(), None);
+        let now = Utc::now();
+        assert_eq!(store.claim_at("node-b", now).unwrap().unwrap().id, legacy);
+        assert!(store.claim_at("node-b", now).unwrap().is_none());
+        assert_eq!(store.claim_at("node-a", now).unwrap().unwrap().id, targeted);
+        let expired = now + Duration::seconds(JOB_LEASE_TIMEOUT_SECONDS + 2);
+        let reclaimed = store.claim_at("node-b", expired).unwrap().unwrap();
+        assert_eq!(reclaimed.id, legacy);
+        assert!(store.claim_at("node-b", expired).unwrap().is_none());
+        assert_eq!(store.claim_at("node-a", expired).unwrap().unwrap().id, targeted);
+    }
+
+    #[test]
+    fn legacy_schema_migrates_without_targeting_existing_jobs() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE jobs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, worker_id TEXT, error_text TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);").unwrap();
+        JobStore::init(&conn).unwrap();
+        let store = JobStore { conn };
+        let id = store.create("legacy", &json!({})).unwrap();
+        assert_eq!(store.get_target_node(&id).unwrap(), None);
+        assert!(store.create_targeted("agent", &json!({}), " ").is_err());
+    }
 
     #[test]
     fn expired_running_job_can_be_reclaimed_but_live_lease_cannot() {
