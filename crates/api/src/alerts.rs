@@ -452,8 +452,10 @@ pub(super) async fn evaluate_sample(
                 triggered,
                 value,
                 &transition_at,
-                &payload,
-                super::plugins::alert_tenant(&rule.rule.id),
+                observability::alert_store::PluginAlertContext {
+                    payload: &payload,
+                    tenant: super::plugins::alert_tenant(&rule.rule.id),
+                },
             )
             .map_err(map_store_error)?;
         let Some(delivery_id) = delivery_id else {
@@ -518,8 +520,10 @@ async fn evaluate_uptime_value(
                 triggered,
                 value,
                 &transition_at,
-                &payload,
-                super::plugins::alert_tenant(&rule.rule.id),
+                observability::alert_store::PluginAlertContext {
+                    payload: &payload,
+                    tenant: super::plugins::alert_tenant(&rule.rule.id),
+                },
             )
             .map_err(map_store_error)?;
         let Some(delivery_id) = delivery_id else {
