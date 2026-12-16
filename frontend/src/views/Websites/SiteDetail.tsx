@@ -1,5 +1,6 @@
 import { t } from '../../localization';
 import React, { useEffect, useState } from 'react';
+import { SiteTerminal } from '../../components/SiteTerminal';
 import {
   ApplyWebsiteTlsRequest,
   WebsiteRecord,
@@ -52,6 +53,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
   onDeleteTls,
   onClose,
 }) => {
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [mode, setMode] = useState<WebsiteTlsMode>(tls?.mode || 'acme_http01');
   const [acmeDirectoryUrl, setAcmeDirectoryUrl] = useState(
     tls?.acme_directory_url || DEFAULT_ACME_DIRECTORY_URL,
@@ -139,6 +141,10 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
         </button>
       </div>
 
+      <button type="button" className="mb-4 rounded border px-3 py-2 text-sm" onClick={() => setTerminalOpen(!terminalOpen)}>
+        {terminalOpen ? 'Close SSH terminal' : 'Open SSH terminal'}
+      </button>
+      {terminalOpen && <SiteTerminal key={site.id} siteId={site.id} />}
       <dl className="grid gap-4 sm:grid-cols-2">
         <div>
           <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Domain</dt>
