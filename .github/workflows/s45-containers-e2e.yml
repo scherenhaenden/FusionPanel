@@ -1,0 +1,48 @@
+name: Sprint 45 real container journeys
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s45-containers-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s45-runtime-limits-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      npm_config_maxsockets: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch locked dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path crates/agent/Cargo.toml
+          npm ci --prefix frontend
+          npm ci --prefix tests/e2e/browser
+          tests/e2e/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Test agent resource handling
+        run: cargo test --locked --manifest-path crates/agent/Cargo.toml resource_limits_reach_docker_and_change_in_place
+      - name: Exercise real Docker lifecycle and volume persistence
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          df -h / /tmp "$docker_root"
+          docker system df
+          for path in / /tmp "$docker_root"; do
+            test "$(df -Pk "$path" | awk 'NR==2 {print $4}')" -ge 2097152
+          done
+          timeout 40m bash tests/e2e/containers/run.sh

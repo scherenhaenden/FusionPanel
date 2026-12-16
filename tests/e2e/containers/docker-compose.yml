@@ -121,7 +121,7 @@ services:
       FUSIONPANEL_AGENT_STATE_DIR: /var/lib/fusionpanel-agent
       DOCKER_HOST: unix:///var/run/docker.sock
     volumes:
-      - "${FUSIONPANEL_S13_REPO_ROOT}/crates/agent/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
+      - "${FUSIONPANEL_S13_REPO_ROOT}/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
       - "${FUSIONPANEL_S13_AGENT_STATE_DIR:?set agent state dir}:/var/lib/fusionpanel-agent:rw"
       - "${FUSIONPANEL_S13_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
     logging: *sprint13-logging
