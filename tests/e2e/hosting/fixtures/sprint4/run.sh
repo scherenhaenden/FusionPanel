@@ -228,7 +228,12 @@ if ! docker_compose_version=$(docker compose version) || [ -z "$docker_compose_v
   printf 'BLOCKED: could not record the Docker Compose version.\n' >&2
   exit 2
 fi
-if docker_buildx_version=$(docker buildx version 2>/dev/null) && [ -n "$docker_buildx_version" ]; then
+if [ "${FUSIONPANEL_S43_LEGACY_DOCKER_BUILD:-0}" = 1 ]; then
+  # The hosted identity lane uses the existing legacy build path to avoid
+  # starting a separate Buildx daemon container.
+  docker_buildx_version="disabled-for-hosted-identity-lane"
+  use_buildx=0
+elif docker_buildx_version=$(docker buildx version 2>/dev/null) && [ -n "$docker_buildx_version" ]; then
   use_buildx=1
 else
   docker_buildx_version="legacy-docker-build"
