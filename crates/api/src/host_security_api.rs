@@ -115,7 +115,13 @@ async fn apply_security(
         .jobs_store
         .lock()
         .await
-        .create_idempotent("host_operation", &payload, key, &fingerprint)
+        .create_targeted_idempotent(
+            "agent_operation",
+            &payload,
+            key,
+            &fingerprint,
+            &node_id.to_string(),
+        )
         .map_err(node_jobs::map_job_error)?;
     Ok((
         if created {
