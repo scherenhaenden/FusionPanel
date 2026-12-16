@@ -1,14 +1,8 @@
+FROM docker:27-cli AS docker_cli
 ARG UBUNTU_BASE=ubuntu:24.04@sha256:77eb101c607d6e3d4f5ad0c8a02c2136c689b98aba1f359e6502ba517e5c57ec
 FROM ${UBUNTU_BASE}
 
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN (for attempt in 1 2 3 4; do apt-get update && exit 0; sleep 10; done; exit 1) \
-    && apt-get install --no-install-recommends -y \
-      ca-certificates \
-      docker.io \
-      libgcc-s1 \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 
 COPY start-agent.sh /usr/local/bin/start-sprint13-agent.sh
 RUN chmod 0555 /usr/local/bin/start-sprint13-agent.sh
