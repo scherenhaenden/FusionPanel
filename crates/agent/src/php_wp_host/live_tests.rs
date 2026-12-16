@@ -193,3 +193,46 @@ fn real_fpm_pools_serve_distinct_tenants() {
     assert!(request(&sockets[1], &scripts[1]).ends_with("tenant-b-private:blocked:blocked:locked"));
     drop(fpm);
 }
+
+#[test]
+#[ignore = "exports production-rendered pool settings for hosted non-root UID acceptance"]
+fn export_nonroot_container_pools() {
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let output =
+        PathBuf::from(std::env::var_os("FP_UID_RENDER_DIR").expect("fixture output required"));
+    assert!(output.is_absolute() && output.is_dir());
+    for uid in [1001, 1002] {
+        let root = PathBuf::from(format!("/fixture/sites/site-{uid}"));
+        let socket = root.join("fpm.sock");
+        let target = PhpPoolTarget {
+            site_id: Uuid::from_u128(uid.into()),
+            user: format!("tenant{uid}"),
+            uid,
+            nginx_user: "www-data".into(),
+            site_root: root,
+            pool_directory: "/fixture/config".into(),
+            nginx_include: "/fixture/config/nginx.conf".into(),
+            fpm_binary: "/usr/local/sbin/php-fpm".into(),
+            fpm_config: "/fixture/config/fpm.conf".into(),
+            fpm_service: "php-fpm.service".into(),
+        };
+        let (pool, _) = render_php_pool(&target, socket.to_str().unwrap());
+        // Container runtime supplies the UID. A non-root master cannot chown
+        // sockets or switch identities, so omit only those directives.
+        let settings = pool
+            .lines()
+            .filter(|line| {
+                !["user =", "group =", "listen.owner =", "listen.group ="]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(output.join(format!("site-{uid}.conf")),
+            format!("[global]\ndaemonize = no\npid = /tmp/fpm.pid\nerror_log = /dev/stderr\n{settings}\n")).unwrap();
+    }
+}
