@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PluginExtensions } from '../../components/PluginExtensions';
 import {
   ApplyWebsiteTlsRequest,
   WebsiteRecord,
@@ -341,6 +342,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
         </div>
       </form>
     </div>
+    <PluginExtensions slot="site_details" siteId={site.id} />
   </section>
   );
 };

@@ -1,3 +1,5 @@
+jest.mock('../api/pluginExtensions', () => ({ getPluginExtensions: jest.fn().mockResolvedValue([]) }));
+
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';

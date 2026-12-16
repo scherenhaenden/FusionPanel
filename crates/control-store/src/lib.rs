@@ -28,6 +28,7 @@ mod mobility_ext;
 mod net_db_ext;
 mod otel_ext;
 mod php_ext;
+mod plugin_outbox;
 mod security;
 mod telemetry;
 mod tls;
@@ -1075,6 +1076,21 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 20)?;
         }
 
+        tx.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS plugin_events (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, hook TEXT NOT NULL,
+                event_json TEXT NOT NULL, occurred_at TEXT NOT NULL, expanded INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS plugin_deliveries (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plugin_id TEXT NOT NULL,
+                hook TEXT NOT NULL, event_json TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                next_at INTEGER NOT NULL DEFAULT 0, lease_until INTEGER NOT NULL DEFAULT 0,
+                lease_token TEXT, status TEXT NOT NULL DEFAULT 'pending'
+            );
+            CREATE INDEX IF NOT EXISTS idx_plugin_delivery_ready ON plugin_deliveries(status, next_at, lease_until);
+            "#,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1558,6 +1574,8 @@ impl ControlStore {
         }
     }
 }
+
+pub use plugin_outbox::{PluginDelivery, PluginEvent};
 
 #[cfg(test)]
 mod tests {
