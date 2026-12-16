@@ -60,6 +60,7 @@ cp "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" "$api_ctx/Dock
 cp "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh" "$api_ctx/seed-admin.sh"
 cp "$script_dir/Dockerfile" "$node_ctx/Dockerfile"
 cp "$script_dir/start-node.sh" "$node_ctx/start-node.sh"
+bash "$repo_root/tests/e2e/hosting/fixtures/sprint3/prepare-node-base.sh" "$node_ctx/Dockerfile"
 
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/Cargo.toml" -p fusionpanel-api -p fusionpanel-cli
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --target-dir "$repo_root/target" --bin fusionpanel-agent --bin fusionpanel-nginx-helper
