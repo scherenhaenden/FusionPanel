@@ -12,7 +12,7 @@ p=(podman --root "$base/store" --runroot "$runroot" --storage-driver vfs)
 cleanup() {
   "${p[@]}" rm -f "$name" >/dev/null 2>&1 || true
   "${p[@]}" rmi -f "$image" >/dev/null 2>&1 || true
-  rm -rf -- "$base" "$runroot"
+  "${p[@]}" unshare rm -rf -- "$base" "$runroot"
 }
 trap cleanup EXIT
 df -h /tmp
@@ -47,7 +47,18 @@ if [[ -n "${FP_S45_DEB:-}" ]]; then
   test -f "$FP_S45_DEB"
   "${p[@]}" cp "$FP_S45_DEB" "$name:/tmp/fusionpanel.deb"
   "${p[@]}" exec "$name" dpkg -i /tmp/fusionpanel.deb
+  diagnose() {
+    "${p[@]}" exec "$name" systemctl status --no-pager --full fusionpanel.service fusionpanel-agent.service fusionpanel-nginx-helper.service || true
+    "${p[@]}" exec "$name" journalctl --no-pager -n 80 -u fusionpanel.service -u fusionpanel-agent.service -u fusionpanel-nginx-helper.service || true
+  }
+  trap 'diagnose; cleanup' EXIT
   check_services() {
+    for attempt in $(seq 1 20); do
+      if "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel.service fusionpanel-agent.service fusionpanel-nginx-helper.service; then
+        break
+      fi
+      sleep 1
+    done
     "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel.service
     "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel-agent.service
     "${p[@]}" exec "$name" systemctl is-active --quiet fusionpanel-nginx-helper.service
@@ -64,5 +75,6 @@ if [[ -n "${FP_S45_DEB:-}" ]]; then
   check_services
   "${p[@]}" exec "$name" dpkg --remove fusionpanel
   "${p[@]}" exec "$name" sh -c 'test ! -x /usr/bin/fusionpanel-api && test -d /var/lib/fusionpanel'
+  trap cleanup EXIT
   echo 'PASS real package install, service restart, reinstall and removal in rootless systemd'
 fi
