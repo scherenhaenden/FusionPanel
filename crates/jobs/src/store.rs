@@ -121,8 +121,10 @@ impl JobStore {
     }
 
     fn validate_target(target_node: &str) -> Result<(), JobStoreError> {
-        if target_node.is_empty() || target_node.len() > 255
-            || target_node.trim() != target_node || target_node.chars().any(char::is_control)
+        if target_node.is_empty()
+            || target_node.len() > 255
+            || target_node.trim() != target_node
+            || target_node.chars().any(char::is_control)
         {
             return Err(JobStoreError::MalformedData("invalid target node".into()));
         }
@@ -131,8 +133,12 @@ impl JobStore {
 
     /// Inspect the target without changing the existing Job wire format.
     pub fn get_target_node(&self, id: &JobId) -> Result<Option<String>, JobStoreError> {
-        self.conn.query_row("SELECT target_node FROM jobs WHERE id = ?1", [id], |row| row.get(0))
-            .optional()?.ok_or_else(|| JobStoreError::NotFound(id.clone()))
+        self.conn
+            .query_row("SELECT target_node FROM jobs WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| JobStoreError::NotFound(id.clone()))
     }
 
     fn create_with_target(
@@ -173,7 +179,13 @@ impl JobStore {
         target_node: &str,
     ) -> Result<(JobId, bool), JobStoreError> {
         Self::validate_target(target_node)?;
-        self.create_idempotent_with_target(kind, payload, idempotency_key, fingerprint, Some(target_node))
+        self.create_idempotent_with_target(
+            kind,
+            payload,
+            idempotency_key,
+            fingerprint,
+            Some(target_node),
+        )
     }
 
     fn create_idempotent_with_target(
@@ -663,9 +675,14 @@ mod lease_tests {
     #[test]
     fn targeted_jobs_cannot_be_claimed_or_reclaimed_by_other_nodes() {
         let mut store = JobStore::in_memory().unwrap();
-        let targeted = store.create_targeted("agent_operation", &json!({}), "node-a").unwrap();
+        let targeted = store
+            .create_targeted("agent_operation", &json!({}), "node-a")
+            .unwrap();
         let legacy = store.create("legacy", &json!({})).unwrap();
-        assert_eq!(store.get_target_node(&targeted).unwrap().as_deref(), Some("node-a"));
+        assert_eq!(
+            store.get_target_node(&targeted).unwrap().as_deref(),
+            Some("node-a")
+        );
         assert_eq!(store.get_target_node(&legacy).unwrap(), None);
         let now = Utc::now();
         assert_eq!(store.claim_at("node-b", now).unwrap().unwrap().id, legacy);
@@ -675,18 +692,34 @@ mod lease_tests {
         let reclaimed = store.claim_at("node-b", expired).unwrap().unwrap();
         assert_eq!(reclaimed.id, legacy);
         assert!(store.claim_at("node-b", expired).unwrap().is_none());
-        assert_eq!(store.claim_at("node-a", expired).unwrap().unwrap().id, targeted);
+        assert_eq!(
+            store.claim_at("node-a", expired).unwrap().unwrap().id,
+            targeted
+        );
     }
 
     #[test]
     fn idempotency_includes_target() {
         let mut store = JobStore::in_memory().unwrap();
         let data = json!({"value": 1});
-        let (id, created) = store.create_targeted_idempotent("agent", &data, "key", &data, "node-a").unwrap();
+        let (id, created) = store
+            .create_targeted_idempotent("agent", &data, "key", &data, "node-a")
+            .unwrap();
         assert!(created);
-        assert_eq!(store.create_targeted_idempotent("agent", &data, "key", &data, "node-a").unwrap(), (id, false));
-        assert!(matches!(store.create_targeted_idempotent("agent", &data, "key", &data, "node-b"), Err(JobStoreError::IdempotencyConflict)));
-        assert!(matches!(store.create_idempotent("agent", &data, "key", &data), Err(JobStoreError::IdempotencyConflict)));
+        assert_eq!(
+            store
+                .create_targeted_idempotent("agent", &data, "key", &data, "node-a")
+                .unwrap(),
+            (id, false)
+        );
+        assert!(matches!(
+            store.create_targeted_idempotent("agent", &data, "key", &data, "node-b"),
+            Err(JobStoreError::IdempotencyConflict)
+        ));
+        assert!(matches!(
+            store.create_idempotent("agent", &data, "key", &data),
+            Err(JobStoreError::IdempotencyConflict)
+        ));
     }
 
     #[test]

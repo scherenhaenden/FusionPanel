@@ -27,7 +27,9 @@ use uuid::Uuid;
 
 use super::{
     node_jobs,
-    websites::{require_website_permission, website_authorization_context, WebsiteAuthorizationContext},
+    websites::{
+        require_website_permission, website_authorization_context, WebsiteAuthorizationContext,
+    },
     AppState, ErrorDetail, ErrorResponse,
 };
 
@@ -302,9 +304,7 @@ async fn create_target(
         ));
     }
     if webhook_secret.len() < 8 {
-        return Err(bad_request(
-            "webhook_secret must be at least 8 characters",
-        ));
+        return Err(bad_request("webhook_secret must be at least 8 characters"));
     }
 
     let spec = NewCicdGitTargetSpec {
@@ -391,8 +391,8 @@ async fn receive_webhook(
         return Err(unauthorized("Invalid X-Hub-Signature-256 signature"));
     }
 
-    let payload: WebhookPayload = serde_json::from_slice(&body)
-        .map_err(|_| bad_request("Invalid webhook JSON payload"))?;
+    let payload: WebhookPayload =
+        serde_json::from_slice(&body).map_err(|_| bad_request("Invalid webhook JSON payload"))?;
     let commit_sha = payload
         .commit_sha
         .or(payload.after)
@@ -433,26 +433,27 @@ async fn receive_webhook(
         )
         .map_err(map_store_err)?;
 
-    let preview = if build.status == "succeeded" && (payload.pr_number.is_some() || payload.create_preview) {
-        let expires_at = (now + Duration::hours(24)).to_rfc3339();
-        Some(
-            store
-                .create_cicd_preview(
-                    target.tenant_id,
-                    target.id,
-                    build.id,
-                    &commit_sha,
-                    &target.domain,
-                    payload.pr_number,
-                    24,
-                    &expires_at,
-                    &now_str,
-                )
-                .map_err(map_store_err)?,
-        )
-    } else {
-        None
-    };
+    let preview =
+        if build.status == "succeeded" && (payload.pr_number.is_some() || payload.create_preview) {
+            let expires_at = (now + Duration::hours(24)).to_rfc3339();
+            Some(
+                store
+                    .create_cicd_preview(
+                        target.tenant_id,
+                        target.id,
+                        build.id,
+                        &commit_sha,
+                        &target.domain,
+                        payload.pr_number,
+                        24,
+                        &expires_at,
+                        &now_str,
+                    )
+                    .map_err(map_store_err)?,
+            )
+        } else {
+            None
+        };
 
     Ok((
         StatusCode::ACCEPTED,
@@ -572,7 +573,10 @@ async fn trigger_build(
         )
         .map_err(map_store_err)?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "build": build, "execution_mode": "simulation" }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "build": build, "execution_mode": "simulation" })),
+    ))
 }
 
 async fn get_build(
@@ -887,7 +891,10 @@ async fn request_promotion(
             .get_cicd_deploy_window(tenant_id, wid)
             .map_err(map_store_err)?
             .ok_or_else(|| not_found("Deployment window not found"))?;
-        if env == "staging" && window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+        if env == "staging"
+            && window.enabled
+            && !is_within_window(now_dt, &window.window_start, &window.window_end)
+        {
             initial_status = "scheduled";
             scheduled_for = Some(window.window_start);
         }
@@ -958,7 +965,8 @@ async fn approve_promotion(
             .get_cicd_deploy_window(tenant_id, wid)
             .map_err(map_store_err)?
         {
-            if window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end) {
+            if window.enabled && !is_within_window(now_dt, &window.window_start, &window.window_end)
+            {
                 final_status = "scheduled";
             }
         }
@@ -1457,7 +1465,9 @@ mod tests {
                     .uri(format!("/v1/cicd/targets/{target_id}/builds"))
                     .header("Authorization", format!("Bearer {alice_token}"))
                     .header("Content-Type", "application/json")
-                    .body(Body::from(json!({ "commit_sha": "cafe1234567" }).to_string()))
+                    .body(Body::from(
+                        json!({ "commit_sha": "cafe1234567" }).to_string(),
+                    ))
                     .unwrap(),
             )
             .await

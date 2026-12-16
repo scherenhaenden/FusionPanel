@@ -99,7 +99,13 @@ fn map_store_error(err: StoreError) -> Response {
 }
 
 fn parse_uuid(raw: &str, label: &str) -> Result<Uuid, Response> {
-    Uuid::parse_str(raw).map_err(|_| json_error(StatusCode::BAD_REQUEST, "bad_request", format!("Invalid {label}")))
+    Uuid::parse_str(raw).map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            format!("Invalid {label}"),
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +167,13 @@ async fn get_compose_stack(
     let stack = store
         .get_compose_stack_for_tenant(stack_id, tenant_id)
         .map_err(map_store_error)?
-        .ok_or_else(|| json_error(StatusCode::NOT_FOUND, "not_found", "Compose stack not found"))?;
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
     Ok(Json(json!({ "stack": stack })))
 }
 
@@ -271,7 +283,9 @@ async fn register_host_gpu(
     let now = Utc::now().to_rfc3339();
 
     let mut store = state.control_store.lock().await;
-    let gpu = store.register_host_gpu(body, &now).map_err(map_store_error)?;
+    let gpu = store
+        .register_host_gpu(body, &now)
+        .map_err(map_store_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "gpu": gpu }))))
 }
 
@@ -394,7 +408,13 @@ async fn attach_stack_gpu_passthrough(
     store
         .get_compose_stack_for_tenant(stack_id, tenant_id)
         .map_err(map_store_error)?
-        .ok_or_else(|| json_error(StatusCode::NOT_FOUND, "not_found", "Compose stack not found"))?;
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
     let allocation = store
         .attach_gpu_passthrough(
             tenant_id,
@@ -568,8 +588,7 @@ mod tests {
         let identity_store = SqliteIdentityStore::in_memory().unwrap();
         let control_store = ControlStore::new_in_memory().unwrap();
         let jobs_store = fusionpanel_jobs::JobStore::in_memory().unwrap();
-        let alerts_store =
-            observability::alert_store::AlertStore::in_memory(None).unwrap();
+        let alerts_store = observability::alert_store::AlertStore::in_memory(None).unwrap();
         AppState {
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(identity_store)),

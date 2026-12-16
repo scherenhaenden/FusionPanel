@@ -4,8 +4,13 @@ mod admin;
 mod admin_ext;
 mod alerts;
 mod audit_mfa;
+mod backup_ext;
 mod backups;
 mod billing;
+mod build_runtime;
+mod cicd_ext;
+mod cloudpanel_ext;
+mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -15,28 +20,23 @@ mod deployments;
 mod dns;
 mod files;
 mod ga_ext;
+mod ha_mig_ext;
+mod host_security_api;
+mod host_services_api;
+mod kubernetes;
+mod limits_ext;
 mod mail;
+mod mesh_tls;
 mod metrics;
 mod migrations;
 mod mobility_ext;
-mod node_jobs;
-mod host_services_api;
-mod mesh_tls;
-mod kubernetes;
-mod backup_ext;
-mod cicd_ext;
-mod build_runtime;
-mod cloudpanel_ext;
-mod compliance_ext;
-mod ha_mig_ext;
-mod limits_ext;
-mod host_security_api;
 mod net_db_ext;
+mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod plugins;
-mod telemetry;
 mod realtime;
+mod telemetry;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
@@ -416,8 +416,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("non-loopback HTTP requires explicit FUSIONPANEL_ALLOW_INSECURE_HTTP=1".into());
     }
     if let Some(address) = env::var_os("FUSIONPANEL_MESH_LISTEN") {
-        let address: std::net::SocketAddr = address.to_str().ok_or("invalid mesh listen address")?.parse()?;
-        if address.ip().is_unspecified() { return Err("mesh listener requires a specific address".into()); }
+        let address: std::net::SocketAddr = address
+            .to_str()
+            .ok_or("invalid mesh listen address")?
+            .parse()?;
+        if address.ip().is_unspecified() {
+            return Err("mesh listener requires a specific address".into());
+        }
         let mesh_listener = TcpListener::bind(address).await?;
         let mesh = mesh_tls::serve(mesh_listener, app.clone(), std::future::pending());
         tokio::select! {
@@ -425,7 +430,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             result = mesh => result?,
         }
     } else {
-        axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
     }
 
     Ok(())

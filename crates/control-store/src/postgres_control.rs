@@ -6,13 +6,13 @@
 
 use crate::{ControlStore, OwnershipMode, ResourceRecord, StoreError};
 use postgres::{Client, Config, Transaction};
-use tokio_postgres_rustls::MakeRustlsConnect;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
+use tokio_postgres_rustls::MakeRustlsConnect;
 use uuid::Uuid;
 
 #[derive(Debug, Error)]
@@ -95,7 +95,8 @@ impl PostgresControlStore {
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         for cert in ca_der {
-            roots.add(rustls::pki_types::CertificateDer::from(cert.clone()))
+            roots
+                .add(rustls::pki_types::CertificateDer::from(cert.clone()))
                 .map_err(|_| invalid("invalid PostgreSQL CA certificate"))?;
         }
         let tls = rustls::ClientConfig::builder()
