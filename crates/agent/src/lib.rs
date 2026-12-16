@@ -30,3 +30,5 @@ pub mod dns_mail_host;
 pub mod host_services;
 pub mod php_wp_host;
 pub mod restic_driver;
+
+pub mod transfer_staging;
