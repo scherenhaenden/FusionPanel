@@ -1034,6 +1034,17 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
     let temp = TempDir::new().unwrap();
     let admin = format!("fixture-{}", Uuid::new_v4().simple());
     let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let database = temp.path().join("status.sqlite");
+    let bootstrap = std::process::Command::new(required_binary("FUSIONPANEL_CLI_BINARY"))
+        .args(["--json", "bootstrap", "operator", "--database-url"])
+        .arg(&database)
+        .args(["--username", "status-admin", "--password"])
+        .arg(format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
+        .output()
+        .expect("bootstrap disposable tenant");
+    assert!(bootstrap.status.success(), "tenant bootstrap failed");
+    let tenant: Value = serde_json::from_slice(&bootstrap.stdout).expect("bootstrap JSON");
+    let tenant_id = tenant["tenant_id"].as_str().expect("tenant ID");
     let port = reserve_loopback_port();
     let api_url = format!("http://127.0.0.1:{port}");
     let client = Client::builder()
@@ -1043,7 +1054,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
         .unwrap();
     let mut api = spawn_api(
         &binary,
-        &temp.path().join("status.sqlite"),
+        &database,
         &admin,
         &key,
         port,
@@ -1057,6 +1068,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
     let response = client
         .put(format!("{api_url}/v1/telemetry/status-page"))
         .bearer_auth(&admin)
+        .header("x-fusionpanel-tenant-id", tenant_id)
         .json(&json!({"slug":"fixture-status","title":"Fixture","enabled":true}))
         .send()
         .await
@@ -1079,6 +1091,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
     let response = client
         .post(format!("{api_url}/v1/telemetry/checks"))
         .bearer_auth(&admin)
+        .header("x-fusionpanel-tenant-id", tenant_id)
         .json(&json!({
             "name":"public HTTP socket", "kind":"tcp", "host":"127.0.0.1",
             "port":target_port, "failure_threshold":1, "show_on_status_page":true
@@ -1096,6 +1109,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
         client
             .post(format!("{api_url}/v1/telemetry/checks/{check}/run"))
             .bearer_auth(&admin)
+        .header("x-fusionpanel-tenant-id", tenant_id)
             .send()
             .await
             .unwrap()
