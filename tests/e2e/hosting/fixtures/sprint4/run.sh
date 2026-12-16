@@ -323,10 +323,15 @@ export FUSIONPANEL_S3_NGINX_CONFIG="$fixture_dir/nginx.conf"
 "$browser_dir/node_modules/.bin/playwright" test \
   --config "$hosting_dir/playwright.sprint4.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-4"
 
-if compose exec -T node sh -c \
-  'test -d /etc/nginx/fusionpanel/sites-enabled \
-   && ls /etc/nginx/fusionpanel/tls/acme-site.test/fullchain-*.pem >/dev/null 2>&1 \
-   && test ! -e /etc/nginx/fusionpanel/tls/custom-site.test'; then
+if compose exec -T node sh -c '
+  root=/etc/nginx/fusionpanel
+  acme="$root/sites-enabled/acme-site.test.conf"
+  custom="$root/sites-enabled/custom-site.test.conf"
+  test -f "$acme" && test -f "$custom" &&
+  grep -q "ssl_certificate .*certs/" "$acme" &&
+  test "$(find "$root/certs" -type f -name "fullchain-*.pem" | wc -l)" -eq 1 &&
+  ! grep -q "ssl_certificate" "$custom"
+'; then
   printf 'PASS: ACME cert persisted and deleted Custom PEM cert was cleaned up.\n'
 else
   printf 'TLS file state on node did not match Sprint 4 expectations.\n' >&2
