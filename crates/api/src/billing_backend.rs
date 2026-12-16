@@ -77,6 +77,22 @@ pub struct PgPool {
     plaintext_fixture: bool,
 }
 
+// The synchronous postgres client owns a Tokio runtime. Dispose of idle
+// clients on a blocking thread when the last application state is dropped.
+impl Drop for PgPool {
+    fn drop(&mut self) {
+        let idle = std::mem::take(self.idle.get_mut().unwrap_or_else(|e| e.into_inner()));
+        if idle.is_empty() {
+            return;
+        }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            drop(tokio::task::spawn_blocking(move || drop(idle)));
+        } else {
+            drop(idle);
+        }
+    }
+}
+
 impl PgPool {
     fn connect(&self) -> Result<Client, RepoError> {
         #[cfg(test)]

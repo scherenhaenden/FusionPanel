@@ -146,14 +146,17 @@ async fn billing_postgres_http_cycle() {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("control.sqlite");
     drop(ControlStore::new(&source).unwrap());
-    let mut client = postgres::Client::connect(
-        &format!("host=127.0.0.1 port={port} user=fixture password=fixture dbname=fixture connect_timeout=5"),
-        postgres::NoTls,
-    ).unwrap();
-    fusionpanel_billing_postgres::migration::migrate_offline(&mut client, &source).unwrap();
-    drop(client);
+    let backend = tokio::task::spawn_blocking(move || {
+        let mut client = postgres::Client::connect(
+            &format!("host=127.0.0.1 port={port} user=fixture password=fixture dbname=fixture connect_timeout=5"),
+            postgres::NoTls,
+        ).unwrap();
+        fusionpanel_billing_postgres::migration::migrate_offline(&mut client, &source).unwrap();
+        drop(client);
+        crate::billing_backend::BillingBackend::test_postgres(port).unwrap()
+    }).await.unwrap();
     let mut state = state();
-    state.billing_backend = crate::billing_backend::BillingBackend::test_postgres(port).unwrap();
+    state.billing_backend = backend;
     billing_cycle(state, true).await;
 }
 
