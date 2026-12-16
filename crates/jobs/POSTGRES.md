@@ -48,3 +48,41 @@ success. `verify_fenced_source` checks the active destination, the source
 identity and the definitions of all six SQLite triggers. A copied database
 retains its identity, so protect backups and source files from unauthorized
 access. Schema administrators can remove triggers and are outside this fence.
+
+## Online copy and final cutover
+
+For a source already using SQLite WAL mode, run
+
+```sh
+fusionpanel-jobs-migrate --sqlite /path/to/jobs.sqlite --confirm-online-cutover
+```
+
+The command installs transactional change-capture triggers, copies a consistent
+read snapshot while source writers continue, then takes a SQLite write lock to
+reconcile changed jobs and their logs. It installs the same persistent source
+fence before activating PostgreSQL. Writers to SQLite must reconnect to the
+integrated PostgreSQL API after cutover. The command does not switch clients
+or guarantee uninterrupted requests during the final lock and reconnection.
+The final lock duration depends on the number of changed jobs and logs.
+
+WAL mode must be configured and verified separately. Capture history is
+retained for diagnosis and can grow during failed attempts. A failure before
+the final SQLite commit leaves source writes enabled and capture installed.
+Retry after resolving the failure. If the SQLite fence committed, follow the
+cross-backend recovery procedure above and verify PostgreSQL activation before
+any action. Capture triggers are removed atomically with the final fence.
+
+### Recovery after an interrupted final commit
+
+There is no atomic transaction spanning SQLite and PostgreSQL. If the SQLite
+fence committed and the PostgreSQL commit failed or its response was lost,
+keep SQLite writers stopped. Inspect `fp_job_backend.active` and
+`migration_source` on PostgreSQL, the destination job/log counts, and
+`fp_job_migration_source.source_id` on SQLite using trusted administrative
+connections. If active, verify the identity and six triggers with
+`verify_fenced_source` and use PostgreSQL. If inactive and empty, retry the
+migration against the same source. If the state is inconsistent or uncertain,
+stop and investigate using backups. Do not remove the fence or write to both
+backends. Recovery is an operator procedure. The hosted contract injects a
+failure after the SQLite commit and verifies the inactive destination, intact
+source data, rejected source writes, and successful retry on a new connection.
