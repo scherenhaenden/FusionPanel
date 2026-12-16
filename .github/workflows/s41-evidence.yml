@@ -1,0 +1,57 @@
+name: S41 CI evidence qualification
+on:
+  pull_request:
+    branches: [sprint-41]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s41-ci-evidence-1216'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Capture a successful command
+        run: python3 scripts/ci/capture_lane.py --lane compile --output ci-evidence/pass.json -- rustc --version
+      - name: Capture a deliberately broken Rust fixture
+        id: broken
+        continue-on-error: true
+        run: |
+          printf 'fn main() { let x: u32 = "invalid"; }\n' > "$RUNNER_TEMP/broken.rs"
+          python3 scripts/ci/capture_lane.py --lane fixture --output ci-evidence/failure.json -- rustc "$RUNNER_TEMP/broken.rs" -o "$RUNNER_TEMP/broken"
+      - name: Require failure propagation
+        env:
+          OUTCOME: ${{ steps.broken.outcome }}
+        run: test "$OUTCOME" = failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s41-evidence
+          path: ci-evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
+  verify:
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: s41-evidence
+          path: evidence
+      - name: Verify preserved results and exact revision
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'CHECK'
+          import json, os
+          from pathlib import Path
+          for name, success in (("pass", True), ("failure", False)):
+              data = json.loads(Path("evidence", name + ".json").read_text())
+              assert data["revision"] == os.environ["EXPECTED_REVISION"]
+              assert (data["exit_code"] == 0) == success
+              assert len(data["output_sha256"]) == 64
+          CHECK

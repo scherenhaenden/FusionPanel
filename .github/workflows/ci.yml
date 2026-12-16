@@ -192,7 +192,7 @@ jobs:
       - name: Compile
         run: |
           set -o pipefail
-          cargo build --manifest-path ${{ matrix.manifest }} 2>&1 | tee compile.log
+          python3 scripts/ci/capture_lane.py --lane compile --output ci-evidence/compile.json -- cargo build --manifest-path "${{ matrix.manifest }}" 2>&1 | tee compile.log
         env:
           CARGO_TERM_COLOR: always
 
@@ -211,7 +211,7 @@ jobs:
         id: test
         run: |
           set -o pipefail
-          cargo test --manifest-path ${{ matrix.manifest }} 2>&1 | tee test.log
+          python3 scripts/ci/capture_lane.py --lane test --output ci-evidence/test.json -- cargo test --manifest-path "${{ matrix.manifest }}" 2>&1 | tee test.log
         env:
           CARGO_TERM_COLOR: always
 
@@ -227,6 +227,15 @@ jobs:
             echo "::error::Zero-test success detected in ${{ matrix.manifest }}. Tests are mandatory."
             exit 1
           fi
+
+      - name: Preserve sanitized Cargo evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-evidence-${{ strategy.job-index }}
+          path: ci-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Status Report
         if: always()
