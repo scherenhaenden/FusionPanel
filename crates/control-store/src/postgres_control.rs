@@ -904,5 +904,6 @@ mod tests {
 mod cron;
 mod nodes;
 mod restore;
+mod websites;
 
 pub(crate) use nodes::NodeUpdate;

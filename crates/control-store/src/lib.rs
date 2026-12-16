@@ -258,12 +258,15 @@ pub enum StoreError {
     NodeBackend,
     #[error("Cron backend unavailable or not safely activated")]
     CronBackend,
+    #[error("Website backend unavailable or not safely activated")]
+    WebsiteBackend,
 }
 
 pub struct ControlStore {
     conn: Connection,
     node_backend: Option<std::sync::Mutex<PostgresControlStore>>,
     cron_backend: Option<std::sync::Mutex<PostgresControlStore>>,
+    website_backend: Option<std::sync::Mutex<PostgresControlStore>>,
 }
 
 impl ControlStore {
@@ -277,6 +280,7 @@ impl ControlStore {
             conn,
             node_backend: None,
             cron_backend: None,
+            website_backend: None,
         })
     }
 
@@ -287,6 +291,7 @@ impl ControlStore {
             conn,
             node_backend: None,
             cron_backend: None,
+            website_backend: None,
         })
     }
 
@@ -1113,6 +1118,57 @@ impl ControlStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Enable only for the matching, fenced SQLite website source.
+    pub fn enable_postgres_websites(
+        &mut self,
+        mut pg: PostgresControlStore,
+    ) -> Result<(), StoreError> {
+        pg.verify_website_source(&self.conn)
+            .map_err(|_| StoreError::WebsiteBackend)?;
+        self.website_backend = Some(std::sync::Mutex::new(pg));
+        Ok(())
+    }
+
+    pub fn websites_fenced(&self) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_fp_website_fence' OR substr(name,1,18)='_fp_website_fence_')",
+            [], |r| r.get(0),
+        )?)
+    }
+
+    fn require_sqlite_websites(&self) -> Result<(), StoreError> {
+        if self.websites_fenced()? {
+            Err(StoreError::WebsiteBackend)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn with_pg_websites<T>(
+        &self,
+        f: impl FnOnce(&mut PostgresControlStore) -> Result<T, PgControlError>,
+    ) -> Result<T, StoreError> {
+        let run = || {
+            let mut pg = self
+                .website_backend
+                .as_ref()
+                .ok_or(StoreError::WebsiteBackend)?
+                .lock()
+                .map_err(|_| StoreError::WebsiteBackend)?;
+            f(&mut pg).map_err(|error| match error {
+                PgControlError::Store(error) => error,
+                _ => StoreError::WebsiteBackend,
+            })
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            Ok(_) => Err(StoreError::WebsiteBackend),
+            Err(_) => run(),
+        }
     }
 
     /// Enable only for the matching, fenced SQLite cron source.

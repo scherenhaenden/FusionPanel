@@ -38,6 +38,7 @@ mod plugins;
 mod resource_api;
 mod telemetry;
 mod websites;
+mod websites_backend;
 mod wordpress;
 mod wp_fleet_ext;
 
@@ -382,6 +383,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut store = control_store;
         node_jobs::configure_nodes(&mut store)?;
         cron_backend::configure(&mut store)?;
+        websites_backend::configure(&mut store)?;
         Ok::<_, &'static str>(store)
     })
     .await

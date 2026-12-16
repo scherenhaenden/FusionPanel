@@ -27,6 +27,11 @@ enum Action {
         #[arg(long)]
         confirm_resource_only_cutover: bool,
     },
+    /// Fence SQLite website lifecycle data and activate PostgreSQL
+    ActivateWebsites {
+        #[arg(long)]
+        confirm_websites_cutover: bool,
+    },
     /// Fence SQLite cron data and activate the PostgreSQL cron repository
     ActivateCron {
         #[arg(long)]
@@ -67,6 +72,14 @@ fn run(args: Args) -> Result<(), &'static str> {
     ) {
         return Err("explicit cron cutover confirmation required");
     }
+    if matches!(
+        args.command,
+        Action::ActivateWebsites {
+            confirm_websites_cutover: false
+        }
+    ) {
+        return Err("explicit websites cutover confirmation required");
+    }
     let dsn = std::env::var("FUSIONPANEL_POSTGRES_DSN")
         .map_err(|_| "PostgreSQL DSN environment variable required")?;
     let ca = match args.ca_der {
@@ -97,6 +110,12 @@ fn run(args: Args) -> Result<(), &'static str> {
                 "source={} sequence={} changes={} caught_up={}",
                 progress.source_id, progress.sequence, progress.changes, progress.caught_up
             );
+        }
+        Action::ActivateWebsites { .. } => {
+            source.activate_websites(&mut target).map_err(|_| {
+                "website activation failed; inspect the SQLite fence and PostgreSQL state"
+            })?;
+            println!("source={} websites activated; configure all API instances before resuming website operations", source.source_id());
         }
         Action::ActivateCron { .. } => {
             source.activate_cron(&mut target).map_err(|_| {
