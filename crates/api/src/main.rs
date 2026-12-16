@@ -20,6 +20,7 @@ mod files;
 mod ga_ext;
 mod ha_mig_ext;
 mod host_security_api;
+mod host_services_api;
 mod identity_backend;
 mod jobs_backend;
 mod limits_ext;
@@ -302,6 +303,7 @@ fn app(state: AppState) -> Router {
         .route("/v1/capabilities", get(capabilities_handler))
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
+        .merge(host_services_api::routes())
         .merge(resource_api::routes())
         .merge(websites::routes())
         .merge(databases::routes())
