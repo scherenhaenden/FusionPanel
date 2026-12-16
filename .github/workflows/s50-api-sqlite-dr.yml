@@ -1,0 +1,51 @@
+name: Sprint 50 API SQLite recovery
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'tests/qualification/sprint50/api_sqlite_dr.py'
+      - '.github/workflows/s50-api-sqlite-dr.yml'
+      - 'docs/execution/SPRINT_50_API_SQLITE_DR.md'
+permissions:
+  contents: read
+concurrency:
+  group: s50-api-dr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  recovery:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'test/s50-api-sqlite-dr')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s50-api-dr-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API
+        run: cargo build --locked -p fusionpanel-api
+      - name: Exercise process failure and SQLite restore
+        run: python3 tests/qualification/sprint50/api_sqlite_dr.py "$CARGO_TARGET_DIR/debug/fusionpanel-api"
+      - name: Remove only this run's build directory
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s50-api-dr-cargo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          df -h /tmp
