@@ -153,7 +153,29 @@ pub(super) async fn enqueue(
     pr: Option<u32>,
     preview: bool,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    if !target.auto_deploy {
+    enqueue_with_source(state, target, commit, branch, pr, preview, false).await
+}
+
+pub(super) async fn enqueue_manual(
+    state: &AppState,
+    target: &CicdGitTargetRecord,
+    commit: String,
+    branch: String,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    enqueue_with_source(state, target, commit, branch, None, false, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn enqueue_with_source(
+    state: &AppState,
+    target: &CicdGitTargetRecord,
+    commit: String,
+    branch: String,
+    pr: Option<u32>,
+    preview: bool,
+    manual: bool,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    if !manual && !target.auto_deploy {
         return Err(error("conflict", "Automatic deployment is disabled"));
     }
     if !validate_revision(&commit)
@@ -192,6 +214,7 @@ pub(super) async fn enqueue(
             branch,
             pr_number: pr,
             preview,
+            manual,
         };
         let (request_id, key) = intent_id(&intent, tenant)?;
         let value = json!({"kind":"webhook_intent","intent":intent});
@@ -574,6 +597,7 @@ mod tests {
             branch: "main".into(),
             pr_number: Some(1),
             preview: true,
+            manual: false,
         };
         let tenant = Uuid::new_v4();
         assert_eq!(
