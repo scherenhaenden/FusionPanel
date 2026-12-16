@@ -78,7 +78,10 @@ fn https_endpoint(value: &str) -> bool {
 }
 
 fn site_path(path: &Path) -> bool {
-    let base = Path::new("/srv/fusionpanel/sites");
+    site_path_under(path, Path::new("/srv/fusionpanel/sites"))
+}
+
+fn site_path_under(path: &Path, base: &Path) -> bool {
     path.strip_prefix(base).is_ok_and(|relative| {
         let mut components = relative.components();
         matches!(components.next(), Some(Component::Normal(_)))
@@ -96,14 +99,70 @@ fn protected_directory(path: &Path) -> bool {
         })
 }
 
+/// Production paths remain root-owned. The test-only policy permits a private
+/// temporary directory and an explicitly extracted real Restic executable.
+enum PathPolicy {
+    Production,
+    #[cfg(test)]
+    Fixture {
+        root: PathBuf,
+        executable: PathBuf,
+    },
+}
+impl PathPolicy {
+    fn site(&self, path: &Path) -> bool {
+        match self {
+            Self::Production => site_path(path),
+            #[cfg(test)]
+            Self::Fixture { root, .. } => site_path_under(path, &root.join("sites")),
+        }
+    }
+    fn directory(&self, path: &Path) -> bool {
+        match self {
+            Self::Production => protected_directory(path),
+            #[cfg(test)]
+            Self::Fixture { root, .. } => {
+                let Ok(meta) = std::fs::metadata(root) else {
+                    return false;
+                };
+                path.is_absolute()
+                    && path.starts_with(root)
+                    && std::fs::canonicalize(path).is_ok_and(|p| p == path)
+                    && path
+                        .ancestors()
+                        .take_while(|p| p.starts_with(root))
+                        .all(|p| {
+                            std::fs::symlink_metadata(p).is_ok_and(|m| {
+                                m.is_dir() && m.uid() == meta.uid() && m.mode() & 0o022 == 0
+                            })
+                        })
+            }
+        }
+    }
+    fn site_tree(&self, path: &Path) -> bool {
+        match self {
+            Self::Production => path.starts_with("/srv/fusionpanel/sites"),
+            #[cfg(test)]
+            Self::Fixture { root, .. } => path.starts_with(root.join("sites")),
+        }
+    }
+    fn executable(&self) -> &Path {
+        match self {
+            Self::Production => Path::new("restic"),
+            #[cfg(test)]
+            Self::Fixture { executable, .. } => executable,
+        }
+    }
+}
+
 fn destination_absent(path: &Path) -> bool {
     matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 impl Repository {
-    fn location(&self) -> Result<String, String> {
+    fn location(&self, policy: &PathPolicy) -> Result<String, String> {
         match self {
-            Self::Local(path) if protected_directory(path) && path.to_str().is_some() => {
+            Self::Local(path) if policy.directory(path) && path.to_str().is_some() => {
                 Ok(path.to_string_lossy().into_owned())
             }
             Self::Sftp { user, host, path }
@@ -149,15 +208,15 @@ fn snapshot_id(id: &str) -> bool {
 }
 
 impl Restic {
-    async fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+    async fn run(&self, args: &[&str], policy: &PathPolicy) -> Result<Vec<u8>, String> {
         if self.credentials.password.is_empty()
             || self.timeout.is_zero()
             || self.timeout > Duration::from_secs(86400)
         {
             return Err("invalid Restic password or timeout".into());
         }
-        let location = self.repository.location()?;
-        let mut command = Command::new("restic");
+        let location = self.repository.location(policy)?;
+        let mut command = Command::new(policy.executable());
         command
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -229,7 +288,16 @@ impl Restic {
 
     /// Back up a directory and verify the resulting snapshot exists.
     pub async fn backup(&self, source: &Path, tag: &str) -> Result<Snapshot, String> {
-        if !site_path(source)
+        self.backup_with(source, tag, &PathPolicy::Production).await
+    }
+
+    async fn backup_with(
+        &self,
+        source: &Path,
+        tag: &str,
+        policy: &PathPolicy,
+    ) -> Result<Snapshot, String> {
+        if !policy.site(source)
             || !source.is_dir()
             || !std::fs::canonicalize(source).is_ok_and(|p| p == source)
             || !component(tag)
@@ -243,7 +311,10 @@ impl Restic {
         }
         let source = source.to_str().ok_or("non-UTF8 backup source")?;
         let output = self
-            .run(&["backup", "--json", "--quiet", "--tag", tag, "--", source])
+            .run(
+                &["backup", "--json", "--quiet", "--tag", tag, "--", source],
+                policy,
+            )
             .await?;
         let id = output
             .split(|b| *b == b'\n')
@@ -252,7 +323,7 @@ impl Restic {
             .and_then(|v| v["snapshot_id"].as_str().map(str::to_owned))
             .filter(|id| snapshot_id(id))
             .ok_or("Restic did not return a full snapshot ID")?;
-        let snapshots = self.run(&["snapshots", "--json", &id]).await?;
+        let snapshots = self.run(&["snapshots", "--json", &id], policy).await?;
         let snapshots: Value =
             serde_json::from_slice(&snapshots).map_err(|_| "invalid Restic snapshots response")?;
         if !snapshots.as_array().is_some_and(|items| {
@@ -271,15 +342,35 @@ impl Restic {
         &self,
         id: &str,
         expected_tag: &str,
+        expected_source: &Path,
         destination: &Path,
+    ) -> Result<(), String> {
+        self.restore_with(
+            id,
+            expected_tag,
+            expected_source,
+            destination,
+            &PathPolicy::Production,
+        )
+        .await
+    }
+
+    async fn restore_with(
+        &self,
+        id: &str,
+        expected_tag: &str,
+        expected_source: &Path,
+        destination: &Path,
+        policy: &PathPolicy,
     ) -> Result<(), String> {
         let parent = destination.parent().ok_or("missing destination parent")?;
         if !snapshot_id(id)
             || !component(expected_tag)
-            || !protected_directory(parent)
+            || !policy.directory(parent)
+            || !policy.site(expected_source)
             || !destination_absent(destination)
             || destination.file_name().is_none()
-            || destination.starts_with("/srv/fusionpanel/sites")
+            || policy.site_tree(destination)
         {
             return Err("invalid snapshot, tag, or protected restore destination".into());
         }
@@ -288,7 +379,7 @@ impl Restic {
                 return Err("restore destination must be separate from repository".into());
             }
         }
-        let output = self.run(&["snapshots", "--json", id]).await?;
+        let output = self.run(&["snapshots", "--json", id], policy).await?;
         let snapshots: Value =
             serde_json::from_slice(&output).map_err(|_| "invalid snapshots response")?;
         let snapshot = snapshots
@@ -309,7 +400,10 @@ impl Restic {
             return Err("expected exactly one snapshot source".into());
         }
         let source = paths[0].as_str().ok_or("invalid snapshot source")?;
-        if !site_path(Path::new(source)) || !source.split('/').skip(1).all(component) {
+        if !policy.site(Path::new(source))
+            || Path::new(source) != expected_source
+            || !source.split('/').skip(1).all(component)
+        {
             return Err("snapshot source is outside the site inventory".into());
         }
         let selection = format!("{id}:{source}");
@@ -317,8 +411,11 @@ impl Restic {
             tempfile::TempDir::new_in(parent).map_err(|e| format!("create restore stage: {e}"))?;
         let tree = stage.path().join("tree");
         let target = tree.to_str().ok_or("non-UTF8 restore path")?;
-        self.run(&["restore", "--verify", "--target", target, &selection])
-            .await?;
+        self.run(
+            &["restore", "--verify", "--target", target, &selection],
+            policy,
+        )
+        .await?;
         if !tree.is_dir() || !destination_absent(destination) {
             return Err("restore stage missing or destination already exists".into());
         }
@@ -337,20 +434,20 @@ mod tests {
             host: "host.example".into(),
             path: "/backups/site".into()
         }
-        .location()
+        .location(&PathPolicy::Production)
         .is_ok());
         assert!(Repository::B2 {
             bucket: "bucket".into(),
             path: "../escape".into()
         }
-        .location()
+        .location(&PathPolicy::Production)
         .is_err());
         assert!(Repository::S3 {
             endpoint: "http://example.org".into(),
             bucket: "bucket".into(),
             path: "site".into()
         }
-        .location()
+        .location(&PathPolicy::Production)
         .is_err());
         assert!(https_endpoint("https://storage.example:9000"));
         assert!(!https_endpoint("https://user@storage.example"));
@@ -361,3 +458,6 @@ mod tests {
         assert!(!snapshot_id("latest"));
     }
 }
+
+#[cfg(test)]
+mod live_tests;
