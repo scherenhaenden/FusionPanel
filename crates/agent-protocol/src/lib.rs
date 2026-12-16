@@ -22,6 +22,8 @@ pub struct Request {
 pub enum Operation {
     #[serde(rename = "system.info")]
     SystemInfo(SystemInfoPayload),
+    #[serde(rename = "build.host")]
+    BuildHost(BuildHostPayload),
     #[serde(rename = "site.validate")]
     SiteValidate(SiteValidatePayload),
     #[serde(rename = "site.apply")]
@@ -92,6 +94,58 @@ pub enum Operation {
     MigrationCutover(MigrationCutoverPayload),
     #[serde(rename = "migration.rollback")]
     MigrationRollback(MigrationRollbackPayload),
+}
+
+/// Inventory-resolved host operations. Paths and credentials never cross the queue.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BuildHostPayload {
+    pub tenant_id: Uuid,
+    /// CI/CD target ID, used as the protected inventory project key.
+    pub project_id: Uuid,
+    pub node_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_system: Option<String>,
+    pub action: BuildHostAction,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BuildHostAction {
+    Build { revision: String },
+    BuildPreview { revision: String, preview_id: Uuid },
+    PreviewDown { preview_id: Uuid },
+    ComposeUp,
+    ComposeSleep,
+    ComposeWake,
+    GpuProbe,
+}
+impl BuildHostPayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self
+            .build_system
+            .as_deref()
+            .is_some_and(|s| !matches!(s, "nixpacks" | "buildpacks" | "podman-dockerfile"))
+        {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
+        if self.tenant_id.is_nil() || self.project_id.is_nil() || self.node_id.is_nil() {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
+        if matches!(&self.action, BuildHostAction::BuildPreview { preview_id, .. } | BuildHostAction::PreviewDown { preview_id } if preview_id.is_nil())
+        {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
+        if let BuildHostAction::Build { revision }
+        | BuildHostAction::BuildPreview { revision, .. } = &self.action
+        {
+            if !matches!(revision.len(), 40 | 64)
+                || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(ValidationError::InvalidBuildOperation);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1206,6 +1260,7 @@ pub enum ValidationError {
     InvalidWordPressUser,
     InvalidSecurityRule,
     InvalidManagedRuntime,
+    InvalidBuildOperation,
 }
 
 impl Request {
@@ -1215,6 +1270,7 @@ impl Request {
         }
         match &self.operation {
             Operation::SystemInfo(_) => Ok(()),
+            Operation::BuildHost(payload) => payload.validate(),
             Operation::SiteValidate(payload) => payload.validate(),
             Operation::SiteApply(payload) => payload.validate(),
             Operation::SiteDelete(payload) => payload.validate(),
@@ -3541,3 +3597,36 @@ mod tests {
 }
 
 pub mod host_v2;
+
+#[cfg(test)]
+mod build_host_validation_tests {
+    use super::{BuildHostAction, BuildHostPayload, ValidationError};
+    use uuid::Uuid;
+
+    #[test]
+    fn only_full_git_revisions_and_nonzero_ids_are_accepted() {
+        let mut payload = BuildHostPayload {
+            tenant_id: Uuid::new_v4(),
+            project_id: Uuid::new_v4(),
+            node_id: Uuid::new_v4(),
+            build_system: None,
+            action: BuildHostAction::Build {
+                revision: "a".repeat(40),
+            },
+        };
+        assert_eq!(payload.validate(), Ok(()));
+        payload.action = BuildHostAction::Build {
+            revision: "--help".into(),
+        };
+        assert_eq!(
+            payload.validate(),
+            Err(ValidationError::InvalidBuildOperation)
+        );
+        payload.action = BuildHostAction::GpuProbe;
+        payload.node_id = Uuid::nil();
+        assert_eq!(
+            payload.validate(),
+            Err(ValidationError::InvalidBuildOperation)
+        );
+    }
+}

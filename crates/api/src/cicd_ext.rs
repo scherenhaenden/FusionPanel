@@ -296,7 +296,9 @@ async fn create_target(
         ));
     }
     if !is_supported_build_system(&build_system) {
-        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+        return Err(bad_request(
+            "build_system must be nixpacks, buildpacks or podman-dockerfile",
+        ));
     }
     if !is_supported_build_language(&language) {
         return Err(bad_request(
@@ -363,8 +365,6 @@ struct WebhookPayload {
     pr_number: Option<u32>,
     #[serde(default)]
     create_preview: bool,
-    #[serde(default)]
-    fail_phase: Option<String>,
 }
 
 async fn receive_webhook(
@@ -408,61 +408,16 @@ async fn receive_webhook(
         })
         .unwrap_or_else(|| target.branch.clone());
 
-    let outcome = simulate_build_execution(
-        &target.name,
-        &target.build_system,
-        &target.language,
-        &commit_sha,
-        payload.fail_phase.as_deref(),
-    );
-    let now = Utc::now();
-    let now_str = now.to_rfc3339();
-
-    let store = state.control_store.lock().await;
-    let build = store
-        .record_cicd_build(
-            target.tenant_id,
-            target.id,
-            &commit_sha,
-            &branch,
-            &target.build_system,
-            &target.language,
-            "webhook",
-            &outcome,
-            &now_str,
-        )
-        .map_err(map_store_err)?;
-
-    let preview =
-        if build.status == "succeeded" && (payload.pr_number.is_some() || payload.create_preview) {
-            let expires_at = (now + Duration::hours(24)).to_rfc3339();
-            Some(
-                store
-                    .create_cicd_preview(
-                        target.tenant_id,
-                        target.id,
-                        build.id,
-                        &commit_sha,
-                        &target.domain,
-                        payload.pr_number,
-                        24,
-                        &expires_at,
-                        &now_str,
-                    )
-                    .map_err(map_store_err)?,
-            )
-        } else {
-            None
-        };
-
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "accepted": true,
-            "build": build,
-            "preview": preview,
-        })),
-    ))
+    let preview = payload.pr_number.is_some() || payload.create_preview;
+    super::webhook_runtime::enqueue(
+        &state,
+        &target,
+        commit_sha,
+        branch,
+        payload.pr_number,
+        preview,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -522,8 +477,10 @@ async fn trigger_build(
         return Err(bad_request("commit_sha must be at least 7 characters"));
     }
 
-    let store = state.control_store.lock().await;
-    let target = store
+    let target = state
+        .control_store
+        .lock()
+        .await
         .get_cicd_git_target(tenant_id, target_id)
         .map_err(map_store_err)?
         .ok_or_else(|| not_found("Git target not found"))?;
@@ -543,7 +500,9 @@ async fn trigger_build(
         .unwrap_or_else(|| target.branch.clone());
 
     if !is_supported_build_system(&build_system) {
-        return Err(bad_request("build_system must be nixpacks or buildpacks"));
+        return Err(bad_request(
+            "build_system must be nixpacks, buildpacks or podman-dockerfile",
+        ));
     }
     if !is_supported_build_language(&language) {
         return Err(bad_request(
@@ -551,6 +510,19 @@ async fn trigger_build(
         ));
     }
 
+    if target.build_system == "podman-dockerfile" || build_system == "podman-dockerfile" {
+        require_website_permission(&context, Permission::SiteDeploy, None)?;
+        if target.build_system != build_system
+            || language != target.language
+            || req.fail_phase.is_some()
+        {
+            return Err(bad_request(
+                "Host builds must use the configured target without simulated failures",
+            ));
+        }
+        return super::webhook_runtime::enqueue_manual(&state, &target, commit_sha, branch).await;
+    }
+    let store = state.control_store.lock().await;
     let outcome = simulate_build_execution(
         &target.name,
         &build_system,
@@ -573,7 +545,10 @@ async fn trigger_build(
         )
         .map_err(map_store_err)?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "build": build }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "build": build, "execution_mode": "simulation" })),
+    ))
 }
 
 async fn get_build(
@@ -679,6 +654,12 @@ async fn cleanup_preview(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteDelete, None)?;
     let preview_id = parse_uuid(&id)?;
+    if let Some(result) =
+        super::webhook_runtime::enqueue_cleanup(&state, context.tenant_id.to_uuid(), preview_id)
+            .await?
+    {
+        return Ok(Json(result));
+    }
     let now = Utc::now().to_rfc3339();
     let preview = state
         .control_store
@@ -696,14 +677,33 @@ async fn cleanup_expired_previews(
 ) -> Result<Json<Value>, ErrorResponse> {
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteDelete, None)?;
-    let now = Utc::now().to_rfc3339();
+    let tenant = context.tenant_id.to_uuid();
+    let now = Utc::now();
+    let previews = state
+        .control_store
+        .lock()
+        .await
+        .list_cicd_previews(tenant)
+        .map_err(map_store_err)?;
+    let mut pending = 0;
+    for preview in previews.iter().filter(|p| p.status == "active") {
+        if DateTime::parse_from_rfc3339(&preview.expires_at).is_ok_and(|expires| expires <= now)
+            && super::webhook_runtime::enqueue_cleanup(&state, tenant, preview.id)
+                .await?
+                .is_some()
+        {
+            pending += 1;
+        }
+    }
     let cleaned_up = state
         .control_store
         .lock()
         .await
-        .cleanup_expired_cicd_previews(context.tenant_id.to_uuid(), &now)
+        .cleanup_expired_cicd_previews(tenant, &now.to_rfc3339())
         .map_err(map_store_err)?;
-    Ok(Json(json!({ "cleaned_up": cleaned_up })))
+    Ok(Json(
+        json!({ "cleaned_up": cleaned_up, "cleanup_pending": pending }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1272,7 +1272,7 @@ mod tests {
 
         // 2. Reject invalid HMAC signature with 401
         let wh_payload = json!({
-            "commit_sha": "abc1234def5678",
+            "commit_sha": "0123456789abcdef0123456789abcdef01234567",
             "branch": "feat/login",
             "pr_number": 42
         })
@@ -1292,9 +1292,9 @@ mod tests {
             .unwrap();
         assert_eq!(bad_sig_resp.status(), StatusCode::UNAUTHORIZED);
 
-        // 3. Valid HMAC signature triggers build + ephemeral preview environment
+        // A signed webhook must not fabricate a successful build without a bound node.
         let valid_sig = sign_body("super-secret-webhook-key-99", wh_payload.as_bytes());
-        let ok_wh_resp = router
+        let response = router
             .clone()
             .oneshot(
                 Request::builder()
@@ -1307,14 +1307,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(ok_wh_resp.status(), StatusCode::ACCEPTED);
-        let wh_json = json_body(ok_wh_resp).await;
-        assert_eq!(wh_json["accepted"], true);
-        assert_eq!(wh_json["build"]["status"], "succeeded");
-        assert_eq!(
-            wh_json["preview"]["preview_url"],
-            "https://pr-abc1234.preview.acme.local"
-        );
+        assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 
     #[tokio::test]
