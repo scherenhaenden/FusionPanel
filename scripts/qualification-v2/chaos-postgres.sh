@@ -126,7 +126,7 @@ primary_ip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"$net\
 docker run -d --name "$replica" --label "$label" --network "$net" \
     "${limits[@]}" -e PGPASSWORD -e PGDATA=/var/lib/postgresql/data \
     -v "$rv:/var/lib/postgresql/data" --entrypoint sh "$image" -ec \
-    'chown postgres:postgres "$PGDATA"; gosu postgres pg_basebackup -d "host=primary user=postgres application_name=fp_replica" -D "$PGDATA" -R -X stream; exec gosu postgres postgres -c listen_addresses="*"' >/dev/null
+    'chown postgres:postgres "$PGDATA"; chmod 0700 "$PGDATA"; gosu postgres pg_basebackup -d "host=primary user=postgres application_name=fp_replica" -D "$PGDATA" -R -X stream; exec gosu postgres postgres -c listen_addresses="*"' >/dev/null
 wait_ready "$replica"
 streaming=0
 for _ in {1..60}; do
