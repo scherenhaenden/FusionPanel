@@ -85,7 +85,41 @@ try {
   assert.equal((await list.json()).previews.length, 0);
   const builds = await fetch(base + '/v1/cicd/builds', { headers: admin });
   assert.equal((await builds.json()).builds[0].status, 'failed');
-  console.log('Signed webhook, directed job, deduplication and failed-build persistence verified.');
+  const manualTargetResponse = await send('/v1/cicd/targets', {
+    name: 'manual podman fixture', repo_url: 'https://example.invalid/fixture.git',
+    branch: 'main', provider: 'github', build_system: 'podman-dockerfile', language: 'static',
+    domain: 'manual.example.test', webhook_secret: secret, auto_deploy: false,
+  });
+  assert.equal(manualTargetResponse.status, 201);
+  const manualTarget = (await manualTargetResponse.json()).target;
+  const manualPath = '/v1/cicd/targets/' + manualTarget.id + '/builds';
+  const revision = 'abcdef0123456789abcdef0123456789abcdef01';
+  assert.equal((await send(manualPath, { commit_sha: revision })).status, 409);
+  assert.equal((await send('/v1/cicd/targets/' + manualTarget.id + '/webhook-binding',
+    { node_id: node.node_id })).status, 200);
+  assert.equal((await send(manualPath, { commit_sha: 'abc1234' })).status, 400);
+  assert.equal((await send(manualPath, { commit_sha: revision, build_system: 'nixpacks' })).status, 400);
+  const manual = await send(manualPath, { commit_sha: revision });
+  assert.equal(manual.status, 202);
+  const accepted = await manual.json();
+  assert.equal(accepted.execution_mode, 'host');
+  const repeated = await send(manualPath, { commit_sha: revision });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).job_id, accepted.job_id);
+  const manualClaim = await send('/v1/jobs/claim', { node_id: node.node_id }, nodeHeaders);
+  const manualJob = (await manualClaim.json()).job;
+  assert.equal(manualJob.id, accepted.job_id);
+  assert.equal(manualJob.payload.payload.action.kind, 'build');
+  assert.equal(manualJob.payload.payload.build_system, 'podman-dockerfile');
+  assert.equal((await send('/v1/jobs/' + manualJob.id + '/complete', {
+    node_id: node.node_id, state: 'failed', claim_epoch: manualJob.claim_epoch,
+    error_text: 'Fixture: builder unavailable',
+  }, nodeHeaders)).status, 204);
+  const manualBuilds = await (await fetch(base + '/v1/cicd/builds?target_id=' + manualTarget.id,
+    { headers: admin })).json();
+  assert.equal(manualBuilds.builds[0].trigger_source, 'manual_push');
+  assert.equal(manualBuilds.builds[0].status, 'failed');
+  console.log('Signed webhook and manual host routing, deduplication and failed-build persistence verified.');
 } finally {
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');

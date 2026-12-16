@@ -322,6 +322,11 @@ pub struct WebhookBuildIntent {
     pub branch: String,
     pub pr_number: Option<u32>,
     pub preview: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manual: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl ControlStore {
@@ -609,7 +614,11 @@ impl ControlStore {
             &intent.branch,
             &target.build_system,
             &target.language,
-            "webhook",
+            if intent.manual {
+                "manual_push"
+            } else {
+                "webhook"
+            },
             outcome,
             now,
         )?;
@@ -1498,6 +1507,7 @@ mod webhook_build_tests {
             branch: "main".into(),
             pr_number: Some(1),
             preview: true,
+            manual: false,
         };
         store
             .create_resource(
