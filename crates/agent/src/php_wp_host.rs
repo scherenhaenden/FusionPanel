@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -22,6 +22,7 @@ pub struct PhpPoolTarget {
     pub pool_directory: PathBuf,
     pub nginx_include: PathBuf,
     pub fpm_binary: PathBuf,
+    pub fpm_config: PathBuf,
     pub fpm_service: String,
 }
 
@@ -138,8 +139,20 @@ fn previous_file(path: &Path, marker: &str) -> Result<Option<Vec<u8>>, String> {
 fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing parent")?)
         .map_err(|e| e.to_string())?;
+    let mode = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let current = tmp.as_file().metadata().map_err(|e| e.to_string())?;
+            if current.uid() != meta.uid() || current.gid() != meta.gid() {
+                chown(tmp.path(), Some(meta.uid()), Some(meta.gid())).map_err(|e| e.to_string())?;
+            }
+            meta.mode() & 0o777
+        }
+        Ok(_) => return Err("managed target is not a regular file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0o644,
+        Err(e) => return Err(e.to_string()),
+    };
     tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o644))
+        .set_permissions(fs::Permissions::from_mode(mode))
         .map_err(|e| e.to_string())?;
     tmp.write_all(bytes)
         .and_then(|_| tmp.as_file().sync_all())
@@ -192,6 +205,52 @@ pub fn apply_php_pool(
     }
     trusted_path(&target.pool_directory, true)?;
     trusted_path(&target.fpm_binary, false)?;
+    trusted_path(&target.fpm_config, false)?;
+    let nginx_uid = runner.run(Path::new("/usr/bin/id"), &["-u", &target.nginx_user])?;
+    let nginx_uid = std::str::from_utf8(&nginx_uid)
+        .map_err(|_| "invalid nginx UID")?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "invalid nginx UID")?;
+    if nginx_uid == 0 || nginx_uid == target.uid {
+        return Err("nginx must have a distinct non-root UID".into());
+    }
+    for name in [&target.user, &target.nginx_user] {
+        let group = runner.run(Path::new("/usr/bin/id"), &["-gn", name])?;
+        if std::str::from_utf8(&group)
+            .map_err(|_| "invalid group output")?
+            .trim()
+            != name
+        {
+            return Err("PHP pool requires matching primary group names".into());
+        }
+    }
+    let fpm_config = target
+        .fpm_config
+        .to_str()
+        .ok_or("invalid PHP configuration path")?;
+    let pool_dir = target
+        .pool_directory
+        .to_str()
+        .ok_or("invalid pool directory")?;
+    let include = format!("{pool_dir}/*.conf");
+    let config_bytes = fs::read(&target.fpm_config).map_err(|e| e.to_string())?;
+    if config_bytes.len() > 1_048_576 {
+        return Err("PHP configuration exceeds limit".into());
+    }
+    let config_text =
+        std::str::from_utf8(&config_bytes).map_err(|_| "invalid PHP configuration")?;
+    if !config_text
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .any(|(key, value)| key.trim() == "include" && value.trim() == include)
+    {
+        return Err("PHP configuration must directly include the managed pool directory".into());
+    }
+    let binary = target
+        .fpm_binary
+        .to_str()
+        .ok_or("invalid PHP binary path")?;
     trusted_path(
         target
             .nginx_include
@@ -214,13 +273,9 @@ pub fn apply_php_pool(
             Err(e) => Err(format!("{error}; pool restore failed: {e}")),
         };
     }
-    let binary = target
-        .fpm_binary
-        .to_str()
-        .ok_or("invalid PHP binary path")?;
     let service = target.fpm_service.as_str();
     let result = runner
-        .run(Path::new(binary), &["-t"])
+        .run(Path::new(binary), &["-t", "-y", fpm_config])
         .and_then(|_| runner.run(Path::new("/usr/sbin/nginx"), &["-t"]))
         .and_then(|_| runner.run(Path::new("/usr/bin/systemctl"), &["reload", service]))
         .and_then(|_| {
@@ -296,7 +351,9 @@ pub fn wordpress_action(
     let mut args = vec!["-u", user, "--", wp, &path_arg];
     match action {
         WordPressAction::VerifyCoreChecksums => args.extend(["core", "verify-checksums"]),
-        WordPressAction::RedisEnable => args.extend(["redis", "enable"]),
+        WordPressAction::RedisEnable => {
+            return Err("Redis enable requires verified per-site Redis isolation".into());
+        }
         WordPressAction::RedisDisable => args.extend(["redis", "disable"]),
         WordPressAction::CacheFlush => {
             return Err("cache flush requires verified per-site Redis isolation".into());
