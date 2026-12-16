@@ -235,6 +235,45 @@ pub async fn build_git_image(config: &BuildConfig) -> Result<BuiltImage, String>
     }
 }
 
+/// Compose versions emit either a JSON array or one JSON object per line.
+fn compose_ready(output: &str, expected: &[String]) -> Result<bool, String> {
+    let mut rows = Vec::new();
+    for value in serde_json::Deserializer::from_str(output).into_iter::<serde_json::Value>() {
+        let value = value.map_err(|_| "invalid Compose status")?;
+        match value {
+            serde_json::Value::Array(items) => rows.extend(items),
+            item => rows.push(item),
+        }
+    }
+    if rows.len() != expected.len() {
+        return Ok(false);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut ready = true;
+    for row in rows {
+        let id = row["ID"].as_str().ok_or("missing Compose container ID")?;
+        if id.len() < 12
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !seen.insert(id.to_owned())
+        {
+            return Err("invalid Compose container ID".into());
+        }
+        if !expected
+            .iter()
+            .any(|e| e.len() >= 12 && (e.starts_with(id) || id.starts_with(e)))
+        {
+            return Err("unexpected Compose container".into());
+        }
+        let state = row["State"].as_str().ok_or("missing Compose state")?;
+        let health = row["Health"].as_str().ok_or("missing Compose health")?;
+        if health == "unhealthy" {
+            return Err("unhealthy Compose container".into());
+        }
+        ready &= state == "running" && (health.is_empty() || health == "healthy");
+    }
+    Ok(ready)
+}
+
 pub struct ComposeConfig {
     /// Protected, operator-reviewed Compose file. Never supplied by a job.
     pub file: PathBuf,
@@ -311,12 +350,20 @@ impl ComposeConfig {
         if all.is_empty() {
             return Err("Compose project does not exist".into());
         }
-        self.command(&["start", "--wait", "--wait-timeout", "120"])
-            .await?;
-        if self.containers(true).await?.len() != all.len() {
-            return Err("not all project containers are running".into());
-        }
-        Ok(())
+        // `compose start` has no portable --wait flag. Poll the existing
+        // containers instead of recreating them with `compose up`.
+        self.command(&["start"]).await?;
+        tokio::time::timeout(Duration::from_secs(120), async {
+            loop {
+                let status = self.command(&["ps", "--all", "--format", "json"]).await?;
+                if compose_ready(&status, &all)? {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        })
+        .await
+        .map_err(|_| "Compose wake timed out".to_owned())?
     }
 }
 
@@ -656,4 +703,27 @@ pub async fn serve_wake_proxy(
         while tasks.join_next().await.is_some() {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod compose_status_tests {
+    use super::compose_ready;
+
+    #[test]
+    fn accepts_compose_json_formats_and_checks_health() {
+        let ids = vec!["0123456789abcdef".to_owned()];
+        let healthy = r#"{"ID":"0123456789abcdef","State":"running","Health":"healthy"}"#;
+        assert_eq!(compose_ready(healthy, &ids), Ok(true));
+        assert_eq!(compose_ready(&format!("[{healthy}]"), &ids), Ok(true));
+        assert_eq!(
+            compose_ready(&healthy.replace("healthy", "starting"), &ids),
+            Ok(false)
+        );
+        assert!(compose_ready(&healthy.replace("healthy", "unhealthy"), &ids).is_err());
+        assert!(compose_ready(
+            &healthy.replace("0123456789abcdef", "fedcba9876543210"),
+            &ids
+        )
+        .is_err());
+    }
 }
