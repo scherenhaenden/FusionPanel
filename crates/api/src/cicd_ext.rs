@@ -572,7 +572,7 @@ async fn trigger_build(
         )
         .map_err(map_store_err)?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "build": build }))))
+    Ok((StatusCode::CREATED, Json(json!({ "build": build, "execution_mode": "simulation" }))))
 }
 
 async fn get_build(

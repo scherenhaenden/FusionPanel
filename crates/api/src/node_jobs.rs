@@ -291,6 +291,9 @@ async fn enqueue_job(
     if !authorized_operator(&state, &headers).await {
         return Err(unauthorized());
     }
+    if body.operation == "build.host" {
+        return Err(bad_request());
+    }
     if matches!(
         body.operation.as_str(),
         "site.apply" | "site.delete" | "tls.apply" | "tls.delete"
@@ -623,6 +626,7 @@ async fn complete_job(
         .await
         .get(&id)
         .map_err(map_job_error)?;
+    super::build_runtime::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::websites::record_completion(&state, &completed).await?;
     super::databases::record_completion(&state, &completed).await?;
     super::backups::record_completion(&state, &completed).await?;
