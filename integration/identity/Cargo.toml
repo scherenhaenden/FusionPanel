@@ -19,4 +19,4 @@ tokio = { version = "1", features = ["rt", "macros", "time"] }
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
 tempfile = "3.10"
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
