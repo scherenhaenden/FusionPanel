@@ -1,0 +1,30 @@
+name: Sprint 48 disposable K3s VM
+on:
+  pull_request:
+    branches: [sprint-48]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s48-k3s-vm-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s48-k3s-vm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run isolated K3s acceptance
+        run: timeout 90m bash tests/e2e/sprint48-vm/run.sh
+      - name: Remove scoped VM files
+        if: always()
+        run: rm -rf -- "/tmp/fp-s48-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
