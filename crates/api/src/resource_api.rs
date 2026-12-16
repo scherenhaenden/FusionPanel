@@ -73,7 +73,7 @@ impl PostgresResources {
         });
     }
 
-    async fn run<T: Send + 'static>(
+    pub(super) async fn run<T: Send + 'static>(
         self,
         f: impl FnOnce(&mut PostgresControlStore) -> Result<T, PgControlError> + Send + 'static,
     ) -> Result<T, ErrorResponse> {
