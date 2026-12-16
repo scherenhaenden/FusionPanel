@@ -12,6 +12,13 @@ API enqueueing. [CI Qualification](https://github.com/scherenhaenden/FusionPanel
 passed on `36ebebb`. Earlier disposable Linux acceptance passed on `bb66cfb`.
 See [qualification evidence](SPRINT_41_QUALIFICATION.md) for scope and limits.
 
+## Sprint 42 integration checkpoint
+
+[CI Qualification](https://github.com/scherenhaenden/FusionPanel/actions/runs/49782579341)
+and the integrated DNSSEC, PHP-FPM and Restic acceptance runs passed on
+`778ae381abc605274e188eb16368cf256f1ab913`.
+See [qualification evidence](SPRINT_42_QUALIFICATION.md) for scope and limits.
+
 ## 1. Workflow & Governance Rules (Mandatory)
 
 ```text
