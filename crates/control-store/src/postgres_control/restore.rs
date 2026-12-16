@@ -47,7 +47,7 @@ fn decode_cell(cell: &Value) -> Result<SqlValue> {
                 return Err(invalid("invalid archived blob"));
             }
             let mut bytes = Vec::with_capacity(s.len() / 2);
-            for pair in s.as_bytes().chunks_exact(2) {
+            for pair in s.as_bytes().as_chunks::<2>().0 {
                 let hex = std::str::from_utf8(pair).map_err(|_| invalid("invalid blob"))?;
                 bytes.push(u8::from_str_radix(hex, 16).map_err(|_| invalid("invalid blob"))?);
             }
