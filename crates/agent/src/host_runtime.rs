@@ -4,7 +4,7 @@
 use crate::host_network::{self, DedicatedInterface, EgressLimit};
 use crate::host_security::{self, HostSecurityConfig, SystemSecurityCommandRunner};
 use crate::quota_driver::{self, QuotaLimits, SystemQuotaCommand};
-use fusionpanel_agent_protocol::host_v2::{HostOperation, HostSecuritySpec};
+use fusionpanel_agent_protocol::host_v2::{HostOperation, HostRequest, HostSecuritySpec};
 use serde::Deserialize;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -109,12 +109,18 @@ impl HostInventory {
 /// Apply a validated operation. No live action is possible without a trusted
 /// inventory. Existing managed qdiscs are rejected because their previous
 /// state cannot yet be independently verified for rollback.
-pub fn dispatch_host_operation(operation: &HostOperation) -> Result<(), String> {
+pub fn dispatch_host_operation(expected_node: Uuid, request: &HostRequest) -> Result<(), String> {
+    request
+        .validate()
+        .map_err(|e| format!("invalid host request: {e:?}"))?;
     let _guard = HOST_OPERATION_LOCK
         .lock()
         .map_err(|_| "host operation lock poisoned")?;
     let inventory = HostInventory::from_environment()?;
-    match operation {
+    if expected_node.is_nil() || inventory.node_id != expected_node {
+        return Err("inventory node does not match registered agent".into());
+    }
+    match &request.operation {
         HostOperation::Quota(request) => {
             let site = inventory.site(request.tenant_id, request.site_id)?;
             quota_driver::apply_user_quota(
@@ -194,11 +200,30 @@ pub fn dispatch_host_operation(operation: &HostOperation) -> Result<(), String> 
                     }
                 }
             };
-            host_security::apply_host_security(
-                Path::new("/"),
-                &config,
-                &SystemSecurityCommandRunner,
-            )
+            match &config {
+                HostSecurityConfig::SitesSlice { .. } => {
+                    let ids: Vec<_> = inventory.sites.iter().map(|s| s.site_id).collect();
+                    host_security::apply_site_service_security(
+                        Path::new("/"),
+                        &config,
+                        &ids,
+                        &SystemSecurityCommandRunner,
+                    )
+                }
+                HostSecurityConfig::AppArmorSite { site_id } => {
+                    host_security::apply_site_service_security(
+                        Path::new("/"),
+                        &config,
+                        &[*site_id],
+                        &SystemSecurityCommandRunner,
+                    )
+                }
+                _ => host_security::apply_host_security(
+                    Path::new("/"),
+                    &config,
+                    &SystemSecurityCommandRunner,
+                ),
+            }
         }
     }
 }
