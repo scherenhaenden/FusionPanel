@@ -13,7 +13,7 @@ state_dir=$(mktemp -d /tmp/fusionpanel-sprint8-e2e.XXXXXX)
 api_ctx="$state_dir/api-ctx"
 node_ctx="$state_dir/node-ctx"
 sites_dir="$state_dir/sites"
-log_file="/tmp/fusionpanel-sprint8-e2e-${suffix}.log"
+log_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint8-e2e-${suffix}.log"
 compose_invoked=0
 
 export FUSIONPANEL_S8_REPO_ROOT="$repo_root"
@@ -62,7 +62,7 @@ cp "$script_dir/Dockerfile" "$node_ctx/Dockerfile"
 cp "$script_dir/start-node.sh" "$node_ctx/start-node.sh"
 
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/Cargo.toml" -p fusionpanel-api -p fusionpanel-cli
-RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --bin fusionpanel-agent --bin fusionpanel-nginx-helper
+RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --target-dir "$repo_root/target" --bin fusionpanel-agent --bin fusionpanel-nginx-helper
 npm --prefix "$repo_root/frontend" run build
 
 DOCKER_BUILDKIT=0 docker build --file "$api_ctx/Dockerfile" --tag "$FUSIONPANEL_S8_API_IMAGE" "$api_ctx"
