@@ -47,8 +47,8 @@ fn postgres_tls_replication_fence_and_leases() {
     // Both untrusted CA and hostname mismatch must fail, even on loopback.
     assert!(PostgresControlStore::connect(&dsn, source).is_err());
     assert!(PostgresControlStore::connect_with_ca(&dsn, source, &[wrong_ca]).is_err());
-    assert!(PostgresControlStore::connect_with_ca(&wrong_dsn, source, &[ca.clone()]).is_err());
-    let mut target = PostgresControlStore::connect_with_ca(&dsn, source, &[ca.clone()]).unwrap();
+    assert!(PostgresControlStore::connect_with_ca(&wrong_dsn, source, std::slice::from_ref(&ca)).is_err());
+    let mut target = PostgresControlStore::connect_with_ca(&dsn, source, std::slice::from_ref(&ca)).unwrap();
     assert!(
         target.get_resource(first).is_err(),
         "writes/reads must remain inactive before cutover"

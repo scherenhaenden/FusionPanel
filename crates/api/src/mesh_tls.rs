@@ -67,7 +67,9 @@ fn digest(s: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-fn load() -> io::Result<(Arc<ServerConfig>, HashMap<[u8; 32], (Uuid, [u8; 32])>)> {
+type MeshBindings = HashMap<[u8; 32], (Uuid, [u8; 32])>;
+
+fn load() -> io::Result<(Arc<ServerConfig>, MeshBindings)> {
     let ca = env_file("FUSIONPANEL_MESH_CA", false)?;
     let cert = env_file("FUSIONPANEL_MESH_SERVER_CERT", false)?;
     let key = env_file("FUSIONPANEL_MESH_SERVER_KEY", true)?;
