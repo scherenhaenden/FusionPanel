@@ -1,9 +1,11 @@
 name: Sprint 43 user-space verification
 
 on:
-  push:
-    branches:
-      - test/s43-host-acceptance
+  pull_request:
+    paths:
+      - "crates/agent/**"
+      - "tests/qualification/sprint43/**"
+      - ".github/workflows/sprint43-host-acceptance.yml"
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ concurrency:
 
 jobs:
   user-space:
-    if: github.ref == 'refs/heads/test/s43-host-acceptance'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s43-runtime'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
