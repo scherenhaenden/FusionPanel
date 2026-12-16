@@ -47,3 +47,49 @@ async fn serve_fixture() {
         .await
         .unwrap();
 }
+
+/// Starts the operator API and the real mesh against the same isolated store.
+#[tokio::test]
+#[ignore = "requires the two-identity qualification fixture"]
+async fn serve_two_identity_fixture() {
+    let dir = PathBuf::from(std::env::var_os("FP_S46_IDENTITIES_DIR").expect("fixture directory"));
+    let db = dir.join("api.sqlite");
+    let store = fusionpanel_control_store::ControlStore::new(&db).unwrap();
+    let state = crate::AppState {
+        admin_token: Arc::new("fixture-admin-token".into()),
+        identity_store: Arc::new(tokio::sync::Mutex::new(
+            identity::SqliteIdentityStore::open(&db).unwrap(),
+        )),
+        control_store: Arc::new(tokio::sync::Mutex::new(store)),
+        jobs_store: Arc::new(tokio::sync::Mutex::new(
+            crate::jobs_backend::ApiJobs::new(&db).unwrap(),
+        )),
+        metrics_store: crate::metrics::shared_store(),
+        alerts_store: crate::alerts::test_store(),
+        frontend_dir: None,
+    };
+    let operator_address = std::fs::read_to_string(dir.join("operator-address")).unwrap();
+    let operator = TcpListener::bind(operator_address.trim()).await.unwrap();
+    let app = crate::app(state);
+    let operator_app = app.clone();
+    tokio::spawn(async move { axum::serve(operator, operator_app).await.unwrap() });
+    std::fs::write(dir.join("operator-ready"), b"ready").unwrap();
+    // The operator registers the nodes before the mesh inventory is loaded.
+    while !dir.join("enrollments-ready").exists() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = |name| std::fs::read(dir.join(name)).unwrap();
+    let config = load_bytes(
+        &read("ca.pem"),
+        &read("server.pem"),
+        &read("server.key"),
+        &read("enrollments.json"),
+    )
+    .unwrap();
+    let mesh_address = std::fs::read_to_string(dir.join("address")).unwrap();
+    let listener = TcpListener::bind(mesh_address.trim()).await.unwrap();
+    std::fs::write(dir.join("mesh-ready"), b"ready").unwrap();
+    serve_configured(listener, app, std::future::pending(), config)
+        .await
+        .unwrap();
+}
