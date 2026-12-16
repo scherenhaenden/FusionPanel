@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
-async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+pub(crate) async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -69,7 +69,7 @@ async fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, 
     }
 }
 
-fn protected_file(path: &Path) -> bool {
+pub(crate) fn protected_file(path: &Path) -> bool {
     path.is_absolute()
         && std::fs::canonicalize(path).is_ok_and(|p| p == path)
         && path.is_file()

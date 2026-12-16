@@ -108,6 +108,8 @@ pub struct BuildHostPayload {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BuildHostAction {
     Build { revision: String },
+    BuildPreview { revision: String, preview_id: Uuid },
+    PreviewDown { preview_id: Uuid },
     ComposeUp,
     ComposeSleep,
     ComposeWake,
@@ -118,7 +120,10 @@ impl BuildHostPayload {
         if self.tenant_id.is_nil() || self.project_id.is_nil() || self.node_id.is_nil() {
             return Err(ValidationError::InvalidBuildOperation);
         }
-        if let BuildHostAction::Build { revision } = &self.action {
+        if matches!(&self.action, BuildHostAction::BuildPreview { preview_id, .. } | BuildHostAction::PreviewDown { preview_id } if preview_id.is_nil()) {
+            return Err(ValidationError::InvalidBuildOperation);
+        }
+        if let BuildHostAction::Build { revision } | BuildHostAction::BuildPreview { revision, .. } = &self.action {
             if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(ValidationError::InvalidBuildOperation);
             }

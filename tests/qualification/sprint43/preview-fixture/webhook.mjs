@@ -38,33 +38,54 @@ try {
   assert.ok(ready, 'API readiness');
   const admin = { Authorization: 'Bearer ' + token, 'X-FusionPanel-Tenant-ID': boot.tenant_id,
     'Content-Type': 'application/json' };
-  const create = await fetch(base + '/v1/cicd/targets', { method: 'POST', headers: admin,
-    body: JSON.stringify({ name: 'fixture', repo_url: 'https://example.invalid/fixture.git',
-      branch: 'main', provider: 'github', build_system: 'nixpacks', language: 'static',
-      domain: 'preview.example.test', webhook_secret: secret, auto_deploy: false }) });
+  const send = (url, body, headers = admin) => fetch(base + url, {
+    method: 'POST', headers, body: JSON.stringify(body),
+  });
+  const create = await send('/v1/cicd/targets', { name: 'fixture', repo_url: 'https://example.invalid/fixture.git',
+    branch: 'main', provider: 'github', build_system: 'nixpacks', language: 'static',
+    domain: 'preview.example.test', webhook_secret: secret, auto_deploy: true });
   assert.equal(create.status, 201);
   const target = (await create.json()).target;
-  assert.equal(target.webhook_secret, undefined);
   const body = JSON.stringify({ after: '0123456789abcdef0123456789abcdef01234567',
     ref: 'refs/heads/main', pr_number: 42, create_preview: true });
   const url = base + '/v1/cicd/webhooks/' + target.id;
   const post = signature => fetch(url, { method: 'POST', body,
     headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature } });
+  const signature = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
   assert.equal((await post('sha256=' + '0'.repeat(64))).status, 401);
-  const signed = await post('sha256=' + createHmac('sha256', secret).update(body).digest('hex'));
+  assert.equal((await post(signature)).status, 409);
+  const registration = await send('/v1/nodes/register', { name: 'fixture-node' });
+  assert.equal(registration.status, 201);
+  const node = await registration.json();
+  assert.equal((await send('/v1/nodes/' + node.node_id + '/tenant', { tenant_id: boot.tenant_id })).status, 200);
+  assert.equal((await send('/v1/cicd/targets/' + target.id + '/webhook-binding', { node_id: node.node_id })).status, 200);
+  const signed = await post(signature);
   assert.equal(signed.status, 202);
   const result = await signed.json();
-  assert.equal(result.build.trigger_source, 'webhook');
-  assert.equal(result.build.status, 'succeeded');
-  assert.equal(result.preview.build_id, result.build.id);
-  assert.equal(result.preview.pr_number, 42);
+  assert.equal(result.execution_mode, 'host');
+  const duplicate = await post(signature);
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).job_id, result.job_id);
+  const status = await fetch(base + '/v1/cicd/targets/' + target.id + '/executions/' + result.job_id, { headers: admin });
+  assert.equal((await status.json()).state, 'queued');
+  const nodeHeaders = { Authorization: 'Bearer ' + node.token, 'Content-Type': 'application/json' };
+  const claim = await send('/v1/jobs/claim', { node_id: node.node_id }, nodeHeaders);
+  const job = (await claim.json()).job;
+  assert.equal(job.id, result.job_id);
+  assert.equal(job.payload.payload.action.kind, 'build_preview');
+  assert.equal(job.payload.payload.action.preview_id, result.request_id);
+  // A node reports failure, so no preview may be created. This is a control-plane
+  // boundary test and does not qualify the external builder or a running preview.
+  const failed = await send('/v1/jobs/' + job.id + '/complete', {
+    node_id: node.node_id, state: 'failed', claim_epoch: job.claim_epoch, error_text: 'Fixture: builder unavailable',
+  }, nodeHeaders);
+  assert.equal(failed.status, 204);
   const list = await fetch(base + '/v1/cicd/previews', { headers: admin });
   assert.equal(list.status, 200);
-  assert.ok((await list.json()).previews.some(p => p.id === result.preview.id));
-  const clean = await fetch(base + '/v1/cicd/previews/' + result.preview.id, { method: 'DELETE', headers: admin });
-  assert.equal(clean.status, 200);
-  assert.equal((await clean.json()).preview.status, 'cleaned_up');
-  console.log('Real API webhook signature, preview metadata and cleanup verified. Build execution remains simulated.');
+  assert.equal((await list.json()).previews.length, 0);
+  const builds = await fetch(base + '/v1/cicd/builds', { headers: admin });
+  assert.equal((await builds.json()).builds[0].status, 'failed');
+  console.log('Signed webhook, directed job, deduplication and failed-build persistence verified.');
 } finally {
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');

@@ -30,6 +30,7 @@ struct Project {
     scratch: Option<PathBuf>,
     build_user: Option<String>,
     compose_file: Option<PathBuf>,
+    preview_service: Option<String>,
 }
 fn protected_file(path: &Path) -> bool {
     path.is_absolute()
@@ -85,9 +86,200 @@ pub struct HelperInput {
     scratch: PathBuf,
     flavor: String,
     builder: Option<String>,
+    preview: Option<PreviewInput>,
+    #[serde(default)]
+    cleanup: bool,
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewInput {
+    compose_file: PathBuf,
+    service: String,
+    preview_id: Uuid,
+}
+fn validate_preview(preview: &PreviewInput) -> Result<(), String> {
+    let service = &preview.service;
+    if preview.preview_id.is_nil()
+        || service.is_empty()
+        || service.len() > 63
+        || !service.as_bytes()[0].is_ascii_lowercase()
+        || !service
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !host::protected_file(&preview.compose_file)
+    {
+        return Err("invalid trusted preview configuration".into());
+    }
+    Ok(())
+}
+
+/// Start a new project in the build user's rootless Docker daemon. The
+/// operator-owned Compose file supplies routing and service policy. The
+/// generated override pins only the selected service to this build's image.
+async fn deploy_preview(
+    _project: Uuid,
+    scratch: &Path,
+    preview: &PreviewInput,
+    image: &host::BuiltImage,
+) -> Result<(), String> {
+    use std::io::Write;
+    validate_preview(preview)?;
+    let base = preview
+        .compose_file
+        .to_str()
+        .ok_or("invalid Compose path")?;
+    let name = format!("fp-{}", preview.preview_id);
+    let common = [
+        "compose",
+        "--env-file",
+        "/dev/null",
+        "--project-name",
+        &name,
+        "--file",
+        base,
+    ];
+    let mut existing = common.to_vec();
+    existing.extend(["ps", "--all", "--quiet"]);
+    if !host::run("docker", &existing, Duration::from_secs(30))
+        .await?
+        .trim()
+        .is_empty()
+    {
+        return Err("preview project already exists".into());
+    }
+    let mut config = common.to_vec();
+    config.extend(["config", "--format", "json"]);
+    let parsed: Value =
+        serde_json::from_str(&host::run("docker", &config, Duration::from_secs(30)).await?)
+            .map_err(|_| "invalid Compose configuration")?;
+    if !parsed["services"]
+        .get(&preview.service)
+        .is_some_and(Value::is_object)
+    {
+        return Err("preview service missing from Compose configuration".into());
+    }
+    let mut override_file =
+        tempfile::NamedTempFile::new_in(scratch).map_err(|_| "cannot create preview override")?;
+    let mut services = serde_json::Map::new();
+    services.insert(
+        preview.service.clone(),
+        json!({"image":image.tag,"pull_policy":"never"}),
+    );
+    serde_json::to_writer(&mut override_file, &json!({"services":services}))
+        .map_err(|_| "cannot write preview override")?;
+    override_file
+        .flush()
+        .map_err(|_| "cannot flush preview override")?;
+    let override_path = override_file
+        .path()
+        .to_str()
+        .ok_or("invalid override path")?;
+    let mut args = common.to_vec();
+    args.extend(["--file", override_path]);
+    let mut up = args.clone();
+    up.extend([
+        "up",
+        "--detach",
+        "--wait",
+        "--wait-timeout",
+        "120",
+        "--no-build",
+        "--pull",
+        "never",
+    ]);
+    let started: Result<(), String> = async {
+        host::run("docker", &up, Duration::from_secs(180)).await?;
+        let mut ps = args.clone();
+        ps.extend(["ps", "--all", "--quiet", &preview.service]);
+        let ids = host::run("docker", &ps, Duration::from_secs(30)).await?;
+        let ids: Vec<_> = ids.lines().filter(|s| !s.is_empty()).collect();
+        if ids.is_empty() {
+            return Err("preview service not running".into());
+        }
+        for id in ids {
+            if id.len() < 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("invalid preview container ID".into());
+            }
+            let actual = host::run(
+                "docker",
+                &["inspect", "--format", "{{.Image}} {{.State.Running}}", id],
+                Duration::from_secs(30),
+            )
+            .await?;
+            if actual.trim() != format!("{} true", image.id) {
+                return Err("preview image or running state mismatch".into());
+            }
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = started {
+        args.extend(["down", "--remove-orphans"]);
+        let cleaned = host::run("docker", &args, Duration::from_secs(180))
+            .await
+            .is_ok();
+        return Err(format!(
+            "{error}; preview cleanup {}",
+            if cleaned { "completed" } else { "unconfirmed" }
+        ));
+    }
+    Ok(())
+}
+
+async fn remove_preview(preview: &PreviewInput) -> Result<Value, String> {
+    validate_preview(preview)?;
+    let base = preview
+        .compose_file
+        .to_str()
+        .ok_or("invalid Compose path")?;
+    let name = format!("fp-{}", preview.preview_id);
+    let common = [
+        "compose",
+        "--env-file",
+        "/dev/null",
+        "--project-name",
+        &name,
+        "--file",
+        base,
+    ];
+    let mut ps = common.to_vec();
+    ps.extend(["ps", "--all", "--quiet"]);
+    if host::run("docker", &ps, Duration::from_secs(30))
+        .await?
+        .trim()
+        .is_empty()
+    {
+        // Idempotent after a previously successful removal.
+        return Ok(json!({"preview_removed":true}));
+    }
+    let mut down = common.to_vec();
+    down.extend(["down", "--remove-orphans"]);
+    host::run("docker", &down, Duration::from_secs(180)).await?;
+    if !host::run("docker", &ps, Duration::from_secs(30))
+        .await?
+        .trim()
+        .is_empty()
+    {
+        return Err("preview cleanup unconfirmed".into());
+    }
+    Ok(json!({"preview_removed":true}))
+}
+
 /// Entry point for the separately installed unprivileged build helper.
 pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
+    if input.cleanup {
+        let preview = input
+            .preview
+            .as_ref()
+            .ok_or("missing preview cleanup configuration")?;
+        return remove_preview(preview).await;
+    }
+    let preview = input.preview;
+    let scratch = input.scratch.clone();
+    let project_id = input.project_id;
+    if let Some(ref p) = preview {
+        validate_preview(p)?;
+    }
     let flavor = match input.flavor.as_str() {
         "nixpacks" if input.builder.is_none() => BuildFlavor::Nixpacks,
         "buildpacks" => BuildFlavor::Buildpacks {
@@ -103,9 +295,31 @@ pub async fn build_helper(input: HelperInput) -> Result<Value, String> {
         flavor,
     })
     .await?;
-    Ok(json!({"image_tag":image.tag,"image_id":image.id}))
+    if let Some(preview) = preview {
+        if let Err(error) = deploy_preview(project_id, &scratch, &preview, &image).await {
+            let removed = host::run(
+                "docker",
+                &["image", "rm", &image.tag],
+                Duration::from_secs(30),
+            )
+            .await
+            .is_ok();
+            return Err(format!(
+                "{error}; image cleanup {}",
+                if removed { "completed" } else { "unconfirmed" }
+            ));
+        }
+        Ok(json!({"image_tag":image.tag,"image_id":image.id,"preview_running":true}))
+    } else {
+        Ok(json!({"image_tag":image.tag,"image_id":image.id}))
+    }
 }
-async fn build_as_user(project: Project, revision: String) -> Result<Value, String> {
+async fn build_as_user(
+    project: Project,
+    revision: String,
+    preview: Option<Uuid>,
+    cleanup: bool,
+) -> Result<Value, String> {
     let user = project.build_user.ok_or("build user not configured")?;
     if user.is_empty()
         || user == "root"
@@ -121,6 +335,19 @@ async fn build_as_user(project: Project, revision: String) -> Result<Value, Stri
     if !protected_file(helper) {
         return Err("trusted build helper not installed".into());
     }
+    let preview = if let Some(preview_id) = preview {
+        Some(PreviewInput {
+            compose_file: project
+                .compose_file
+                .ok_or("preview Compose not configured")?,
+            service: project
+                .preview_service
+                .ok_or("preview service not configured")?,
+            preview_id,
+        })
+    } else {
+        None
+    };
     let input = HelperInput {
         project_id: project.project_id,
         git_url: project.git_url.ok_or("Git URL not configured")?,
@@ -128,6 +355,8 @@ async fn build_as_user(project: Project, revision: String) -> Result<Value, Stri
         scratch: project.scratch.ok_or("scratch not configured")?,
         flavor: project.flavor.ok_or("build flavor not configured")?,
         builder: project.builder,
+        preview,
+        cleanup,
     };
     let encoded = serde_json::to_vec(&input).map_err(|_| "invalid helper input")?;
     let mut child = Command::new("/usr/sbin/runuser")
@@ -208,7 +437,14 @@ pub async fn dispatch(node: Uuid, payload: BuildHostPayload) -> Result<Value, St
         .find(|p| p.tenant_id == payload.tenant_id && p.project_id == payload.project_id)
         .ok_or("project not found in inventory")?;
     match payload.action {
-        BuildHostAction::Build { revision } => build_as_user(project, revision).await,
+        BuildHostAction::Build { revision } => build_as_user(project, revision, None, false).await,
+        BuildHostAction::BuildPreview {
+            revision,
+            preview_id,
+        } => build_as_user(project, revision, Some(preview_id), false).await,
+        BuildHostAction::PreviewDown { preview_id } => {
+            build_as_user(project, String::new(), Some(preview_id), true).await
+        }
         BuildHostAction::GpuProbe => {
             let gpus = host::probe_nvidia().await?;
             Ok(
@@ -226,7 +462,11 @@ pub async fn dispatch(node: Uuid, payload: BuildHostPayload) -> Result<Value, St
                 BuildHostAction::ComposeSleep => compose.sleep().await?,
                 BuildHostAction::ComposeWake => compose.wake().await?,
                 BuildHostAction::GpuProbe => return Err("unexpected GPU action".into()),
-                BuildHostAction::Build { .. } => return Err("unexpected build action".into()),
+                BuildHostAction::Build { .. }
+                | BuildHostAction::BuildPreview { .. }
+                | BuildHostAction::PreviewDown { .. } => {
+                    return Err("unexpected build action".into())
+                }
             }
             Ok(json!({"status":"completed"}))
         }

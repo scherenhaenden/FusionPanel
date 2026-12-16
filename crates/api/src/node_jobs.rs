@@ -107,6 +107,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes/{id}/heartbeat", post(heartbeat_node))
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
+        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
         .route("/v1/jobs/claim", post(claim_job))
         .route("/v1/jobs/{id}", get(get_job))
@@ -281,6 +282,35 @@ async fn set_node_eligibility(
         "eligible": body.eligible,
         "scope": body.scope,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignNodeTenantRequest { tenant_id: Uuid }
+
+/// Assign an unowned node to an existing tenant. Reassignment requires an
+/// explicit administrative migration and cannot occur through this endpoint.
+async fn assign_node_tenant(
+    State(state): State<AppState>, headers: HeaderMap, Path(raw): Path<String>,
+    Json(body): Json<AssignNodeTenantRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    require_global_observability_admin(&state, &headers).await?;
+    let node = Uuid::parse_str(&raw).ok().filter(|v| !v.is_nil()).ok_or_else(bad_request)?;
+    if body.tenant_id.is_nil() { return Err(bad_request()); }
+    let store = state.control_store.lock().await;
+    if !store.tenant_exists(body.tenant_id).map_err(|_| internal_error())? {
+        return Err(bad_request());
+    }
+    let owner = store.get_node_tenant(node).map_err(|_| internal_error())?.ok_or_else(bad_request)?;
+    if owner.is_some_and(|id| id != body.tenant_id)
+        || !store.list_nodes().map_err(|_| internal_error())?.iter().any(|n| n.node_id == node && !n.revoked)
+    {
+        return Err(ErrorResponse { error: ErrorDetail { code: "conflict", message: "Node cannot be assigned" } });
+    }
+    if !store.assign_unowned_node_tenant(node, body.tenant_id).map_err(|_| internal_error())? {
+        return Err(ErrorResponse { error: ErrorDetail { code: "conflict", message: "Node cannot be assigned" } });
+    }
+    Ok(Json(json!({"node_id":node,"tenant_id":body.tenant_id})))
 }
 
 async fn enqueue_job(
@@ -627,6 +657,7 @@ async fn complete_job(
         .get(&id)
         .map_err(map_job_error)?;
     super::build_runtime::record_completion(&state, &completed, request.result.as_ref()).await?;
+    super::webhook_runtime::record_completion(&state, &completed, request.result.as_ref()).await?;
     super::websites::record_completion(&state, &completed).await?;
     super::databases::record_completion(&state, &completed).await?;
     super::backups::record_completion(&state, &completed).await?;
