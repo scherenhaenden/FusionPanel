@@ -184,9 +184,7 @@ async fn list_nodes(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    require_global_observability_admin(&state, &headers).await?;
     let now = Utc::now();
     let nodes = state
         .control_store
