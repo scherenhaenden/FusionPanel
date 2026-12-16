@@ -288,6 +288,7 @@ impl ControlStore {
     }
 
     /// Replace the managed records of a bound zone with an optimistic serial check.
+    #[allow(clippy::too_many_arguments)]
     pub fn reserve_bound_dns_apply(
         &mut self,
         key: &str,
