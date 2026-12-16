@@ -55,6 +55,15 @@ cleanup() {
   trap - EXIT INT TERM
   if [ "$compose_invoked" -eq 1 ]; then
     compose logs --no-color >"$log_file" 2>&1 || true
+    if [ "$rc" -ne 0 ]; then
+      # Emit fixed diagnostic categories only. Never print container log lines.
+      if grep -q 'Read-only file system' "$log_file"; then echo "Diagnostic: read-only filesystem"; fi
+      if grep -q 'Permission denied' "$log_file"; then echo "Diagnostic: permission denied"; fi
+      if grep -q 'error while loading shared libraries' "$log_file"; then echo "Diagnostic: missing shared library"; fi
+      if grep -q 'No such file or directory' "$log_file"; then echo "Diagnostic: missing file"; fi
+      if grep -q 'Agent stopped:' "$log_file"; then echo "Diagnostic: agent worker stopped"; fi
+      if grep -q 'Timed out waiting for API' "$log_file"; then echo "Diagnostic: API readiness timeout"; fi
+    fi
   fi
 
   # Remove only task-owned managed workload containers, never the sentinel or unrelated workloads.
