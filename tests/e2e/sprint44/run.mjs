@@ -48,6 +48,7 @@ try {
   created = true;
   docker(['cp', path.join(root, 'target/debug/fusionpanel-api'), `${name}:/opt/fp-s44/api`]);
   docker(['cp', path.join(root, 'target/debug/fusionpanel-cli'), `${name}:/opt/fp-s44/cli`]);
+  docker(['cp', path.join(root, 'target/debug/fusionpanel-agent'), `${name}:/usr/local/bin/fusionpanel-agent`]);
   inside('mkdir', '-p', '/opt/fp-s44/frontend');
   docker(['cp', path.join(root, 'frontend/dist') + '/.', `${name}:/opt/fp-s44/frontend`]);
   docker(['cp', path.join(here, 'sshd_config'), `${name}:/opt/fp-s44/sshd_config`]);
@@ -93,11 +94,33 @@ try {
       method, signal: AbortSignal.timeout(10000),
       headers: { authorization: `Bearer ${token}`, 'x-fusionpanel-tenant-id': bootstrap.tenant_id,
         'content-type': 'application/json', ...extra },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) throw new Error(`${method} ${endpoint} returned ${response.status}`);
     return response.json();
   };
+  // Run the real HTTP worker as the disposable unprivileged fixture user.
+  // Its system.info output is persisted by the API and read through job SSE.
+  docker(['exec', '-d', '--user', 'fpterminal',
+    '-e', 'FUSIONPANEL_AGENT_MODE=http',
+    '-e', 'FUSIONPANEL_API_URL=http://127.0.0.1:8080',
+    '-e', `FUSIONPANEL_ADMIN_TOKEN=${token}`,
+    '-e', 'FUSIONPANEL_NODE_NAME=s44-fixture-agent',
+    name, 'sh', '-ec', 'echo $$ > /tmp/fp-s44-agent.pid; exec /usr/local/bin/fusionpanel-agent']);
+  const agentJob = (await api('POST', '/v1/jobs', {
+    operation: 'system.info', payload: {},
+  }, { 'idempotency-key': randomUUID() })).job;
+  let completed = false;
+  const jobDeadline = Date.now() + 45000;
+  while (Date.now() < jobDeadline) {
+    const current = (await api('GET', `/v1/jobs/${agentJob.id}`)).job;
+    if (current.state === 'failed' || current.state === 'cancelled')
+      throw new Error(`Agent fixture job ended in ${current.state}`);
+    if (current.state === 'succeeded') { completed = true; break; }
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  if (!completed) throw new Error('Agent fixture job did not finish');
+  inside('sh', '-ec', 'kill "$(cat /tmp/fp-s44-agent.pid)"');
   await api('PUT', '/v1/admin/whitelabel', {
     brand_name: 'Sprint 44 Brand', primary_color: '#0ea5e9', custom_domain: '127.0.0.1',
   });
@@ -122,7 +145,7 @@ try {
   child = spawn(cli, ['test', '--config', path.join(here, 'playwright.config.mjs')], {
     stdio: 'inherit',
     env: { ...process.env, FP_S44_URL: url, FP_S44_USER: user, FP_S44_PASSWORD: password,
-      FP_S44_CONTAINER: name, FP_S44_BUILD: build.id },
+      FP_S44_CONTAINER: name, FP_S44_BUILD: build.id, FP_S44_JOB: agentJob.id },
   });
   const code = await new Promise((resolve, reject) => {
     child.once('error', reject);
