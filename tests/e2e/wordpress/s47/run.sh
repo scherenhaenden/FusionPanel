@@ -25,9 +25,12 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 test "$ready" = true
+export FP_S47_DB_CONTAINER="$db"
 export FP_S47_DB_HOST=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$db")
 export FP_S47_WORDPRESS_IMAGE="$image" FP_S47_BROKEN_IMAGE=busybox:1.36
 export FP_S47_WORDPRESS_VERSION=$(docker run --rm --entrypoint php "$image" -r 'include "/usr/src/wordpress/wp-includes/version.php"; echo $wp_version;')
 export FUSIONPANEL_WORDPRESS_RUNTIME_GID=$(id -g)
 cd "$root"
 cargo test --locked --manifest-path crates/agent/Cargo.toml --test wordpress_live -- --ignored --exact real_wordpress_failed_update_restores_content
+
+timeout 10m bash tests/e2e/wordpress/s47/database-restore.sh
