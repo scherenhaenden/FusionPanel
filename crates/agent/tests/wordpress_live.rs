@@ -81,7 +81,7 @@ fn real_wordpress_failed_update_restores_content() {
     let (error, result) =
         update_wordpress_with_runner(base.path(), &DockerWordPressRunner, &update)
             .expect_err("the deliberately broken image must fail");
-    assert_eq!(error.code, "wordpress_update_rolled_back");
+    assert_eq!(error.code, "wordpress_update_rolled_back", "{}", error.message);
     assert!(result.rolled_back);
     assert_eq!(result.runtime_version, version);
     php(&name, "require '/var/www/html/wp-load.php'; $p = get_posts(['title'=>'Preserved S47 content','post_type'=>'post','post_status'=>'publish']); if (count($p) !== 1 || $p[0]->post_content !== 'fixture-data') exit(1);");
