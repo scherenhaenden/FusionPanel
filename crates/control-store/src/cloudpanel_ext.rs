@@ -181,8 +181,14 @@ fn table_exists(conn: &Connection, table_name: &str) -> Result<bool, StoreError>
     Ok(exists > 0)
 }
 
-fn table_columns(conn: &Connection, table_name: &str) -> Result<HashMap<String, usize>, StoreError> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{}\")", table_name.replace('"', "")))?;
+fn table_columns(
+    conn: &Connection,
+    table_name: &str,
+) -> Result<HashMap<String, usize>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "PRAGMA table_info(\"{}\")",
+        table_name.replace('"', "")
+    ))?;
     let mut cols = HashMap::new();
     let rows = stmt.query_map([], |r| {
         let name: String = r.get(1)?;
@@ -196,7 +202,11 @@ fn table_columns(conn: &Connection, table_name: &str) -> Result<HashMap<String, 
     Ok(cols)
 }
 
-fn get_opt_str(row: &Row<'_>, cols: &HashMap<String, usize>, candidates: &[&str]) -> Option<String> {
+fn get_opt_str(
+    row: &Row<'_>,
+    cols: &HashMap<String, usize>,
+    candidates: &[&str],
+) -> Option<String> {
     for c in candidates {
         if let Some(&idx) = cols.get(*c) {
             if let Ok(Some(val)) = row.get::<_, Option<String>>(idx) {
@@ -225,7 +235,12 @@ fn get_opt_u16(row: &Row<'_>, cols: &HashMap<String, usize>, candidates: &[&str]
     None
 }
 
-fn get_opt_bool(row: &Row<'_>, cols: &HashMap<String, usize>, candidates: &[&str], default: bool) -> bool {
+fn get_opt_bool(
+    row: &Row<'_>,
+    cols: &HashMap<String, usize>,
+    candidates: &[&str],
+    default: bool,
+) -> bool {
     for c in candidates {
         if let Some(&idx) = cols.get(*c) {
             if let Ok(Some(val)) = row.get::<_, Option<i64>>(idx) {
@@ -240,7 +255,9 @@ fn get_opt_bool(row: &Row<'_>, cols: &HashMap<String, usize>, candidates: &[&str
 }
 
 /// Inspect a CloudPanel SQLite database strictly in read-only mode (never mutates the source DB).
-pub fn discover_cloudpanel_from_sqlite(path: &Path) -> Result<CloudPanelDiscoveryResult, StoreError> {
+pub fn discover_cloudpanel_from_sqlite(
+    path: &Path,
+) -> Result<CloudPanelDiscoveryResult, StoreError> {
     if !path.exists() {
         return Err(StoreError::Parse(format!(
             "CloudPanel SQLite file not found: {}",
@@ -287,10 +304,12 @@ pub fn discover_cloudpanel_from_sqlite(path: &Path) -> Result<CloudPanelDiscover
                 site_id_to_domain.insert(id_str, domain.clone());
             }
             let vhost_type = normalize_vhost_type(
-                &get_opt_str(row, &cols, &["type", "vhost_type", "runtime"]).unwrap_or_else(|| "php".to_string()),
+                &get_opt_str(row, &cols, &["type", "vhost_type", "runtime"])
+                    .unwrap_or_else(|| "php".to_string()),
             );
-            let root_directory = get_opt_str(row, &cols, &["root_directory", "docroot", "document_root"])
-                .unwrap_or_else(|| format!("/home/clp/htdocs/{domain}"));
+            let root_directory =
+                get_opt_str(row, &cols, &["root_directory", "docroot", "document_root"])
+                    .unwrap_or_else(|| format!("/home/clp/htdocs/{domain}"));
             let php_version = get_opt_str(row, &cols, &["php_version"]);
             let node_port = get_opt_u16(row, &cols, &["node_port", "port", "app_port"]);
             let system_user = get_opt_str(row, &cols, &["user", "system_user"])
@@ -329,8 +348,10 @@ pub fn discover_cloudpanel_from_sqlite(path: &Path) -> Result<CloudPanelDiscover
             };
             let username = get_opt_str(row, &cols, &["user_name", "username", "db_user"])
                 .unwrap_or_else(|| name.clone());
-            let host = get_opt_str(row, &cols, &["host"]).unwrap_or_else(|| "localhost".to_string());
-            let engine = get_opt_str(row, &cols, &["engine", "type"]).unwrap_or_else(|| "mysql".to_string());
+            let host =
+                get_opt_str(row, &cols, &["host"]).unwrap_or_else(|| "localhost".to_string());
+            let engine =
+                get_opt_str(row, &cols, &["engine", "type"]).unwrap_or_else(|| "mysql".to_string());
             let has_password = get_opt_str(row, &cols, &["password", "password_hash"]).is_some();
             if has_password {
                 redacted_secrets_count += 1;
@@ -401,7 +422,8 @@ pub fn discover_cloudpanel_from_sqlite(path: &Path) -> Result<CloudPanelDiscover
                 Some(c) => c,
                 None => continue,
             };
-            let schedule = if let Some(expr) = get_opt_str(row, &cols, &["schedule", "expression"]) {
+            let schedule = if let Some(expr) = get_opt_str(row, &cols, &["schedule", "expression"])
+            {
                 expr
             } else {
                 let min = get_opt_str(row, &cols, &["minute"]).unwrap_or_else(|| "*".to_string());
@@ -412,10 +434,11 @@ pub fn discover_cloudpanel_from_sqlite(path: &Path) -> Result<CloudPanelDiscover
                 format!("{min} {hr} {day} {mon} {wday}")
             };
             let user = get_opt_str(row, &cols, &["user"]).unwrap_or_else(|| "clp".to_string());
-            let site_domain = get_opt_str(row, &cols, &["site_domain", "domain_name"]).or_else(|| {
-                get_opt_str(row, &cols, &["site_id"])
-                    .and_then(|sid| site_id_to_domain.get(&sid).cloned())
-            });
+            let site_domain =
+                get_opt_str(row, &cols, &["site_domain", "domain_name"]).or_else(|| {
+                    get_opt_str(row, &cols, &["site_id"])
+                        .and_then(|sid| site_id_to_domain.get(&sid).cloned())
+                });
             let enabled = get_opt_bool(row, &cols, &["enabled", "active"], true);
             cron_jobs.push(CloudPanelCronJobSpec {
                 site_domain,
@@ -527,7 +550,9 @@ struct JsonCloudPanelExport {
 }
 
 /// Inspect an exported CloudPanel JSON fixture, redacting any embedded secrets.
-pub fn discover_cloudpanel_from_json(raw_json: &str) -> Result<CloudPanelDiscoveryResult, StoreError> {
+pub fn discover_cloudpanel_from_json(
+    raw_json: &str,
+) -> Result<CloudPanelDiscoveryResult, StoreError> {
     let parsed: JsonCloudPanelExport = serde_json::from_str(raw_json)
         .map_err(|e| StoreError::Parse(format!("Invalid CloudPanel JSON fixture: {e}")))?;
 
@@ -644,7 +669,8 @@ fn row_to_cloudpanel_import(row: &Row<'_>) -> rusqlite::Result<CloudPanelImportR
         cron_jobs,
         conflicts,
         warnings,
-        redacted_secrets_count: u32::try_from(row.get::<_, i64>("redacted_secrets_count")?).unwrap_or(0),
+        redacted_secrets_count: u32::try_from(row.get::<_, i64>("redacted_secrets_count")?)
+            .unwrap_or(0),
         last_diff_hash: row.get("last_diff_hash")?,
         state: row.get("state")?,
         created_at: row.get("created_at")?,
@@ -737,7 +763,10 @@ impl ControlStore {
                 .iter()
                 .any(|w| w.domain.eq_ignore_ascii_case(&s.domain))
             {
-                conflicts.push(format!("Site domain {} already exists in FusionPanel", s.domain));
+                conflicts.push(format!(
+                    "Site domain {} already exists in FusionPanel",
+                    s.domain
+                ));
             }
             if existing_plans
                 .iter()
@@ -816,11 +845,12 @@ impl ControlStore {
             (&a.user, &a.schedule, &a.command).cmp(&(&b.user, &b.schedule, &b.command))
         });
 
-        let estimated_downtime_secs = if sites_to_create.is_empty() && databases_to_create.is_empty() {
-            0
-        } else {
-            5 + (sites_to_create.len() as u64 * 2) + (databases_to_create.len() as u64 * 3)
-        };
+        let estimated_downtime_secs =
+            if sites_to_create.is_empty() && databases_to_create.is_empty() {
+                0
+            } else {
+                5 + (sites_to_create.len() as u64 * 2) + (databases_to_create.len() as u64 * 3)
+            };
 
         #[derive(Serialize)]
         struct CanonicalDiff<'a> {
@@ -901,7 +931,8 @@ impl ControlStore {
             "SELECT * FROM cloudpanel_imports WHERE tenant_id = ?1 ORDER BY created_at DESC LIMIT 50",
         )?;
         let rows = stmt.query_map([tenant_id.to_string()], row_to_cloudpanel_import)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn get_cloudpanel_import(
@@ -978,7 +1009,9 @@ impl ControlStore {
             steps.push(CutoverStepResult {
                 step: "automated_rollback".to_string(),
                 ok: true,
-                detail: format!("Aborted before DNS/proxy cutover and restored clean state: {reason}"),
+                detail: format!(
+                    "Aborted before DNS/proxy cutover and restored clean state: {reason}"
+                ),
             });
             (true, Some(reason), "rolled_back".to_string())
         } else {
@@ -995,9 +1028,9 @@ impl ControlStore {
                 .health_probe_url
                 .as_deref()
                 .unwrap_or("https://target.internal/healthz");
-            let status_code = spec
-                .health_status_code
-                .unwrap_or(if spec.health_ok { 200 } else { 503 });
+            let status_code =
+                spec.health_status_code
+                    .unwrap_or(if spec.health_ok { 200 } else { 503 });
 
             steps.push(CutoverStepResult {
                 step: "post_cutover_health_probe".to_string(),
@@ -1008,10 +1041,9 @@ impl ControlStore {
             if spec.health_ok {
                 (false, None, "cutover_completed".to_string())
             } else {
-                let reason = spec
-                    .rollback_reason
-                    .clone()
-                    .unwrap_or_else(|| format!("Post-cutover health probe failed (HTTP {status_code})"));
+                let reason = spec.rollback_reason.clone().unwrap_or_else(|| {
+                    format!("Post-cutover health probe failed (HTTP {status_code})")
+                });
                 steps.push(CutoverStepResult {
                     step: "automated_rollback".to_string(),
                     ok: true,
@@ -1054,13 +1086,11 @@ impl ControlStore {
         let updated_import = self
             .get_cloudpanel_import(import_id, tenant_id)?
             .ok_or(StoreError::NotFound(import_id))?;
-        let cutover = self
-            .conn
-            .query_row(
-                "SELECT * FROM cloudpanel_cutover_events WHERE cutover_id = ?1",
-                [cutover_id.to_string()],
-                row_to_cutover,
-            )?;
+        let cutover = self.conn.query_row(
+            "SELECT * FROM cloudpanel_cutover_events WHERE cutover_id = ?1",
+            [cutover_id.to_string()],
+            row_to_cutover,
+        )?;
 
         Ok((updated_import, cutover))
     }
@@ -1080,7 +1110,8 @@ impl ControlStore {
             params![import_id.to_string(), tenant_id.to_string()],
             row_to_cutover,
         )?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 }
 

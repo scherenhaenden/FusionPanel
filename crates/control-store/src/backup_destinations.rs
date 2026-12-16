@@ -185,7 +185,10 @@ impl ControlStore {
         Ok(())
     }
 
-    pub fn list_backup_destinations(&self, tenant_id: Uuid) -> Result<Vec<BackupDestinationRecord>, StoreError> {
+    pub fn list_backup_destinations(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<BackupDestinationRecord>, StoreError> {
         self.ensure_backup_destination_tables()?;
         let sql = format!(
             "SELECT {DEST_COLS} FROM backup_destinations WHERE tenant_id = ?1 ORDER BY created_at DESC"
@@ -197,11 +200,20 @@ impl ControlStore {
         Ok(rows)
     }
 
-    pub fn get_backup_destination(&self, id: Uuid, tenant_id: Uuid) -> Result<Option<BackupDestinationRecord>, StoreError> {
+    pub fn get_backup_destination(
+        &self,
+        id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<BackupDestinationRecord>, StoreError> {
         self.ensure_backup_destination_tables()?;
-        let sql = format!("SELECT {DEST_COLS} FROM backup_destinations WHERE id = ?1 AND tenant_id = ?2");
+        let sql =
+            format!("SELECT {DEST_COLS} FROM backup_destinations WHERE id = ?1 AND tenant_id = ?2");
         self.conn
-            .query_row(&sql, params![id.to_string(), tenant_id.to_string()], map_dest)
+            .query_row(
+                &sql,
+                params![id.to_string(), tenant_id.to_string()],
+                map_dest,
+            )
             .optional()
             .map_err(Into::into)
     }
@@ -232,7 +244,9 @@ impl ControlStore {
                 now_rfc,
             ],
         )?;
-        Ok(self.get_backup_destination(id, tenant_id)?.expect("inserted destination"))
+        Ok(self
+            .get_backup_destination(id, tenant_id)?
+            .expect("inserted destination"))
     }
 
     pub fn verify_backup_destination(
@@ -261,7 +275,10 @@ impl ControlStore {
         Ok(rows > 0)
     }
 
-    pub fn list_restic_snapshots(&self, tenant_id: Uuid) -> Result<Vec<ResticSnapshotRecord>, StoreError> {
+    pub fn list_restic_snapshots(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<ResticSnapshotRecord>, StoreError> {
         self.ensure_backup_destination_tables()?;
         let sql = format!(
             "SELECT {SNAP_COLS} FROM restic_snapshots WHERE tenant_id = ?1 ORDER BY created_at DESC LIMIT 100"
@@ -273,11 +290,20 @@ impl ControlStore {
         Ok(rows)
     }
 
-    pub fn get_restic_snapshot(&self, id: Uuid, tenant_id: Uuid) -> Result<Option<ResticSnapshotRecord>, StoreError> {
+    pub fn get_restic_snapshot(
+        &self,
+        id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<ResticSnapshotRecord>, StoreError> {
         self.ensure_backup_destination_tables()?;
-        let sql = format!("SELECT {SNAP_COLS} FROM restic_snapshots WHERE id = ?1 AND tenant_id = ?2");
+        let sql =
+            format!("SELECT {SNAP_COLS} FROM restic_snapshots WHERE id = ?1 AND tenant_id = ?2");
         self.conn
-            .query_row(&sql, params![id.to_string(), tenant_id.to_string()], map_snap)
+            .query_row(
+                &sql,
+                params![id.to_string(), tenant_id.to_string()],
+                map_snap,
+            )
             .optional()
             .map_err(Into::into)
     }
@@ -313,7 +339,9 @@ impl ControlStore {
                 now_rfc,
             ],
         )?;
-        Ok(self.get_restic_snapshot(id, tenant_id)?.expect("inserted snapshot"))
+        Ok(self
+            .get_restic_snapshot(id, tenant_id)?
+            .expect("inserted snapshot"))
     }
 
     pub fn verify_restic_snapshot(
@@ -372,7 +400,10 @@ impl ControlStore {
         })
     }
 
-    pub fn backup_confidence_summary(&self, tenant_id: Uuid) -> Result<BackupConfidenceSummary, StoreError> {
+    pub fn backup_confidence_summary(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<BackupConfidenceSummary, StoreError> {
         self.ensure_backup_destination_tables()?;
         let snaps = self.list_restic_snapshots(tenant_id)?;
         let total_snapshots = snaps.len();

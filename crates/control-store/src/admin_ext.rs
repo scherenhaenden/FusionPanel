@@ -425,7 +425,11 @@ impl ControlStore {
         Ok(rows)
     }
 
-    pub fn get_reseller(&self, tenant_id: Uuid, id: Uuid) -> Result<Option<ResellerRecord>, StoreError> {
+    pub fn get_reseller(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<ResellerRecord>, StoreError> {
         self.ensure_admin_ext_tables()?;
         let row = self
             .conn
@@ -502,7 +506,9 @@ impl ControlStore {
                 now_rfc,
             ],
         )?;
-        Ok(self.get_reseller(tenant_id, id)?.expect("inserted reseller"))
+        Ok(self
+            .get_reseller(tenant_id, id)?
+            .expect("inserted reseller"))
     }
 
     pub fn update_reseller(
@@ -661,7 +667,10 @@ impl ControlStore {
         self.get_whitelabel_profile(tenant_id, reseller_id, now_rfc)
     }
 
-    pub fn list_ssh_sessions(&self, tenant_id: Uuid) -> Result<Vec<WebSshSessionRecord>, StoreError> {
+    pub fn list_ssh_sessions(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<WebSshSessionRecord>, StoreError> {
         self.ensure_admin_ext_tables()?;
         let mut stmt = self.conn.prepare(
             "SELECT id, tenant_id, target_host, target_user, jail_root, status, created_by, created_at, closed_at
@@ -744,7 +753,9 @@ impl ControlStore {
                 now_rfc,
             ],
         )?;
-        Ok(self.get_ssh_session(tenant_id, id)?.expect("inserted ssh session"))
+        Ok(self
+            .get_ssh_session(tenant_id, id)?
+            .expect("inserted ssh session"))
     }
 
     pub fn close_ssh_session(
@@ -813,21 +824,24 @@ impl ControlStore {
              ORDER BY executed_at DESC",
         )?;
         let rows = stmt
-            .query_map(params![tenant_id.to_string(), session_id.to_string()], |r| {
-                let id: String = r.get(0)?;
-                let t: String = r.get(1)?;
-                let s: String = r.get(2)?;
-                Ok(SshCommandAuditRecord {
-                    id: parse_uuid(&id)?,
-                    tenant_id: parse_uuid(&t)?,
-                    session_id: parse_uuid(&s)?,
-                    command: r.get(3)?,
-                    allowed: r.get::<_, i64>(4)? != 0,
-                    exit_code: r.get(5)?,
-                    output: r.get(6)?,
-                    executed_at: r.get(7)?,
-                })
-            })?
+            .query_map(
+                params![tenant_id.to_string(), session_id.to_string()],
+                |r| {
+                    let id: String = r.get(0)?;
+                    let t: String = r.get(1)?;
+                    let s: String = r.get(2)?;
+                    Ok(SshCommandAuditRecord {
+                        id: parse_uuid(&id)?,
+                        tenant_id: parse_uuid(&t)?,
+                        session_id: parse_uuid(&s)?,
+                        command: r.get(3)?,
+                        allowed: r.get::<_, i64>(4)? != 0,
+                        exit_code: r.get(5)?,
+                        output: r.get(6)?,
+                        executed_at: r.get(7)?,
+                    })
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -845,7 +859,10 @@ impl ControlStore {
         )?;
         if count == 0 {
             let defaults = [
-                ("nginx.service", "High performance web server and reverse proxy"),
+                (
+                    "nginx.service",
+                    "High performance web server and reverse proxy",
+                ),
                 ("postgresql.service", "PostgreSQL RDBMS"),
                 ("redis.service", "In-memory key-value store"),
                 ("postfix.service", "Postfix Mail Transport Agent"),
@@ -1336,7 +1353,8 @@ impl ControlStore {
             .as_ref()
             .map(|p| p.sla_uptime_pct)
             .unwrap_or(99.95);
-        let security_scans_run = match care_plan.as_ref().map(|p| p.security_scan_cadence.as_str()) {
+        let security_scans_run = match care_plan.as_ref().map(|p| p.security_scan_cadence.as_str())
+        {
             Some("daily") => 30,
             Some("weekly") => 4,
             _ => 1,
@@ -1369,6 +1387,8 @@ impl ControlStore {
                 now_rfc,
             ],
         )?;
-        Ok(self.get_monthly_report(tenant_id, id)?.expect("inserted report"))
+        Ok(self
+            .get_monthly_report(tenant_id, id)?
+            .expect("inserted report"))
     }
 }
