@@ -152,8 +152,19 @@ pub(super) async fn enqueue(
     branch: String,
     pr: Option<u32>,
     preview: bool,
+    traceparent: Option<String>,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    enqueue_with_source(state, target, commit, branch, pr, preview, false).await
+    enqueue_with_source(
+        state,
+        target,
+        commit,
+        branch,
+        pr,
+        preview,
+        false,
+        traceparent,
+    )
+    .await
 }
 
 pub(super) async fn enqueue_manual(
@@ -162,7 +173,7 @@ pub(super) async fn enqueue_manual(
     commit: String,
     branch: String,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    enqueue_with_source(state, target, commit, branch, None, false, true).await
+    enqueue_with_source(state, target, commit, branch, None, false, true, None).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -174,6 +185,7 @@ async fn enqueue_with_source(
     pr: Option<u32>,
     preview: bool,
     manual: bool,
+    traceparent: Option<String>,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
     if !manual && !target.auto_deploy {
         return Err(error("conflict", "Automatic deployment is disabled"));
@@ -189,7 +201,7 @@ async fn enqueue_with_source(
         return Err(error("bad_request", "Invalid webhook revision or branch"));
     }
     let tenant = target.tenant_id;
-    let (intent, request_id, key) = {
+    let (intent, request_id, key, traceparent) = {
         let mut store = state.control_store.lock().await;
         let binding = store
             .get_tenant_resource(tenant, target.id)
@@ -217,16 +229,28 @@ async fn enqueue_with_source(
             manual,
         };
         let (request_id, key) = intent_id(&intent, tenant)?;
-        let value = json!({"kind":"webhook_intent","intent":intent});
-        match store.get_tenant_resource(tenant, request_id) {
-            Ok(existing) if existing.desired_state == value => {}
+        let value = json!({"kind":"webhook_intent","intent":intent,"traceparent":traceparent});
+        let traceparent = match store.get_tenant_resource(tenant, request_id) {
+            Ok(existing)
+                if existing.desired_state["kind"] == "webhook_intent"
+                    && existing.desired_state["intent"] == value["intent"] =>
+            {
+                // Retries retain the first dispatch context and therefore the
+                // same idempotent job payload, even with a different caller trace.
+                existing.desired_state["traceparent"]
+                    .as_str()
+                    .map(str::to_owned)
+            }
             Ok(_) => return Err(error("conflict", "Webhook request identity conflict")),
-            Err(StoreError::NotFound(_)) => store
-                .create_resource(tenant, request_id, OwnershipMode::PlatformManaged, value)
-                .map_err(|_| node_jobs::internal_error())?,
+            Err(StoreError::NotFound(_)) => {
+                store
+                    .create_resource(tenant, request_id, OwnershipMode::PlatformManaged, value)
+                    .map_err(|_| node_jobs::internal_error())?;
+                traceparent
+            }
             Err(_) => return Err(node_jobs::internal_error()),
-        }
-        (intent, request_id, key)
+        };
+        (intent, request_id, key, traceparent)
     };
     let action = if intent.preview {
         BuildHostAction::BuildPreview {
@@ -243,6 +267,7 @@ async fn enqueue_with_source(
         project_id: target.id,
         node_id: intent.node_id,
         build_system: Some(target.build_system.clone()),
+        traceparent,
         action,
     };
     let request = Request {
@@ -317,6 +342,7 @@ pub(super) async fn enqueue_cleanup(
             project_id: intent.target_id,
             node_id: intent.node_id,
             build_system: None,
+            traceparent: None,
             action: BuildHostAction::PreviewDown {
                 preview_id: preview,
             },

@@ -408,6 +408,19 @@ async fn receive_webhook(
         })
         .unwrap_or_else(|| target.branch.clone());
 
+    let traceparent = match headers.get("traceparent") {
+        Some(value) => {
+            let raw = value
+                .to_str()
+                .map_err(|_| bad_request("Invalid W3C traceparent"))?;
+            let (trace, span, flags) = fusionpanel_control_store::parse_traceparent(raw)
+                .ok_or_else(|| bad_request("Invalid W3C traceparent"))?;
+            Some(fusionpanel_control_store::format_traceparent(
+                &trace, &span, &flags,
+            ))
+        }
+        None => None,
+    };
     let preview = payload.pr_number.is_some() || payload.create_preview;
     super::webhook_runtime::enqueue(
         &state,
@@ -416,6 +429,7 @@ async fn receive_webhook(
         branch,
         payload.pr_number,
         preview,
+        traceparent,
     )
     .await
 }
