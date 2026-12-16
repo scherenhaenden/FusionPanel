@@ -17,6 +17,7 @@ const NGINX_MARKER: &str = "# Managed by FusionPanel\n";
 pub struct PhpPoolTarget {
     pub site_id: Uuid,
     pub user: String,
+    pub uid: u32,
     pub nginx_user: String,
     pub pool_directory: PathBuf,
     pub nginx_include: PathBuf,
@@ -175,6 +176,19 @@ pub fn apply_php_pool(
             .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
     {
         return Err("invalid PHP pool identity or service".into());
+    }
+    if target.uid == 0 {
+        return Err("PHP pool must not run as root".into());
+    }
+    let actual_uid = runner.run(Path::new("/usr/bin/id"), &["-u", &target.user])?;
+    if std::str::from_utf8(&actual_uid)
+        .map_err(|_| "invalid UID output")?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        != Some(target.uid)
+    {
+        return Err("PHP pool user does not match site UID".into());
     }
     trusted_path(&target.pool_directory, true)?;
     trusted_path(&target.fpm_binary, false)?;
