@@ -161,7 +161,10 @@ fn generate_dnssec_material(zone_name: &str, algorithm: &str, salt: &str) -> (u1
     };
     let digest_hex = hex::encode(digest);
     let ds = format!("{zone_name}. IN DS {key_tag} {alg_num} 2 {digest_hex}");
-    let dnskey = format!("{zone_name}. IN DNSKEY 257 3 {alg_num} {}", &digest_hex[..32]);
+    let dnskey = format!(
+        "{zone_name}. IN DNSKEY 257 3 {alg_num} {}",
+        &digest_hex[..32]
+    );
     (key_tag, ds, dnskey)
 }
 
@@ -206,9 +209,7 @@ async fn sign_dns_zone(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteUpdate, None)?;
     let zone_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid zone id"))?;
-    let alg = body
-        .map(|b| b.0.algorithm)
-        .unwrap_or_else(default_alg);
+    let alg = body.map(|b| b.0.algorithm).unwrap_or_else(default_alg);
     if !matches!(alg.as_str(), "ECDSAP256SHA256" | "ED25519" | "RSASHA256") {
         return Err(bad_request("Unsupported DNSSEC algorithm"));
     }
@@ -236,9 +237,7 @@ async fn rollover_dnssec_key(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::SiteUpdate, None)?;
     let zone_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid zone id"))?;
-    let alg = body
-        .map(|b| b.0.algorithm)
-        .unwrap_or_else(default_alg);
+    let alg = body.map(|b| b.0.algorithm).unwrap_or_else(default_alg);
     if !matches!(alg.as_str(), "ECDSAP256SHA256" | "ED25519" | "RSASHA256") {
         return Err(bad_request("Unsupported DNSSEC algorithm"));
     }
@@ -393,7 +392,9 @@ async fn update_mail_policy(
     require_website_permission(&context, Permission::SiteUpdate, None)?;
     let domain_id = Uuid::parse_str(&id_str).map_err(|_| bad_request("Invalid domain id"))?;
     if !(1.0..=50.0).contains(&req.spam_reject_score) {
-        return Err(bad_request("spam_reject_score must be between 1.0 and 50.0"));
+        return Err(bad_request(
+            "spam_reject_score must be between 1.0 and 50.0",
+        ));
     }
     let tenant_id = context.tenant_id.to_uuid();
     let store = state.control_store.lock().await;
@@ -411,11 +412,23 @@ async fn update_mail_policy(
             req.rspamd_enabled,
             req.spam_reject_score,
             req.greylist_enabled,
-            req.relay_host.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            req.relay_host
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
             req.relay_port,
-            req.relay_username.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            req.relay_password.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            req.webmail_url.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            req.relay_username
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            req.relay_password
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            req.webmail_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
             &Utc::now().to_rfc3339(),
         )
         .map_err(|_| node_jobs::internal_error())?;
@@ -457,7 +470,13 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    async fn post_idem(router: &axum::Router, uri: &str, auth: &str, key: &str, body: Value) -> (StatusCode, Value) {
+    async fn post_idem(
+        router: &axum::Router,
+        uri: &str,
+        auth: &str,
+        key: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
         let req = HttpRequest::builder()
             .method("POST")
             .uri(uri)
@@ -532,7 +551,11 @@ mod tests {
         assert_eq!(ok_q["read_only"], true);
 
         // Mutating SQL or multi-statement must be rejected
-        for bad_sql in ["DROP TABLE users", "SELECT 1; DELETE FROM users", "INSERT INTO t VALUES (1)"] {
+        for bad_sql in [
+            "DROP TABLE users",
+            "SELECT 1; DELETE FROM users",
+            "INSERT INTO t VALUES (1)",
+        ] {
             let (s, _) = call(
                 &router,
                 "POST",

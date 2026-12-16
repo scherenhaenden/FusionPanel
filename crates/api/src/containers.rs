@@ -872,7 +872,7 @@ async fn lifecycle_container(
     let idempotency_key = require_idempotency_key(&headers)?;
     let container_id = parse_uuid(&id)?;
     let tenant_id = context.tenant_id.to_uuid();
-    lifecycle_container_inner(&state, tenant_id, container_id, &idempotency_key, operation).await
+    lifecycle_container_inner(&state, tenant_id, container_id, idempotency_key, operation).await
 }
 
 /// Auth-free lifecycle enqueue used by authenticated handlers and by system
