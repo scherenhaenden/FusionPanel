@@ -113,7 +113,7 @@ def exercise(api, agent):
             server = start(api, "mesh_tls::live_tests::serve_fixture", "api.log")
             wait_for(lambda: (directory / "ready").exists(), [server], 30, "API listener")
             worker = start(agent, "worker::mesh_live_tests::real_worker_reconnects_after_api_restart", "worker.log")
-            wait_for(lambda: (heartbeat(directory) or "") > "1970", [server, worker], 40, "first authenticated heartbeat")
+            wait_for(lambda: heartbeat(directory) not in (None, "1970-01-01T00:00:00Z"), [server, worker], 40, "first authenticated heartbeat")
             first = heartbeat(directory)
             # Kill only the API process created by this fixture.
             server.kill()
