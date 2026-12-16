@@ -112,8 +112,6 @@ def main():
             status, replay = request(port, "/v1/cron", body, key="before-cutover")
             assert status == 202 and replay["job"]["id"] == job_id
             assert request(port, "/v1/cron", dict(body, command="echo changed"), key="before-cutover")[0] == 409
-            status, _ = request(port, f"/v1/cron/{cron_id}/run", {}, key="run-after")
-            assert status == 202
             status, node = request(port, "/v1/nodes/register", {"name": "cron-fixture"})
             assert status == 201
             status, claim = request(port, "/v1/jobs/claim", {"node_id": node["node_id"]}, token=node["token"])
@@ -121,11 +119,18 @@ def main():
             status, _ = request(port, f"/v1/jobs/{job_id}/complete", {"node_id": node["node_id"], "state": "succeeded"}, token=node["token"])
             assert status == 204
             assert request(port, "/v1/cron")[1]["cron_jobs"][0]["state"] == "ready"
+            status, run = request(port, f"/v1/cron/{cron_id}/run", {}, key="run-after")
+            assert status == 202
+            status, claim = request(port, "/v1/jobs/claim", {"node_id": node["node_id"]}, token=node["token"])
+            assert status == 200 and claim["job"]["id"] == run["job"]["id"]
+            status, _ = request(port, f'/v1/jobs/{run["job"]["id"]}/complete', {"node_id": node["node_id"], "state": "succeeded"}, token=node["token"])
+            assert status == 204
+            assert request(port, "/v1/cron")[1]["cron_jobs"][0]["last_run_status"] == "succeeded"
             stop(server)
             server, port = start(pg_env, "reopened")
             assert request(port, "/v1/cron")[1]["cron_jobs"][0]["state"] == "ready"
             assert request(port, f"/v1/cron/{cron_id}", key="delete-after", method="DELETE")[0] == 202
-            assert request(port, "/v1/cron")[1]["cron_jobs"][0]["state"] == "deleting"
+            assert request(port, "/v1/cron")[1]["cron_jobs"] == []
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT state FROM cron_jobs WHERE cron_id=?", (cron_id,)).fetchone()[0] == "provisioning"
             print("PASS: real cron migration, rejected corrupt source, fence, API replay, completion and restart")
