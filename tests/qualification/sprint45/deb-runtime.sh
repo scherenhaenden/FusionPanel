@@ -48,13 +48,17 @@ for _ in $(seq 1 120); do
     cat "$work/api.log"
     exit 1
   fi
-  if "$root/usr/bin/fusionpanel-cli" --server http://127.0.0.1:18765 --json health > "$work/health" 2>/dev/null; then
+  if (exec 3<>/dev/tcp/127.0.0.1/18765) 2>/dev/null; then
     ready=true
     break
   fi
   sleep 0.25
 done
 if [[ "$ready" != true ]]; then cat "$work/api.log"; exit 1; fi
+if ! "$root/usr/bin/fusionpanel-cli" --server http://127.0.0.1:18765 --json health > "$work/health" 2> "$work/cli.log"; then
+  cat "$work/cli.log" "$work/api.log"
+  exit 1
+fi
 grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' "$work/health"
 exec 3<>/dev/tcp/127.0.0.1/18765
 printf 'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3

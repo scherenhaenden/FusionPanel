@@ -8,6 +8,7 @@ test "$(id -u)" -ne 0
 test "$(uname -m)" = x86_64
 command -v docker >/dev/null
 command -v dpkg-deb >/dev/null
+test -r /etc/ssl/certs/ca-certificates.crt
 docker_root=$(docker info --format '{{.DockerRootDir}}')
 test -n "$docker_root"
 df -h "$docker_root"
@@ -84,6 +85,8 @@ runtime() {
   docker run "${common[@]}" --name "$prefix-$suffix" --label "$label" --network none \
     --memory 2g --memory-swap 2g --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
     --mount "type=bind,src=$deb,dst=/input/package.deb,readonly" \
+    --mount "type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/fixture-ca.pem,readonly" \
+    -e SSL_CERT_FILE=/fixture-ca.pem \
     --mount "type=bind,src=$GITHUB_WORKSPACE/tests/qualification/sprint45/deb-runtime.sh,dst=/test.sh,readonly" \
     "$image" bash /test.sh "$id" "$version"
 }

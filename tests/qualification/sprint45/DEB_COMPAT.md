@@ -8,7 +8,8 @@ linkage, API and CLI health, frontend serving, unit files and invalid-mode
 handling for the agent and helper.
 
 Containers run as the runner's non-root UID with capabilities dropped and a
-read-only root filesystem. Runtime containers have no external network.
+read-only root filesystem. Runtime containers have no external network. The runner public CA bundle is
+mounted read-only to provide the package's declared ca-certificates prerequisite.
 Builds require network access to package registries. The job bounds CPU,
 memory, process count and temporary storage and removes only its named
 containers, newly pulled image tags and private scratch directory.
