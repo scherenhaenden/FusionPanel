@@ -144,10 +144,17 @@ impl Engine {
         if let Some(ca) = ca {
             c.env("GIT_SSL_CAINFO", ca);
         }
+        // The hosted fixture may expose Git diagnostics for its loopback
+        // server. Production commands always discard stderr.
+        let diagnostics = cfg!(test) && ca.is_some();
         c.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if diagnostics {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
             .kill_on_drop(true);
         let mut child = c.spawn().map_err(|_| format!("cannot start {program}"))?;
         let out = child.stdout.take().ok_or("missing output")?;

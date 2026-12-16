@@ -40,6 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -m 700 "/tmp/p43-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          touch "/tmp/p43-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.created"
           timeout 9m python3 tests/qualification/sprint43/podman-git-preview.py
       - name: Clean only task-owned resources
         if: always()

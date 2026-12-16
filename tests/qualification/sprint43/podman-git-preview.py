@@ -100,6 +100,15 @@ int main(void) {
         env.update(FP_S43_SCRATCH=str(scratch), FP_S43_GIT_URL=f"https://127.0.0.1:{server.server_port}/fixture.git",
                    FP_S43_REVISION=revision, FP_S43_CA=str(cert), FP_S43_PORT=str(preview_port))
         try:
+            # Verify the HTTPS Git fixture independently before invoking the driver.
+            git_env = os.environ.copy()
+            git_env.update(GIT_SSL_CAINFO=str(cert), GIT_CONFIG_NOSYSTEM="1",
+                           GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
+            probe = base / "probe"
+            run("git", "init", "-q", str(probe), env=git_env, timeout=30)
+            run("git", "-C", str(probe), "-c", "http.followRedirects=false", "-c",
+                "protocol.file.allow=never", "fetch", "--depth=1", "--",
+                env["FP_S43_GIT_URL"], revision, env=git_env, timeout=60)
             subprocess.run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
                             "--lib", "podman_host::tests::hosted_git_preview_lifecycle", "--",
                             "--ignored", "--exact", "--nocapture"], env=env, check=True, timeout=480)

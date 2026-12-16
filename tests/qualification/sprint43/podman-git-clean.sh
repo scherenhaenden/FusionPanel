@@ -44,7 +44,10 @@ for f in base.rglob("pause.pid"):
             raise RuntimeError("unexpected pause process")
         boot = next(int(s.split()[1]) for s in pathlib.Path("/proc/stat").read_text().splitlines() if s.startswith("btime "))
         ticks = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
-        if boot + ticks / os.sysconf("SC_CLK_TCK") < base.stat().st_mtime - 5:
+        marker = base / ".created"
+        if not marker.is_file():
+            raise RuntimeError("run marker missing")
+        if boot + ticks / os.sysconf("SC_CLK_TCK") < marker.stat().st_mtime - 5:
             raise RuntimeError("pause process predates run")
         os.kill(pid, signal.SIGTERM)
         for _ in range(30):
