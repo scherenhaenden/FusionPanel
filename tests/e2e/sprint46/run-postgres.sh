@@ -58,4 +58,4 @@ port=$(docker port "$name" 5432/tcp | sed 's/.*://')
 export FP_S46_PG_DSN="host=localhost hostaddr=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_PG_WRONG_HOST_DSN="host=127.0.0.1 port=$port user=fp password=$password dbname=fp"
 export FP_S46_PG_CA_DER="$scratch/ca.der" FP_S46_PG_WRONG_CA_DER="$scratch/wrong.der"
-cargo test --locked -p fusionpanel-control-store --test postgres_live_s46
+cargo test --locked -p fusionpanel-control-store --test postgres_live_s46 -- --ignored
