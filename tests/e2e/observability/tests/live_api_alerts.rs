@@ -1026,3 +1026,96 @@ async fn pending_signed_webhook_recovers_after_api_restart_with_same_delivery_id
     stop_process(&mut api).await;
     webhook_task.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires a locally built FusionPanel API binary"]
+async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
+    let binary = required_binary("FUSIONPANEL_API_BINARY");
+    let temp = TempDir::new().unwrap();
+    let admin = format!("fixture-{}", Uuid::new_v4().simple());
+    let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let port = reserve_loopback_port();
+    let api_url = format!("http://127.0.0.1:{port}");
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let mut api = spawn_api(
+        &binary,
+        &temp.path().join("status.sqlite"),
+        &admin,
+        &key,
+        port,
+        temp.path(),
+    );
+    assert!(wait_for_health(&mut api, &client, &api_url).await);
+    std::fs::write(temp.path().join("index.html"), "fixture").unwrap();
+    let target_port = reserve_loopback_port();
+    let mut target = start_http_target(&client, target_port, temp.path()).await;
+
+    let response = client
+        .put(format!("{api_url}/v1/telemetry/status-page"))
+        .bearer_auth(&admin)
+        .json(&json!({"slug":"fixture-status","title":"Fixture","enabled":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), ClientStatus::OK);
+    let status_url = format!("{api_url}/v1/status/fixture-status");
+    let status = async || {
+        client
+            .get(&status_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await["overall"], "unknown");
+    let response = client
+        .post(format!("{api_url}/v1/telemetry/checks"))
+        .bearer_auth(&admin)
+        .json(&json!({
+            "name":"public HTTP socket", "kind":"tcp", "host":"127.0.0.1",
+            "port":target_port, "failure_threshold":1, "show_on_status_page":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), ClientStatus::CREATED);
+    let check = response.json::<Value>().await.unwrap()["check"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(status().await["overall"], "unknown");
+    let run = async || {
+        client
+            .post(format!("{api_url}/v1/telemetry/checks/{check}/run"))
+            .bearer_auth(&admin)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    };
+    run().await;
+    assert_eq!(status().await["overall"], "operational");
+    stop_process(&mut target).await;
+    run().await;
+    let down = status().await;
+    assert_eq!(down["overall"], "major_outage");
+    assert_eq!(down["components"][0]["status"], "down");
+    assert_eq!(down["incidents"][0]["state"], "open");
+    assert!(!down.to_string().contains("127.0.0.1"));
+    let mut target = start_http_target(&client, target_port, temp.path()).await;
+    run().await;
+    let up = status().await;
+    assert_eq!(up["overall"], "operational");
+    assert_eq!(up["incidents"][0]["state"], "resolved");
+    stop_process(&mut target).await;
+    stop_process(&mut api).await;
+}
