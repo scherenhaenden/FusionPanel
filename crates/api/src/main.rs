@@ -30,6 +30,7 @@ mod net_db_ext;
 mod node_jobs;
 mod otel_ext;
 mod php_ext;
+mod resource_api;
 mod telemetry;
 mod websites;
 mod wordpress;
@@ -303,6 +304,7 @@ fn app(state: AppState) -> Router {
         .route("/v1/capabilities", get(capabilities_handler))
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
+        .merge(resource_api::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
@@ -391,7 +393,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     alerts::spawn_uptime_monitor(state.clone());
+    let backend = tokio::task::spawn_blocking(resource_api::PostgresResources::from_env)
+        .await
+        .map_err(|_| "resource backend initialization failed")??;
     let app = app(state);
+    let app = if let Some(backend) = backend {
+        app.layer(axum::Extension(backend))
+    } else {
+        app
+    };
 
     let listener = TcpListener::bind(&listen_addr).await?;
     println!("Listening on {} (db={})", listen_addr, db_path);
