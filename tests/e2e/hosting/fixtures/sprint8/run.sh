@@ -56,7 +56,7 @@ docker system df
 
 mkdir -p "$api_ctx" "$node_ctx" "$sites_dir/files-e2e.local"
 chmod 0777 "$sites_dir" "$sites_dir/files-e2e.local"
-cp "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" "$api_ctx/Dockerfile"
+cp "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" "$api_ctx/Dockerfile"
 cp "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh" "$api_ctx/seed-admin.sh"
 cp "$script_dir/Dockerfile" "$node_ctx/Dockerfile"
 cp "$script_dir/start-node.sh" "$node_ctx/start-node.sh"

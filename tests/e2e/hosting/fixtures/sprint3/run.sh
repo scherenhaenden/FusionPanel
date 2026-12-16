@@ -205,7 +205,7 @@ trap 'exit 143' TERM
 
 sprint3_stage_build_context \
   "$api_build_context" \
-  "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" \
+  "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" \
   "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh"
 sprint3_stage_build_context \
   "$node_build_context" \

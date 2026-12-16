@@ -1,0 +1,10 @@
+FROM ubuntu:24.04@sha256:77eb101c607d6e3d4f5ad0c8a02c2136c689b98aba1f359e6502ba517e5c57ec
+
+# The hosted Ubuntu base already provides the runtime C and GCC libraries.
+# This isolated API fixture uses loopback HTTP and does not fetch packages.
+RUN test -e /lib/x86_64-linux-gnu/libgcc_s.so.1
+
+COPY seed-admin.sh /usr/local/bin/seed-admin.sh
+RUN chmod 0555 /usr/local/bin/seed-admin.sh
+
+ENTRYPOINT ["/usr/local/bin/seed-admin.sh"]

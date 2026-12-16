@@ -3,7 +3,7 @@ FROM ${UBUNTU_BASE}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
+RUN apt-get -o Acquire::By-Hash=force -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update \
     && apt-get install --no-install-recommends -y \
       nginx \
       ca-certificates \
