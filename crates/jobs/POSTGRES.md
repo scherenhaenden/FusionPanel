@@ -29,3 +29,22 @@ after activation requires a separate quiesced reverse migration.
 The hosted test starts a private, unprivileged TLS PostgreSQL instance and
 covers migration, concurrent claims and idempotency, stale epochs, log limits,
 and reconnect persistence. It does not qualify multi-node API failover.
+
+## Offline migration command
+
+Stop every API, agent, and other process that can write the SQLite queue.
+Take a verified backup and prepare an empty PostgreSQL database. Set
+`FP_JOBS_PG_DSN` in the process environment and optionally
+`FP_JOBS_PG_CA_DER` to the path of a private CA certificate in DER format.
+Do not place credentials in shell history or command arguments. Run
+
+```sh
+fusionpanel-jobs-migrate --sqlite /path/to/jobs.sqlite --confirm-offline-cutover
+```
+
+The command installs the source fence and verifies the destination's
+migration identity. Start the integrated PostgreSQL writers only after
+success. `verify_fenced_source` checks the active destination, the source
+identity and the definitions of all six SQLite triggers. A copied database
+retains its identity, so protect backups and source files from unauthorized
+access. Schema administrators can remove triggers and are outside this fence.

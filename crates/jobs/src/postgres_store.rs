@@ -8,6 +8,7 @@ use crate::models::{
 use crate::store::{JobStore, JOB_LEASE_TIMEOUT_SECONDS};
 use chrono::{DateTime, Utc};
 use postgres::{Client, Config, Row, Transaction};
+use rusqlite::OptionalExtension;
 use serde_json::Value;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -16,6 +17,19 @@ use uuid::Uuid;
 
 const MAX_LOG_TEXT: usize = 4096;
 const MAX_LOG_BYTES: i64 = 1024 * 1024;
+const FENCE_TRIGGERS: [(&str, &str, &str); 6] = [
+    ("fp_jobs_fence_insert", "INSERT", "jobs"),
+    ("fp_jobs_fence_update", "UPDATE", "jobs"),
+    ("fp_jobs_fence_delete", "DELETE", "jobs"),
+    ("fp_job_logs_fence_insert", "INSERT", "job_logs"),
+    ("fp_job_logs_fence_update", "UPDATE", "job_logs"),
+    ("fp_job_logs_fence_delete", "DELETE", "job_logs"),
+];
+
+fn fence_sql(name: &str, action: &str, table: &str) -> String {
+    format!("CREATE TRIGGER {name} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END")
+}
+
 const COLUMNS: &str =
     "id,kind,payload,state,worker_id,error_text,created_at,updated_at,claim_epoch,reconciled";
 type Result<T> = std::result::Result<T, Error>;
@@ -107,6 +121,7 @@ impl PostgresJobStore {
                 singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
                 active BOOLEAN NOT NULL DEFAULT FALSE
             );
+            ALTER TABLE fp_job_backend ADD COLUMN IF NOT EXISTS migration_source TEXT;
             INSERT INTO fp_job_backend(singleton, active) VALUES (TRUE,FALSE) ON CONFLICT DO NOTHING;
             CREATE TABLE IF NOT EXISTS fp_jobs (
                 id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
@@ -264,25 +279,69 @@ impl PostgresJobStore {
                     &[&id,&seq,&stream,&text,&created])?;
             }
         }
+        // A persistent identity binds this exact source to the destination.
+        // Reuse it if a previous attempt committed the fence but not PostgreSQL.
+        snapshot.execute_batch(
+            "CREATE TABLE IF NOT EXISTS fp_job_migration_source (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_id TEXT NOT NULL
+            );",
+        )?;
+        let candidate = Uuid::new_v4().to_string();
+        snapshot.execute(
+            "INSERT OR IGNORE INTO fp_job_migration_source(singleton,source_id) VALUES(1,?1)",
+            [&candidate],
+        )?;
+        let source_id: String = snapshot.query_row(
+            "SELECT source_id FROM fp_job_migration_source WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )?;
+        if Uuid::parse_str(&source_id).is_err() {
+            return Err(Error::MigrationConflict);
+        }
+        for (name, action, table) in FENCE_TRIGGERS {
+            snapshot.execute_batch(&fence_sql(name, action, table).replacen(
+                "CREATE TRIGGER ",
+                "CREATE TRIGGER IF NOT EXISTS ",
+                1,
+            ))?;
+        }
+        verify_triggers(&snapshot)?;
         // Commit the source fence first. If PostgreSQL commit subsequently fails,
         // SQLite remains fenced until an operator verifies the destination.
-        snapshot.execute_batch(
-            "CREATE TRIGGER IF NOT EXISTS fp_jobs_fence_insert BEFORE INSERT ON jobs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;
-             CREATE TRIGGER IF NOT EXISTS fp_jobs_fence_update BEFORE UPDATE ON jobs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;
-             CREATE TRIGGER IF NOT EXISTS fp_jobs_fence_delete BEFORE DELETE ON jobs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;
-             CREATE TRIGGER IF NOT EXISTS fp_job_logs_fence_insert BEFORE INSERT ON job_logs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;
-             CREATE TRIGGER IF NOT EXISTS fp_job_logs_fence_update BEFORE UPDATE ON job_logs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;
-             CREATE TRIGGER IF NOT EXISTS fp_job_logs_fence_delete BEFORE DELETE ON job_logs
-                 BEGIN SELECT RAISE(ABORT, 'job queue migrated to PostgreSQL'); END;",
-        )?;
         snapshot.commit()?;
-        tx.execute("UPDATE fp_job_backend SET active=TRUE WHERE singleton", &[])?;
+        tx.execute(
+            "UPDATE fp_job_backend SET active=TRUE,migration_source=$1 WHERE singleton",
+            &[&source_id],
+        )?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Verify that this active destination was migrated from this fenced source.
+    /// An independently activated empty backend does not satisfy this check.
+    pub fn verify_fenced_source(&self, source: &JobStore) -> Result<()> {
+        let snapshot = source.conn.unchecked_transaction()?;
+        verify_triggers(&snapshot)?;
+        let source_id: String = snapshot.query_row(
+            "SELECT source_id FROM fp_job_migration_source WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )?;
+        if Uuid::parse_str(&source_id).is_err() {
+            return Err(Error::MigrationConflict);
+        }
+        let mut client = self.client()?;
+        let row = client.query_one(
+            "SELECT active,migration_source FROM fp_job_backend WHERE singleton",
+            &[],
+        )?;
+        let active: bool = row.try_get(0)?;
+        let destination_source: Option<String> = row.try_get(1)?;
+        if !active || destination_source.as_deref() != Some(source_id.as_str()) {
+            return Err(Error::MigrationConflict);
+        }
+        snapshot.commit()?;
         Ok(())
     }
 
@@ -503,6 +562,22 @@ impl PostgresJobStore {
             get_job(tx,id)
         })
     }
+}
+
+fn verify_triggers(conn: &rusqlite::Connection) -> Result<()> {
+    for (name, action, table) in FENCE_TRIGGERS {
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1 AND tbl_name=?2",
+                [name, table],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if sql.as_deref() != Some(fence_sql(name, action, table).as_str()) {
+            return Err(Error::MigrationConflict);
+        }
+    }
+    Ok(())
 }
 
 fn parse_time(value: &str) -> Result<DateTime<Utc>> {

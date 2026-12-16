@@ -46,6 +46,9 @@ fn postgres_jobs_migration_claims_fences_and_logs() {
         .append_log(&id, "node-a", "stdout", "before migration")
         .unwrap();
     pg.migrate_quiesced_sqlite(&mut sqlite).unwrap();
+    pg.verify_fenced_source(&sqlite).unwrap();
+    let unrelated = JobStore::in_memory().unwrap();
+    assert!(pg.verify_fenced_source(&unrelated).is_err());
     assert!(sqlite.create("work", &json!({})).is_err());
     assert!(sqlite.append_log(&id, "node-a", "stdout", "late").is_err());
     assert!(other_source
@@ -203,4 +206,13 @@ fn postgres_jobs_migration_claims_fences_and_logs() {
     let reopened = PostgresJobStore::connect_with_ca(&dsn, &[ca]).unwrap();
     assert_eq!(reopened.get(&id).unwrap().state, JobState::Succeeded);
     assert_eq!(reopened.list_logs(&id).unwrap().len(), 2);
+    reopened.verify_fenced_source(&sqlite).unwrap();
+    let tamper = rusqlite::Connection::open(&source_file.0).unwrap();
+    tamper
+        .execute_batch("DROP TRIGGER fp_jobs_fence_update")
+        .unwrap();
+    assert!(matches!(
+        reopened.verify_fenced_source(&sqlite),
+        Err(JobStoreError::MigrationConflict)
+    ));
 }
