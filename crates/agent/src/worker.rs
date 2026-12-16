@@ -119,6 +119,8 @@ impl ApiClient {
             // Never send local bearer credentials through a system HTTP proxy.
             client_builder = client_builder.no_proxy();
         }
+        let client_builder = crate::mesh::configure_client(client_builder, &base_url)
+            .map_err(|_| WorkerError::InvalidConfiguration)?;
         let client = client_builder
             .build()
             .map_err(|_| WorkerError::InvalidConfiguration)?;
