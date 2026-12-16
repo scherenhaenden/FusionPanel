@@ -399,6 +399,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frontend_dir,
     };
 
+    backups::spawn_backup_scheduler(state.clone());
     alerts::spawn_uptime_monitor(state.clone());
     plugins::spawn_dispatcher(state.clone());
     let app = app(state);
