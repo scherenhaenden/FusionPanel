@@ -79,7 +79,7 @@ timeout 45m "$qemu" -machine pc,accel=tcg -smp 2 -m 4096 -bios "$bios" \
   -L "$base/root/usr/share/qemu" -drive "file=$base/overlay.qcow2,if=virtio,format=qcow2" \
   -drive "file=$base/seed.iso,if=ide,media=cdrom,readonly=on,index=0" \
   -drive "file=$base/package.iso,if=ide,media=cdrom,readonly=on,index=1" \
-  -netdev user,id=net0,restrict=on -device virtio-net-pci,netdev=net0 \
+  -netdev user,id=net0,restrict=on -device virtio-net-pci,netdev=net0,romfile= \
   -vga none -display none -serial "file:$base/serial.log" -monitor none -no-reboot
 status=$?
 set -e
