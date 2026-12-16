@@ -187,7 +187,9 @@ doveadm reload >/dev/null 2>&1
                                    stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    check=True, timeout=30)
                 run("chown", "-R", "vmail:vmail", str(MAIL_ROOT / "vmail" / DOMAIN))
-                run("dovecot")
+                # Dovecot's daemon can retain stderr, so do not give it a pipe.
+                subprocess.run(["dovecot"], check=True, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30)
                 wait(lambda: search("before-snapshot") == 1)
                 assert search("after-snapshot") == 0
                 send("after-restore")
