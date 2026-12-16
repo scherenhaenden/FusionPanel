@@ -735,3 +735,5 @@ mod tests {
         assert!(!replica.source_id().is_nil());
     }
 }
+
+mod restore;

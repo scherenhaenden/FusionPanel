@@ -39,7 +39,7 @@ fn postgres_tls_replication_fence_and_leases() {
         )
         .unwrap();
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch("CREATE TABLE sample(id INTEGER PRIMARY KEY, payload BLOB); INSERT INTO sample VALUES(1,x'00ff');").unwrap();
+    conn.execute_batch("CREATE TABLE sample(id INTEGER PRIMARY KEY AUTOINCREMENT, payload BLOB); CREATE INDEX sample_payload ON sample(payload); CREATE VIEW sample_view AS SELECT id,payload FROM sample; INSERT INTO sample VALUES(1,x'00ff'); INSERT INTO sample VALUES(2,x'01'); DELETE FROM sample WHERE id=2;").unwrap();
     let mut replication = SqliteReplication::open(&path).unwrap();
     let source = replication.source_id();
 
@@ -86,6 +86,11 @@ fn postgres_tls_replication_fence_and_leases() {
         .unwrap();
     conn.execute("UPDATE sample SET payload=x'1234' WHERE id=1", [])
         .unwrap();
+    let export = temp.path().join("verified.sqlite");
+    assert!(replication
+        .export_verified_sqlite(&mut target, &export)
+        .is_err());
+    assert!(!export.exists());
     let synced = replication.sync(&mut target).unwrap();
     assert!(synced.caught_up && synced.changes >= 3);
     let data: serde_json::Value = inspect.query_one(
@@ -94,6 +99,39 @@ fn postgres_tls_replication_fence_and_leases() {
     ).unwrap().get(0);
     assert!(data.to_string().contains("1234"));
     assert_eq!(replication.sync(&mut target).unwrap().changes, 0);
+
+    // Reconstruct all tables and schema objects from the archive, and verify
+    // binary values and AUTOINCREMENT high-water marks before activation.
+    let restored = replication
+        .export_verified_sqlite(&mut target, &export)
+        .unwrap();
+    assert!(restored.caught_up && restored.changes > 0);
+    assert!(replication
+        .export_verified_sqlite(&mut target, &export)
+        .is_err());
+    let restored_db = Connection::open(&export).unwrap();
+    let payload: Vec<u8> = restored_db
+        .query_row("SELECT payload FROM sample_view WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(payload, vec![0x12, 0x34]);
+    restored_db
+        .execute("INSERT INTO sample(payload) VALUES(x'ff')", [])
+        .unwrap();
+    let next_id: i64 = restored_db
+        .query_row("SELECT MAX(id) FROM sample", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(next_id, 3);
+    let index_exists: bool = restored_db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='sample_payload')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(index_exists);
+    drop(restored_db);
 
     // Cutover must replay the last resource write and fence all SQLite resource writes.
     sqlite
