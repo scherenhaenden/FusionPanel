@@ -135,14 +135,16 @@ pub use otel_ext::{
     PrometheusFederationAuthRecord, PrometheusFederationConfigSpec, PrometheusFederationConfigView,
     SUPPORTED_OTEL_PROTOCOLS, SUPPORTED_SPAN_KINDS,
 };
-pub use postgres_control::{ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore,
-    ReplicationProgress, SqliteReplication};
 pub use php_ext::{
     is_supported_php_version, render_php_fpm_pool_config, site_socket_path, tenant_pool_user,
     validate_php_extensions, validate_php_fpm_pool_spec, FpmProfilerSnapshot, FpmSlowLogEntry,
     PhpFpmPoolRecord, PhpFpmPoolSpec, PhpFpmRenderedConfig, PhpMyAdminAuditEntry,
     PhpMyAdminSessionRecord, PhpVersionInfo, SUPPORTED_PHP_EXTENSIONS, SUPPORTED_PHP_VERSIONS,
     SUPPORTED_PM_MODES,
+};
+pub use postgres_control::{
+    ControlResourceBackend, LeaderLease, PgControlError, PostgresControlStore, ReplicationProgress,
+    SqliteReplication,
 };
 pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,

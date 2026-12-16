@@ -49,8 +49,13 @@ async fn main() {
     };
 
     if matches!(mode, AgentMode::LegacyWebSocket)
-        && ["FUSIONPANEL_MESH_CA", "FUSIONPANEL_MESH_CLIENT_CERT", "FUSIONPANEL_MESH_CLIENT_KEY"]
-            .iter().any(|key| env::var_os(key).is_some())
+        && [
+            "FUSIONPANEL_MESH_CA",
+            "FUSIONPANEL_MESH_CLIENT_CERT",
+            "FUSIONPANEL_MESH_CLIENT_KEY",
+        ]
+        .iter()
+        .any(|key| env::var_os(key).is_some())
     {
         eprintln!("Mesh credentials require HTTP agent mode");
         process::exit(1);
