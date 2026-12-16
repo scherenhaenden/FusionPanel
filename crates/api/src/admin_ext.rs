@@ -168,10 +168,17 @@ async fn update_reseller(
     }
     let tenant_id = context.tenant_id.to_uuid();
     let now = Utc::now().to_rfc3339();
-    let updated = state
-        .control_store
-        .lock()
-        .await
+    let store = state.control_store.lock().await;
+    if req.status == "active" {
+        match store.billing_subscription(tenant_id, id) {
+            Ok(subscription) if subscription.status == "suspended" => {
+                return Err(conflict("Billing suspension must be resolved first"));
+            }
+            Ok(_) | Err(fusionpanel_control_store::billing::BillingError::NotFound) => {}
+            Err(_) => return Err(node_jobs::internal_error()),
+        }
+    }
+    let updated = store
         .update_reseller(tenant_id, id, &req, &now)
         .map_err(|_| node_jobs::internal_error())?
         .ok_or_else(|| not_found("Reseller not found"))?;
@@ -195,6 +202,11 @@ async fn delete_reseller(
         return Err(conflict(
             "Cannot delete reseller with active child resellers",
         ));
+    }
+    match store.billing_subscription(tenant_id, id) {
+        Ok(_) => return Err(conflict("Reseller has a billing subscription")),
+        Err(fusionpanel_control_store::billing::BillingError::NotFound) => {}
+        Err(_) => return Err(node_jobs::internal_error()),
     }
     let deleted = store
         .delete_reseller(tenant_id, id)
