@@ -1,0 +1,52 @@
+name: Sprint 50 bounded SQLite disk-full recovery
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [sprint-50]
+    paths:
+      - 'crates/control-store/**'
+      - '.github/workflows/s50-sqlite-disk-full.yml'
+      - 'docs/execution/SPRINT_50_SQLITE_DISK_FULL.md'
+permissions:
+  contents: read
+concurrency:
+  group: s50-disk-full-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  recovery:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'test/s50-disk-full')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s50-disk-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exercise real SQLite full and recovery
+        run: |
+          cargo test --locked -p fusionpanel-control-store --lib \
+            s50_disk_full_tests::sqlite_full_recovers_after_process_restart -- --exact --nocapture
+      - name: Remove only this run's build directory
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s50-disk-cargo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+          df -h /tmp
