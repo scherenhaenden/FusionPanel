@@ -11,6 +11,7 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
+use fusionpanel_agent_protocol::{Operation, Request, TransferStagePayload};
 use fusionpanel_control_store::{
     is_valid_domain, AtomicProvisionSpec, DatabaseEngine, PlacementWeights, StoreError,
     WebsiteSpec, WorkloadTransferSpec,
@@ -39,6 +40,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/mobility/transfers",
             get(list_transfers).post(execute_transfer),
         )
+        .route("/v1/mobility/staging/{site_id}", post(stage_workload))
         .route("/v1/mobility/atomic-provision", post(atomic_provision))
         .route("/v1/mobility/transactions", get(list_transactions))
 }
@@ -154,6 +156,16 @@ fn default_true() -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StageWorkloadRequest {
+    transfer_id: Uuid,
+    target_node_id: Uuid,
+    #[serde(default)]
+    recover: bool,
+    recovery_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExecuteTransferRequest {
     site_id: Uuid,
     target_node_id: Uuid,
@@ -259,6 +271,98 @@ async fn list_transfers(
         .list_workload_transfers(context.tenant_id.to_uuid())
         .map_err(map_store_err)?;
     Ok(Json(json!({ "transfers": transfers })))
+}
+
+/// Stage a content-only snapshot. This never changes placement or activates
+/// routing. The target resolves both roots from its protected local inventory.
+async fn stage_workload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(site_id): Path<Uuid>,
+    Json(body): Json<StageWorkloadRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteUpdate, Some(site_id))?;
+    let tenant_id = context.tenant_id.to_uuid();
+    if (body.recover && body.recovery_id.is_none_or(|id| id.is_nil()))
+        || (!body.recover && body.recovery_id.is_some())
+    {
+        return Err(bad_request(
+            "Recovery requires a nonzero recovery_id, and staging forbids it",
+        ));
+    }
+    let source_node_id = {
+        let store = state.control_store.lock().await;
+        store
+            .get_website_for_tenant(site_id, tenant_id)
+            .map_err(map_store_err)?;
+        let placement = store
+            .get_workload_placement_by_site(site_id, tenant_id)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Site placement not found"))?;
+        let nodes = store.list_nodes().map_err(map_store_err)?;
+        if !nodes
+            .iter()
+            .any(|n| n.node_id == placement.node_id && !n.revoked)
+            || !nodes
+                .iter()
+                .any(|n| n.node_id == body.target_node_id && n.eligible && !n.revoked)
+        {
+            return Err(bad_request("Source or target node is unavailable"));
+        }
+        placement.node_id
+    };
+    let payload = TransferStagePayload {
+        transfer_id: body.transfer_id,
+        tenant_id,
+        site_id,
+        source_node_id,
+        target_node_id: body.target_node_id,
+    };
+    payload
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    let operation = if body.recover {
+        Operation::TransferRecover(payload.clone())
+    } else {
+        Operation::TransferStage(payload.clone())
+    };
+    let request = Request {
+        version: 1,
+        request_id: Uuid::new_v4(),
+        operation,
+    };
+    request
+        .validate()
+        .map_err(|_| bad_request("Invalid transfer identity"))?;
+    let value = serde_json::to_value(&request).map_err(|_| node_jobs::internal_error())?;
+    // The transfer ID and action identify a single durable request. A changed
+    // target conflicts rather than silently redirecting a prior operation.
+    let action = if body.recover { "recover" } else { "stage" };
+    let key = format!(
+        "transfer:{tenant_id}:{site_id}:{}:{action}",
+        body.transfer_id
+    );
+    let fingerprint = json!({"action": action, "payload": payload});
+    let (job_id, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent(
+            "agent_operation",
+            &value,
+            &key,
+            &fingerprint,
+            &body.target_node_id.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "transfer_id": body.transfer_id, "job_id": job_id,
+            "state": "queued_or_existing", "cutover": false
+        })),
+    ))
 }
 
 async fn execute_transfer(
@@ -646,6 +750,80 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(placements["placements"].as_array().unwrap().len(), 1);
+        assert_eq!(placements["placements"][0]["node_id"], source);
+    }
+    #[tokio::test]
+    async fn staging_is_tenant_scoped_targeted_and_idempotent() {
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let admin = session(&state, tenant, Role::tenant_admin()).await;
+        let foreign = session(&state, Uuid::new_v4(), Role::tenant_admin()).await;
+        let router = app(state.clone());
+        let source = register_node(&router, "stage-source").await;
+        let target = register_node(&router, "stage-target").await;
+        let (status, provision) = call(
+            &router,
+            "POST",
+            "/v1/mobility/atomic-provision",
+            Some(&admin),
+            Some(json!({"domain":"stage.example.test","node_id":source,
+                "db_engine":"postgresql","db_name":"stage_db","db_user":"stage_usr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let site = provision["site"]["id"].as_str().unwrap();
+        let path = format!("/v1/mobility/staging/{site}");
+        let transfer = Uuid::new_v4();
+        let body = json!({"transfer_id":transfer,"target_node_id":target});
+        let (status, _) = call(&router, "POST", &path, Some(&foreign), Some(body.clone())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, first) = call(&router, "POST", &path, Some(&admin), Some(body.clone())).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(first["cutover"], false);
+        let (status, replay) = call(&router, "POST", &path, Some(&admin), Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(first["job_id"], replay["job_id"]);
+        let job_id = first["job_id"].as_str().unwrap().to_string();
+        {
+            let jobs = state.jobs_store.lock().await;
+            assert_eq!(
+                jobs.get_target_node(&job_id).unwrap().as_deref(),
+                Some(target.as_str())
+            );
+            let job = jobs.get(&job_id).unwrap();
+            assert_eq!(job.payload["operation"], "transfer.stage");
+            assert_eq!(job.payload["payload"]["tenant_id"], tenant.to_string());
+            assert_eq!(job.payload["payload"]["source_node_id"], source);
+        }
+        let (status, _) = call(
+            &router,
+            "POST",
+            &path,
+            Some(&admin),
+            Some(json!({
+                "transfer_id":transfer,"target_node_id":target,"recover":true
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let recovery = json!({"transfer_id":transfer,"target_node_id":target,
+            "recover":true,"recovery_id":Uuid::new_v4()});
+        let (status, recovered) =
+            call(&router, "POST", &path, Some(&admin), Some(recovery.clone())).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_ne!(first["job_id"], recovered["job_id"]);
+        let (status, repeated) = call(&router, "POST", &path, Some(&admin), Some(recovery)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(recovered["job_id"], repeated["job_id"]);
+        let (status, placements) = call(
+            &router,
+            "GET",
+            "/v1/mobility/placements",
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
         assert_eq!(placements["placements"][0]["node_id"], source);
     }
 }

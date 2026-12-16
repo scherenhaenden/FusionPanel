@@ -441,6 +441,7 @@ enum TypedOperation {
     SecurityPolicyApply(Box<fusionpanel_agent_protocol::SecurityPolicyApplyPayload>),
     SecurityPolicyRollback(Box<fusionpanel_agent_protocol::SecurityPolicyRollbackPayload>),
     SecretRotate(Box<fusionpanel_agent_protocol::SecretRotatePayload>),
+    TransferStage(fusionpanel_agent_protocol::TransferStagePayload, bool),
     MigrationStage(Box<fusionpanel_agent_protocol::MigrationStagePayload>),
     MigrationCutover(Box<fusionpanel_agent_protocol::MigrationCutoverPayload>),
     MigrationRollback(Box<fusionpanel_agent_protocol::MigrationRollbackPayload>),
@@ -1159,6 +1160,25 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::TransferStage(payload, recovery)) => {
+                match Uuid::parse_str(&node.node_id) {
+                    Ok(node_id) => match tokio::task::spawn_blocking(move || {
+                        crate::transfer_staging::execute(&payload, node_id, recovery)
+                    })
+                    .await
+                    {
+                        Ok(Ok(staged)) => OperationOutcome::success_with_result(
+                            format!("transfer staging verified sha256={}", staged.sha256),
+                            json!({"transfer_id": staged.transfer_id, "sha256": staged.sha256,
+                                   "state": "staged", "cutover": false}),
+                        ),
+                        _ => OperationOutcome::failure(
+                            "Transfer staging failed; inspect protected inventory and journal",
+                        ),
+                    },
+                    Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+                }
+            }
             Ok(TypedOperation::MigrationStage(payload)) => {
                 match execute_migration_stage(&payload).await {
                     Ok(mig_res) => OperationOutcome::success_with_result(
@@ -1448,6 +1468,12 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::SecretRotate(payload) => {
             Ok(TypedOperation::SecretRotate(Box::new(payload)))
         }
+        ProtocolOperation::TransferStage(payload) => {
+            Ok(TypedOperation::TransferStage(payload, false))
+        }
+        ProtocolOperation::TransferRecover(payload) => {
+            Ok(TypedOperation::TransferStage(payload, true))
+        }
         ProtocolOperation::MigrationStage(payload) => {
             Ok(TypedOperation::MigrationStage(Box::new(payload)))
         }
@@ -1563,6 +1589,7 @@ fn execute_operation(
         | TypedOperation::SecurityPolicyApply(_)
         | TypedOperation::SecurityPolicyRollback(_)
         | TypedOperation::SecretRotate(_)
+        | TypedOperation::TransferStage(_, _)
         | TypedOperation::MigrationStage(_)
         | TypedOperation::MigrationCutover(_)
         | TypedOperation::MigrationRollback(_) => {

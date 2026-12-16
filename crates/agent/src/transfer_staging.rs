@@ -86,8 +86,9 @@ impl TransferInventory {
         if !m.is_file() || m.len() > 1_048_576 {
             return Err("invalid transfer inventory file".into());
         }
-        let inventory: InventoryFile = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|_| "invalid transfer inventory")?;
+        let inventory: InventoryFile =
+            serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|_| "invalid transfer inventory")?;
         for entry in &inventory.sites {
             if entry.tenant_id.is_nil() || entry.site_id.is_nil() || entry.node_id.is_nil() {
                 return Err("invalid inventory identity".into());
@@ -165,6 +166,25 @@ impl TransferInventory {
         {
             return Err("source and staging roots must be independent directories".into());
         }
+        // A persistent lock inode serializes stage/recovery across agent processes.
+        // Never unlink it while another process could be waiting on it.
+        let lock_path = target.join(format!(".transfer-{}.lock", id.transfer_id));
+        if lock_path.exists() {
+            protected(&lock_path, owner)?;
+            let metadata = fs::symlink_metadata(&lock_path).map_err(|e| e.to_string())?;
+            if !metadata.is_file() || metadata.nlink() != 1 {
+                return Err("invalid transfer lock".into());
+            }
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)
+            .map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| "transfer is already running")?;
         let dir = target.join(format!("transfer-{}", id.transfer_id));
         let content = dir.join("content");
         let journal_path = dir.join("journal.json");
@@ -226,6 +246,34 @@ impl TransferInventory {
             transfer_id: id.transfer_id,
             sha256: digest,
         })
+    }
+}
+
+/// Execute only on the registered target node. The inventory is loaded locally,
+/// and no path or credential is accepted from the control plane.
+pub fn execute(
+    payload: &fusionpanel_agent_protocol::TransferStagePayload,
+    registered_node: Uuid,
+    recovery: bool,
+) -> Result<StagedSnapshot> {
+    payload
+        .validate()
+        .map_err(|_| "invalid transfer identity")?;
+    if payload.target_node_id != registered_node {
+        return Err("transfer target does not match registered node".into());
+    }
+    let inventory = TransferInventory::from_environment()?;
+    let identity = TransferIdentity {
+        transfer_id: payload.transfer_id,
+        tenant_id: payload.tenant_id,
+        site_id: payload.site_id,
+        source_node_id: payload.source_node_id,
+        target_node_id: payload.target_node_id,
+    };
+    if recovery {
+        inventory.recover(&identity)
+    } else {
+        inventory.stage(&identity)
     }
 }
 
@@ -457,6 +505,36 @@ mod tests {
         assert!(inventory.run(&id, true, owner).is_err());
         fs::write(source.join("index.html"), b"original content").unwrap();
         assert_eq!(inventory.run(&id, true, owner).unwrap(), expected);
+    }
+
+    #[test]
+    fn refuses_concurrent_recovery_while_transfer_is_locked() {
+        let (_temp, inventory, id, owner) = fixture();
+        let (_, target) = inventory.roots(&id).unwrap();
+        let lock_path = target.join(format!(".transfer-{}.lock", id.transfer_id));
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(lock_path)
+            .unwrap();
+        lock.lock().unwrap();
+        assert!(inventory.run(&id, false, owner).is_err());
+        drop(lock);
+        assert!(inventory.run(&id, false, owner).is_ok());
+    }
+
+    #[test]
+    fn refuses_wrong_target_before_loading_inventory() {
+        let payload = fusionpanel_agent_protocol::TransferStagePayload {
+            transfer_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            site_id: Uuid::new_v4(),
+            source_node_id: Uuid::new_v4(),
+            target_node_id: Uuid::new_v4(),
+        };
+        assert!(execute(&payload, Uuid::new_v4(), false).is_err());
     }
 
     #[test]

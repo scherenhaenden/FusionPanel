@@ -487,6 +487,8 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::SecurityPolicyApply(_)
         | Operation::SecurityPolicyRollback(_)
         | Operation::SecretRotate(_)
+        | Operation::TransferStage(_)
+        | Operation::TransferRecover(_)
         | Operation::MigrationStage(_)
         | Operation::MigrationCutover(_)
         | Operation::MigrationRollback(_) => {

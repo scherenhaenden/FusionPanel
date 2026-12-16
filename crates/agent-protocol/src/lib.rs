@@ -86,6 +86,10 @@ pub enum Operation {
     SecurityPolicyRollback(SecurityPolicyRollbackPayload),
     #[serde(rename = "secret.rotate")]
     SecretRotate(SecretRotatePayload),
+    #[serde(rename = "transfer.stage")]
+    TransferStage(TransferStagePayload),
+    #[serde(rename = "transfer.recover")]
+    TransferRecover(TransferStagePayload),
     #[serde(rename = "migration.stage")]
     MigrationStage(MigrationStagePayload),
     #[serde(rename = "migration.cutover")]
@@ -1040,6 +1044,32 @@ impl SecretRotatePayload {
     }
 }
 
+/// Identity-only request. The target agent resolves paths from protected inventory.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TransferStagePayload {
+    pub transfer_id: Uuid,
+    pub tenant_id: Uuid,
+    pub site_id: Uuid,
+    pub source_node_id: Uuid,
+    pub target_node_id: Uuid,
+}
+
+impl TransferStagePayload {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.transfer_id.is_nil()
+            || self.tenant_id.is_nil()
+            || self.site_id.is_nil()
+            || self.source_node_id.is_nil()
+            || self.target_node_id.is_nil()
+            || self.source_node_id == self.target_node_id
+        {
+            return Err(ValidationError::InvalidTransferIdentity);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MigrationStagePayload {
@@ -1163,6 +1193,7 @@ pub struct ResponseError {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    InvalidTransferIdentity,
     UnsupportedVersion,
     InvalidDomain,
     InvalidDocumentRoot,
@@ -1247,6 +1278,9 @@ impl Request {
             Operation::SecurityPolicyApply(payload) => payload.validate(),
             Operation::SecurityPolicyRollback(payload) => payload.validate(),
             Operation::SecretRotate(payload) => payload.validate(),
+            Operation::TransferStage(payload) | Operation::TransferRecover(payload) => {
+                payload.validate()
+            }
             Operation::MigrationStage(payload) => payload.validate(),
             Operation::MigrationCutover(payload) => payload.validate(),
             Operation::MigrationRollback(payload) => payload.validate(),
