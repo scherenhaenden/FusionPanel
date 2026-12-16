@@ -112,9 +112,13 @@ int main(void) {
             run("git", "-C", str(probe), "-c", "http.followRedirects=false", "-c",
                 "protocol.file.allow=never", "fetch", "--depth=1", "--",
                 env["FP_S43_GIT_URL"], revision, env=git_env, timeout=60)
-            subprocess.run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
-                            "--lib", "podman_host::tests::hosted_git_preview_lifecycle", "--",
-                            "--ignored", "--exact", "--nocapture"], env=env, check=True, timeout=480)
+            if os.environ.get("FP_S43_WEBHOOK_LIVE") == "1":
+                subprocess.run(["node", "tests/qualification/sprint43/preview-fixture/webhook-live.mjs"],
+                               env=env, check=True, timeout=720)
+            else:
+                subprocess.run(["cargo", "test", "--locked", "--manifest-path", "crates/agent/Cargo.toml",
+                                "--lib", "podman_host::tests::hosted_git_preview_lifecycle", "--",
+                                "--ignored", "--exact", "--nocapture"], env=env, check=True, timeout=480)
         finally:
             server.shutdown()
             server.server_close()

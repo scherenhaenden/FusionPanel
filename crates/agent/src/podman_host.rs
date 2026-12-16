@@ -325,6 +325,12 @@ pub async fn build_with_logs(
     build_inner(config, None, logs).await
 }
 
+// The hosted fixture owns a loopback CA. Production never accepts a caller CA.
+#[cfg(test)]
+pub(crate) async fn build_with_fixture_ca(config: &Config<'_>, ca: &Path) -> Result<Value, String> {
+    build_inner(config, Some(ca), None).await
+}
+
 async fn build_inner(
     config: &Config<'_>,
     ca: Option<&Path>,
