@@ -1,0 +1,40 @@
+name: Sprint 43 build trace continuity
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s43-trace-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s43-trace-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build API and CLI
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Check signed webhook trace and retry
+        env:
+          FP_API_BINARY: target/debug/fusionpanel-api
+          FP_CLI_BINARY: target/debug/fusionpanel-cli
+        run: timeout 3m node tests/qualification/sprint43/preview-fixture/webhook.mjs
+      - name: Check real OTLP export and protocol
+        run: |
+          cargo test --locked --manifest-path crates/agent/Cargo.toml --lib build_trace_exports_a_linked_span_to_a_real_collector
+          cargo test --locked -p fusionpanel-agent-protocol build_host_validation_tests

@@ -1,0 +1,54 @@
+name: Sprint 43 TLS identity
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s43-tls-identity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s43-tls-identity'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      FUSIONPANEL_S43_LEGACY_DOCKER_BUILD: "1"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      npm_config_maxsockets: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check disposable runner resources
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          root=$(docker info --format '{{.DockerRootDir}}')
+          test -n "$root"
+          df -h / /tmp "$root"
+          docker system df
+          for p in / /tmp "$root"; do
+            test "$(df -Pk "$p" | awk 'NR==2 {print $4}')" -ge 10485760
+          done
+      - name: Fetch locked dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path crates/agent/Cargo.toml
+          npm ci --prefix frontend
+          npm ci --prefix tests/e2e/browser
+          tests/e2e/browser/node_modules/.bin/playwright install chromium
+      - name: Exercise real TLS hosting lane
+        run: timeout 55m bash tests/e2e/hosting/fixtures/sprint4/run.sh
+      - name: Record final resource use
+        if: always()
+        run: df -h / /tmp

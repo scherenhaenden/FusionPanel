@@ -6,6 +6,7 @@ mod alerts;
 mod audit_mfa;
 mod backup_ext;
 mod backups;
+mod build_runtime;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
@@ -33,6 +34,7 @@ mod otel_ext;
 mod php_ext;
 mod plugins;
 mod telemetry;
+mod webhook_runtime;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
@@ -89,12 +91,12 @@ struct CapabilitiesResponse {
     unavailable: Vec<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorResponse {
     error: ErrorDetail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorDetail {
     code: &'static str,
     message: &'static str,
@@ -333,6 +335,8 @@ fn app(state: AppState) -> Router {
         .merge(php_ext::routes())
         .merge(plugins::routes())
         .merge(cicd_ext::routes())
+        .merge(build_runtime::routes())
+        .merge(webhook_runtime::routes())
         .merge(limits_ext::routes())
         .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
@@ -618,6 +622,23 @@ mod tests {
             )
             .unwrap();
             store.create_user(&user).unwrap();
+            let tenant_id = "00000000-0000-0000-0000-000000000001"
+                .parse::<identity::TenantId>()
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::super_admin(),
+                    scope: identity::Scope::Global,
+                })
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::tenant_admin(),
+                    scope: identity::Scope::Tenant { tenant_id },
+                })
+                .unwrap();
         }
 
         let make_app = || {
