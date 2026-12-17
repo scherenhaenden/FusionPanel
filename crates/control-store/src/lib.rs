@@ -39,6 +39,7 @@ mod tls;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
+mod zero_trust;
 
 pub use admin_ext::{
     is_allowed_restricted_ssh_command, is_allowed_systemd_unit, CarePlanRecord,
@@ -158,6 +159,10 @@ pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
     OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
     UserMfaRecord, WebAuthnCredentialRecord,
+};
+pub use zero_trust::{
+    BastionSession, HardwareAuthPolicy, NewBastionSessionSpec, NewSpiffeIdentitySpec,
+    SpiffeWorkloadIdentity,
 };
 
 pub use databases::{
@@ -1170,6 +1175,49 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 23)?;
+        }
+
+        if user_version < 24 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS spiffe_identities (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    spiffe_id TEXT NOT NULL,
+                    trust_domain TEXT NOT NULL,
+                    mtls_enforced INTEGER NOT NULL,
+                    cert_serial TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_spiffe_identities_tenant
+                ON spiffe_identities (tenant_id, created_at);
+                CREATE TABLE IF NOT EXISTS hardware_auth_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    require_fido2_for_root INTEGER NOT NULL,
+                    require_pkcs11_hsm INTEGER NOT NULL,
+                    allowed_aaguids_json TEXT NOT NULL,
+                    max_session_ttl_seconds INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS bastion_sessions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    operator_id TEXT NOT NULL,
+                    target_node_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    ttl_seconds INTEGER NOT NULL,
+                    hardware_verified INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_bastion_sessions_tenant
+                ON bastion_sessions (tenant_id, created_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 24)?;
         }
 
         tx.execute_batch(
@@ -2283,7 +2331,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 23);
+            assert_eq!(user_version, 24);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2343,7 +2391,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 23);
+        assert_eq!(user_version, 24);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

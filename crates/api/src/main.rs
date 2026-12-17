@@ -49,6 +49,7 @@ mod websites;
 mod websites_backend;
 mod wordpress;
 mod wp_fleet_ext;
+mod zero_trust;
 
 use axum::{
     body::Body,
@@ -356,6 +357,7 @@ fn app(state: AppState) -> Router {
         .merge(telemetry::routes())
         .merge(realtime::routes())
         .merge(otel_ext::routes())
+        .merge(zero_trust::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
