@@ -41,7 +41,7 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
   const details = page.getByRole('region', { name: 'Job details' });
   await expect(details).toContainText('succeeded', { timeout: 30000 });
   await expect(details).toContainText(node);
-  await expect(details.getByText('Execution logs')).first().toBeVisible();
+  await expect(details.getByText('Execution logs')).toBeVisible();
   const logResponse = await page.request.get('/v1/jobs/' + job.id + '/logs');
   expect(logResponse.ok()).toBeTruthy();
   expect((await logResponse.json()).logs.length).toBeGreaterThan(0);
@@ -62,7 +62,7 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
   const queuedJob = (await buildJob.json()).job;
   expect(queuedJob.state).toBe('queued');
   expect(queuedJob.payload.payload.node_id).toBe(buildNode);
-  await expect(page.getByText('queued')).first().toBeVisible();
+  await expect(page.getByText('queued').first()).toBeVisible();
 
   await expect.poll(() => existsSync(path.join(dir, 'site.json')), { timeout: 30000 }).toBeTruthy();
   const site = JSON.parse(readFileSync(path.join(dir, 'site.json'), 'utf8')).id;
@@ -76,7 +76,7 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
   const savedResponse = await saved;
   expect(savedResponse.ok()).toBeTruthy();
   expect((await savedResponse.json()).application_state).toBe('metadata_only');
-  await expect(page.getByText('Saved disk quota policy.')).first().toBeVisible();
+  await expect(page.getByText('Saved disk quota policy.')).toBeVisible();
   await page.reload();
   await page.getByLabel('Resource Limit Target Website').selectOption(site);
   await expect(page.getByLabel('Soft Limit (MB)')).toHaveValue('123');
