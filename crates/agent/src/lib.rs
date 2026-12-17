@@ -5,6 +5,7 @@ pub mod backup_driver;
 pub mod build_compose_host;
 pub mod build_logs;
 pub mod build_runtime;
+pub mod compose_driver;
 pub mod container_driver;
 pub mod cron_driver;
 pub mod daemon;

@@ -473,6 +473,7 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::CronApply(_)
         | Operation::CronDelete(_)
         | Operation::CronRunNow(_)
+        | Operation::ComposeApply(_)
         | Operation::ContainerApply(_)
         | Operation::ContainerStart(_)
         | Operation::ContainerStop(_)
