@@ -50,7 +50,7 @@ async fn real_worker_reconnects_after_api_restart() {
                 .unwrap(),
         )
         .bearer_auth("wrong-token")
-        .json(&EmptyRequest {})
+        .json(&serde_json::json!({}))
         .send()
         .await
         .unwrap_or_else(|error| panic!("enrolled fixture TLS failed: {error:?}"));
