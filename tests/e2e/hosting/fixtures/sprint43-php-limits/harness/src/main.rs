@@ -7,7 +7,11 @@ mod host_network;
 
 fn main() {
     let path = std::env::args_os().nth(1).expect("include path required");
-    let rate = std::env::args().nth(2).expect("rate required").parse().expect("invalid rate");
+    let rate = std::env::args()
+        .nth(2)
+        .expect("rate required")
+        .parse()
+        .expect("invalid rate");
     match host_network::apply_nginx_rate(std::path::Path::new(&path), rate) {
         Ok(()) => println!("applied"),
         Err(error) => {
