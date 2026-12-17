@@ -38,6 +38,7 @@ mod migrations;
 mod mobility_ext;
 mod net_db_ext;
 mod node_jobs;
+mod object_storage;
 mod otel_ext;
 mod php_ext;
 mod plugins;
@@ -358,6 +359,7 @@ fn app(state: AppState) -> Router {
         .merge(realtime::routes())
         .merge(otel_ext::routes())
         .merge(zero_trust::routes())
+        .merge(object_storage::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
