@@ -59,6 +59,7 @@ mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod pq_crypto;
 mod realtime;
 mod resource_api;
 mod siem_forensics;
@@ -395,6 +396,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(pq_crypto::routes())
         .merge(confidential_tee::routes())
         .fallback(fallback_handler)
         .with_state(state)
