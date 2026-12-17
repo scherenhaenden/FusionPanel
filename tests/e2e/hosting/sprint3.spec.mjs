@@ -35,9 +35,12 @@ function assertWebsiteRecord(site, kind) {
 function assertJobRecord(job, operation, operationPayload) {
   exactKeys(job, [
     'id', 'kind', 'payload', 'state', 'worker_id', 'error_text', 'created_at', 'updated_at',
+    'claim_epoch', 'reconciled',
   ]);
   expect(job.id).toMatch(/^[0-9a-f-]{36}$/i);
   expect(job.kind).toBe('agent_operation');
+  expect(Number.isInteger(job.claim_epoch)).toBe(true);
+  expect(typeof job.reconciled).toBe('boolean');
   expect(['queued', 'running', 'succeeded', 'failed', 'cancelled']).toContain(job.state);
   expect(job.worker_id === null || typeof job.worker_id === 'string').toBe(true);
   expect(job.error_text === null || typeof job.error_text === 'string').toBe(true);

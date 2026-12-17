@@ -854,13 +854,13 @@ fn map_store_error(error: StoreError) -> ErrorResponse {
 #[cfg(test)]
 mod tests {
     use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::AppState;
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use std::sync::Arc;
     use tokio::sync::Mutex;

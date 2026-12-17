@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useEffect, useState } from 'react';
 import { DatabaseRecord, WebsiteRecord } from '../../api';
 import { BackupRecord, RestoreBackupRequest } from './types';
@@ -314,9 +315,7 @@ export const RestoreWizard: React.FC<RestoreWizardProps> = ({
               type="button"
               onClick={handleClose}
               className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
-            >
-              Cancel
-            </button>
+            >{t("Cancel")}</button>
             <button
               type="submit"
               disabled={confirmText !== 'RESTORE' || !s3Valid || isRestoring}

@@ -4,9 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Hosted, unprivileged acceptance fixture only. Never enable in release builds.
+s44-user-acceptance = []
+# Hosted, unprivileged Kubernetes fixture only.
+s48-user-acceptance = []
+
 [dependencies]
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["ws"] }
+futures-util = "0.3"
 chrono = "0.4"
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 fusionpanel-control-store = { path = "../control-store" }
 fusionpanel-plugin-runtime = { path = "../plugin-runtime" }
 fusionpanel-agent-protocol = { path = "../agent-protocol" }

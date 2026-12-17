@@ -119,6 +119,8 @@ impl ApiClient {
             // Never send local bearer credentials through a system HTTP proxy.
             client_builder = client_builder.no_proxy();
         }
+        let client_builder = crate::mesh::configure_client(client_builder, &base_url)
+            .map_err(|_| WorkerError::InvalidConfiguration)?;
         let client = client_builder
             .build()
             .map_err(|_| WorkerError::InvalidConfiguration)?;
@@ -263,6 +265,7 @@ impl ApiClient {
         job_id: &str,
         stream: &str,
         text: &str,
+        claim_epoch: Option<u64>,
     ) -> Result<(), WorkerError> {
         if !is_uuid(job_id) {
             return Err(WorkerError::InvalidResponse);
@@ -277,6 +280,7 @@ impl ApiClient {
                     node_id: &node.node_id,
                     stream,
                     text,
+                    claim_epoch,
                 },
             )
             .await?;
@@ -288,6 +292,7 @@ impl ApiClient {
         node: &NodeCredentials,
         job_id: &str,
         outcome: &OperationOutcome,
+        claim_epoch: Option<u64>,
     ) -> Result<(), WorkerError> {
         if !is_uuid(job_id) {
             return Err(WorkerError::InvalidResponse);
@@ -300,6 +305,7 @@ impl ApiClient {
                 &node.token,
                 &CompleteRequest {
                     node_id: &node.node_id,
+                    claim_epoch,
                     state: if outcome.succeeded {
                         "succeeded"
                     } else {
@@ -370,6 +376,8 @@ struct ClaimResponse {
 struct ClaimedJob {
     id: String,
     payload: Value,
+    #[serde(default)]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -377,12 +385,16 @@ struct AppendLogRequest<'a> {
     node_id: &'a str,
     stream: &'a str,
     text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_epoch: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct CompleteRequest<'a> {
     node_id: &'a str,
     state: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_epoch: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_text: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -394,6 +406,7 @@ enum TypedOperation {
     HostService(fusionpanel_agent_protocol::host_v3::HostServiceRequest),
     Host(fusionpanel_agent_protocol::host_v2::HostRequest),
     SystemInfo,
+    BuildHost(fusionpanel_agent_protocol::BuildHostPayload),
     SiteValidate {
         domain: String,
         document_root: String,
@@ -1002,6 +1015,85 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::BuildHost(payload)) => {
+                let node_id = Uuid::parse_str(&node.node_id).unwrap_or(Uuid::nil());
+                let traceparent = payload.traceparent.clone();
+                let started = std::time::SystemTime::now();
+                let (log_sender, mut log_receiver) = tokio::sync::mpsc::channel(64);
+                let future =
+                    crate::build_runtime::dispatch_with_logs(node_id, payload, Some(log_sender));
+                tokio::pin!(future);
+                let mut logs_open = true;
+                let mut renewal = tokio::time::interval_at(
+                    tokio::time::Instant::now() + Duration::from_secs(60),
+                    Duration::from_secs(60),
+                );
+                let result = loop {
+                    tokio::select! {
+                        result = &mut future => break result,
+                        log = log_receiver.recv(), if logs_open => {
+                            match log {
+                                Some(log) => {
+                                    // Logs are best effort. A failed append must not
+                                    // turn a completed build into a failed build.
+                                    let _ = self.api.append_log(node, &job.id, log.stream.as_str(), &log.text, job.claim_epoch).await;
+                                }
+                                None => logs_open = false,
+                            }
+                        }
+                        _ = renewal.tick() => {
+                            if self.api.append_log(node, &job.id, "system", "Build operation lease renewed", job.claim_epoch).await.is_err() {
+                                break Err("build lease renewal failed".to_owned());
+                            }
+                        }
+                    }
+                };
+                // Flush already queued frames within a bounded time before
+                // completing the job. The helper is finished at this point.
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Ok(log) = log_receiver.try_recv() {
+                        let _ = self
+                            .api
+                            .append_log(
+                                node,
+                                &job.id,
+                                log.stream.as_str(),
+                                &log.text,
+                                job.claim_epoch,
+                            )
+                            .await;
+                    }
+                })
+                .await;
+                if let (Some(parent), Ok(endpoint)) = (
+                    traceparent.as_deref(),
+                    std::env::var("FUSIONPANEL_OTLP_ENDPOINT"),
+                ) {
+                    // Telemetry must not change the result of the host operation.
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        crate::migration_telemetry_host::export_build_trace(
+                            &endpoint,
+                            parent,
+                            started,
+                            result.is_ok(),
+                        ),
+                    )
+                    .await;
+                }
+                match result {
+                    Ok(value) => OperationOutcome::success_with_result(
+                        "Host operation completed".into(),
+                        value,
+                    ),
+                    Err(error) => OperationOutcome {
+                        succeeded: false,
+                        log_text: error.clone(),
+                        error_text: Some(error),
+                        result: None,
+                    },
+                }
+            }
             Ok(TypedOperation::DeploymentPromote(payload)) => {
                 for val in payload.env.values().filter(|s| !s.is_empty()) {
                     extra_secrets.push(val.clone());
@@ -1279,17 +1371,22 @@ impl AgentWorker {
         if !log_text.is_empty() {
             if let Err(error) = self
                 .api
-                .append_log(node, &job.id, "system", &log_text)
+                .append_log(node, &job.id, "system", &log_text, job.claim_epoch)
                 .await
             {
                 // A claimed job whose output cannot be persisted must never be reported as
                 // successful. The reconciliation API remains available if completion also fails.
                 let failed = OperationOutcome::failure("Failed to persist operation output");
-                let _ = self.api.complete(node, &job.id, &failed).await;
+                let _ = self
+                    .api
+                    .complete(node, &job.id, &failed, job.claim_epoch)
+                    .await;
                 return Err(error);
             }
         }
-        self.api.complete(node, &job.id, &outcome).await
+        self.api
+            .complete(node, &job.id, &outcome, job.claim_epoch)
+            .await
     }
 
     pub async fn run(&mut self) -> Result<(), WorkerError> {
@@ -1397,6 +1494,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         .map_err(|_| OperationOutcome::failure("Agent operation input is invalid"))?;
     match request.operation {
         ProtocolOperation::SystemInfo(_) => Ok(TypedOperation::SystemInfo),
+        ProtocolOperation::BuildHost(payload) => Ok(TypedOperation::BuildHost(payload)),
         ProtocolOperation::SiteValidate(payload) => Ok(TypedOperation::SiteValidate {
             domain: payload.domain,
             document_root: payload.document_root,
@@ -1587,7 +1685,8 @@ fn execute_operation(
             Ok(()) => OperationOutcome::success(format!("tls.delete completed for {domain}")),
             Err(error) => OperationOutcome::failure(site_delete_failure_message(&error)),
         },
-        TypedOperation::DatabaseApply { .. }
+        TypedOperation::BuildHost(_)
+        | TypedOperation::DatabaseApply { .. }
         | TypedOperation::DatabaseDelete { .. }
         | TypedOperation::DatabaseUserCreate { .. }
         | TypedOperation::BackupCreate(_)
@@ -2275,6 +2374,7 @@ mod tests {
         let complete = serde_json::to_value(&CompleteRequest {
             node_id,
             state: "succeeded",
+            claim_epoch: Some(1),
             error_text: None,
             result: Some(&result_val),
         })
@@ -2302,3 +2402,6 @@ mod tests {
         assert!(parse_operation(&invalid).is_err());
     }
 }
+
+#[cfg(test)]
+mod mesh_live_tests;

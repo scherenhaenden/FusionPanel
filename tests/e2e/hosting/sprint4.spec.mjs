@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import https from 'node:https';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -71,6 +73,37 @@ function fetchHttpsWithSni(domain) {
     `https://${domain}:${httpsPort}/`,
   ], { encoding: 'utf8' });
   return output;
+}
+
+// Connect to the actual Nginx listener while retaining the requested SNI and
+// verifying the synthetic certificate against its explicitly supplied CA.
+function verifiedHttps(domain, ca, expectedName = domain) {
+  return new Promise((resolve, reject) => {
+    const req = https.get({
+      hostname: '127.0.0.1',
+      port: Number(httpsPort),
+      servername: domain,
+      ca,
+      rejectUnauthorized: true,
+      agent: false,
+      headers: { Host: domain },
+      checkServerIdentity: (_, cert) => tls.checkServerIdentity(expectedName, cert),
+      timeout: 10_000,
+    }, res => {
+      const authorized = res.socket.authorized;
+      const fingerprint = res.socket.getPeerCertificate().fingerprint256;
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        body += chunk;
+        if (body.length > 1_048_576) req.destroy(new Error('Response too large'));
+      });
+      res.on('end', () => resolve({ status: res.statusCode, authorized, fingerprint, body }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('TLS request timed out')));
+    req.on('error', reject);
+  });
 }
 
 function getServerCertificate(domain) {
@@ -182,6 +215,22 @@ test('provisions ACME HTTP-01 and Custom PEM TLS via UI, rolls back invalid PEM,
 
   const customCert = await getServerCertificate(customDomain);
   expect(customCert.subject?.CN).toBe(customDomain);
+
+  // Verify the live vhost using the supplied trust anchor and hostname.
+  const verified = await verifiedHttps(customDomain, certPem);
+  expect(verified.status).toBe(200);
+  expect(verified.authorized).toBe(true);
+  expect(verified.fingerprint).toBe(new X509Certificate(certPem).fingerprint256);
+  expect(verified.body).toContain('Sprint 3 upstream service marker');
+
+  // Keep the correct SNI to select this certificate, then verify it against
+  // a different hostname. The TLS handshake must reject the identity.
+  await expect(verifiedHttps(customDomain, certPem, 'wrong-site.test'))
+    .rejects.toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+  // Without the fixture trust anchor the same certificate must be rejected.
+  await expect(verifiedHttps(customDomain, undefined)).rejects.toMatchObject({
+    code: expect.stringMatching(/^(DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)$/),
+  });
 
   // 2c. Remove TLS reverts site to HTTP-only cleanly
   await page.getByRole('button', { name: 'Remove TLS' }).click();

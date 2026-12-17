@@ -6,6 +6,7 @@ mod alerts;
 mod audit_mfa;
 mod backup_ext;
 mod backups;
+mod build_runtime;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
@@ -13,7 +14,9 @@ mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
 mod cron;
+mod cron_backend;
 mod databases;
+mod databases_backend;
 mod deployments;
 mod dns;
 mod files;
@@ -21,8 +24,12 @@ mod ga_ext;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
+mod identity_backend;
+mod jobs_backend;
+mod kubernetes;
 mod limits_ext;
 mod mail;
+mod mesh_tls;
 mod metrics;
 mod migrations;
 mod mobility_ext;
@@ -31,8 +38,12 @@ mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod realtime;
+mod resource_api;
 mod telemetry;
+mod webhook_runtime;
 mod websites;
+mod websites_backend;
 mod wordpress;
 mod wp_fleet_ext;
 
@@ -47,9 +58,10 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use chrono::Utc;
 use fusionpanel_control_store::ControlStore;
-use identity::{SessionId, SqliteIdentityStore};
+#[cfg(test)]
+use identity::SqliteIdentityStore;
+use identity::{IdentityBackend, SessionId};
 use integration_identity::{auth_routes, AuthState};
 use serde::Serialize;
 use std::{
@@ -66,9 +78,9 @@ use tower_cookies::CookieManagerLayer;
 #[derive(Clone)]
 struct AppState {
     admin_token: Arc<String>,
-    identity_store: Arc<Mutex<SqliteIdentityStore>>,
+    identity_store: Arc<Mutex<dyn IdentityBackend>>,
     control_store: Arc<Mutex<ControlStore>>,
-    jobs_store: Arc<Mutex<fusionpanel_jobs::JobStore>>,
+    jobs_store: Arc<Mutex<crate::jobs_backend::ApiJobs>>,
     metrics_store: metrics::SharedMetricsStore,
     alerts_store: Arc<Mutex<observability::alert_store::AlertStore>>,
     frontend_dir: Option<PathBuf>,
@@ -88,12 +100,12 @@ struct CapabilitiesResponse {
     unavailable: Vec<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorResponse {
     error: ErrorDetail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorDetail {
     code: &'static str,
     message: &'static str,
@@ -146,23 +158,18 @@ fn extract_session_from_cookies(headers: &axum::http::HeaderMap) -> Option<Strin
     None
 }
 
-async fn validate_session_id(store: &Arc<Mutex<SqliteIdentityStore>>, session_id: &str) -> bool {
+async fn validate_session_id<B: IdentityBackend + ?Sized>(
+    store: &Arc<Mutex<B>>,
+    session_id: &str,
+) -> bool {
     let Ok(sid) = session_id.parse::<SessionId>() else {
         return false;
     };
-    let store = store.lock().await;
-    let Ok(Some(mut session)) = store.get_session(sid) else {
-        return false;
-    };
-    if session.is_revoked() {
-        return false;
-    }
-    let now = Utc::now();
-    if session.validate_and_touch(now).is_err() {
-        return false;
-    }
-    let _ = store.update_session_touch(sid, now);
-    true
+    store
+        .lock()
+        .await
+        .authenticate_session(sid, chrono::Utc::now())
+        .is_ok()
 }
 
 async fn capabilities_handler(
@@ -305,6 +312,8 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
         .merge(host_services_api::routes())
+        .merge(resource_api::routes())
+        .merge(kubernetes::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
@@ -331,12 +340,15 @@ fn app(state: AppState) -> Router {
         .merge(php_ext::routes())
         .merge(plugins::routes())
         .merge(cicd_ext::routes())
+        .merge(build_runtime::routes())
+        .merge(webhook_runtime::routes())
         .merge(limits_ext::routes())
         .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(telemetry::routes())
+        .merge(realtime::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
@@ -376,16 +388,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Ensure core control-store schema migrations are applied on the shared SQLite file
     let control_store = ControlStore::new(Path::new(&db_path))?;
-    let jobs_store = fusionpanel_jobs::JobStore::new(Path::new(&db_path))?;
+    let control_store = tokio::task::spawn_blocking(move || {
+        let mut store = control_store;
+        node_jobs::configure_nodes(&mut store)?;
+        cron_backend::configure(&mut store)?;
+        databases_backend::configure(&mut store)?;
+        websites_backend::configure(&mut store)?;
+        Ok::<_, &'static str>(store)
+    })
+    .await
+    .map_err(|_| "node backend initialization failed")??;
+    let job_path = PathBuf::from(&db_path);
+    let jobs_store =
+        tokio::task::spawn_blocking(move || jobs_backend::ApiJobs::configured(&job_path))
+            .await
+            .map_err(|_| "job backend initialization failed")??;
     let webhook_key = webhook_encryption_key()?;
     let alerts_store =
         observability::alert_store::AlertStore::new(Path::new(&db_path), webhook_key.as_deref())?;
-    let identity_store = SqliteIdentityStore::open(&db_path)?;
+    let identity_path = PathBuf::from(&db_path);
+    let identity_store =
+        tokio::task::spawn_blocking(move || identity_backend::configured(&identity_path))
+            .await
+            .map_err(|_| "identity backend initialization failed")??;
     let frontend_dir = resolve_frontend_dir();
 
     let state = AppState {
         admin_token: Arc::new(admin_token),
-        identity_store: Arc::new(Mutex::new(identity_store)),
+        identity_store,
         control_store: Arc::new(Mutex::new(control_store)),
         jobs_store: Arc::new(Mutex::new(jobs_store)),
         metrics_store: metrics::shared_store(),
@@ -393,16 +423,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frontend_dir,
     };
 
+    backups::spawn_backup_scheduler(state.clone());
     alerts::spawn_uptime_monitor(state.clone());
-    plugins::spawn_dispatcher(state.clone());
+    let backend = tokio::task::spawn_blocking(resource_api::PostgresResources::from_env)
+        .await
+        .map_err(|_| "resource backend initialization failed")??;
+    plugins::spawn_dispatcher(state.clone(), backend.clone());
     let app = app(state);
+    let app = if let Some(backend) = backend {
+        backend.spawn_maintenance();
+        app.layer(axum::Extension(backend))
+    } else {
+        app
+    };
 
     let listener = TcpListener::bind(&listen_addr).await?;
     println!("Listening on {} (db={})", listen_addr, db_path);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    if !listener.local_addr()?.ip().is_loopback()
+        && env::var("FUSIONPANEL_ALLOW_INSECURE_HTTP").as_deref() != Ok("1")
+    {
+        return Err("non-loopback HTTP requires explicit FUSIONPANEL_ALLOW_INSECURE_HTTP=1".into());
+    }
+    if let Some(address) = env::var_os("FUSIONPANEL_MESH_LISTEN") {
+        let address: std::net::SocketAddr = address
+            .to_str()
+            .ok_or("invalid mesh listen address")?
+            .parse()?;
+        if address.ip().is_unspecified() {
+            return Err("mesh listener requires a specific address".into());
+        }
+        let mesh_listener = TcpListener::bind(address).await?;
+        let mesh = mesh_tls::serve(mesh_listener, app.clone(), std::future::pending());
+        tokio::select! {
+            result = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()) => result?,
+            result = mesh => result?,
+        }
+    } else {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
+    }
 
     Ok(())
 }
@@ -473,11 +534,56 @@ mod tests {
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
         })
+    }
+
+    #[tokio::test]
+    async fn revoked_sessions_are_rejected_by_both_authorization_paths() {
+        let store = SqliteIdentityStore::in_memory().unwrap();
+        let user = identity::User::new(
+            "revocation-test".into(),
+            "revocation@example.test".into(),
+            "test-hash".into(),
+        )
+        .unwrap();
+        store.create_user(&user).unwrap();
+        let session =
+            identity::Session::new(user.id(), identity::TenantId::new_v4(), 3600, 1800).unwrap();
+        store.save_session(&session).unwrap();
+        let token = session.id().to_string();
+        let state = AppState {
+            admin_token: Arc::new("test-secret-token".to_string()),
+            identity_store: Arc::new(Mutex::new(store)),
+            control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
+            frontend_dir: None,
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+        };
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        assert!(validate_session_id(&state.identity_store, &token).await);
+        assert!(websites::website_authorization_context(&state, &headers)
+            .await
+            .is_ok());
+        state
+            .identity_store
+            .lock()
+            .await
+            .record_revocation("user", &user.id().to_string(), "test")
+            .unwrap();
+        assert!(!validate_session_id(&state.identity_store, &token).await);
+        assert!(websites::website_authorization_context(&state, &headers)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -622,6 +728,13 @@ mod tests {
             store
                 .save_role_binding(&identity::RoleBinding {
                     user_id: user.id(),
+                    role: identity::Role::super_admin(),
+                    scope: identity::Scope::Global,
+                })
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
                     role: identity::Role::tenant_admin(),
                     scope: identity::Scope::Tenant { tenant_id },
                 })
@@ -635,7 +748,7 @@ mod tests {
                 identity_store: Arc::new(Mutex::new(store)),
                 control_store: Arc::new(Mutex::new(ControlStore::new(&db_path).unwrap())),
                 jobs_store: Arc::new(Mutex::new(
-                    fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                    crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
                 )),
                 frontend_dir: None,
                 metrics_store: crate::metrics::shared_store(),
@@ -784,7 +897,9 @@ mod tests {
             admin_token: Arc::new("test-secret-token".to_string()),
             identity_store: Arc::new(Mutex::new(store)),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             frontend_dir: Some(dist),
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),

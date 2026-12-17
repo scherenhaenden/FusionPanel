@@ -1,0 +1,11 @@
+[package]
+name = "s43-php-limits-harness"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[workspace]

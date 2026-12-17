@@ -101,7 +101,7 @@ pub struct WebsiteOperationReservation {
     pub created: bool,
 }
 
-struct RawWebsite {
+pub(crate) struct RawWebsite {
     id: String,
     domain: String,
     spec: String,
@@ -115,13 +115,13 @@ struct RawWebsite {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct StoredWebsiteSnapshot {
-    record: WebsiteRecord,
-    request_id: String,
-    job_id: Option<String>,
+pub(crate) struct StoredWebsiteSnapshot {
+    pub(crate) record: WebsiteRecord,
+    pub(crate) request_id: String,
+    pub(crate) job_id: Option<String>,
 }
 
-fn raw_website(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWebsite> {
+pub(crate) fn raw_website(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWebsite> {
     Ok(RawWebsite {
         id: row.get(0)?,
         domain: row.get(1)?,
@@ -136,7 +136,7 @@ fn raw_website(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWebsite> {
     })
 }
 
-fn decode_stored_website(raw: RawWebsite) -> Result<StoredWebsiteSnapshot, StoreError> {
+pub(crate) fn decode_stored_website(raw: RawWebsite) -> Result<StoredWebsiteSnapshot, StoreError> {
     let request_id = Uuid::parse_str(&raw.request_id)
         .map_err(|error| StoreError::Parse(error.to_string()))?
         .to_string();
@@ -298,6 +298,21 @@ impl ControlStore {
         spec: WebsiteSpec,
         now: &str,
     ) -> Result<WebsiteOperationReservation, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| {
+                pg.website_create(
+                    idempotency_key,
+                    fingerprint,
+                    tenant_id,
+                    proposed_site_id,
+                    proposed_request_id,
+                    domain,
+                    spec,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_websites()?;
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 255 {
             return Err(StoreError::IdempotencyConflict);
@@ -387,6 +402,19 @@ impl ControlStore {
         request_id: Uuid,
         now: &str,
     ) -> Result<WebsiteOperationReservation, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| {
+                pg.website_delete(
+                    idempotency_key,
+                    fingerprint,
+                    tenant_id,
+                    site_id,
+                    request_id,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_websites()?;
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 255 {
             return Err(StoreError::IdempotencyConflict);
@@ -447,6 +475,10 @@ impl ControlStore {
         idempotency_key: &str,
         job_id: &str,
     ) -> Result<(), StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_link(idempotency_key, job_id));
+        }
+        self.require_sqlite_websites()?;
         let key = idempotency_key.trim();
         let tx = self
             .conn
@@ -487,6 +519,10 @@ impl ControlStore {
     /// Undo a reservation if the job queue rejected the operation. Existing
     /// records are restored to their exact prior state.
     pub fn rollback_website_operation(&mut self, idempotency_key: &str) -> Result<(), StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_rollback(idempotency_key));
+        }
+        self.require_sqlite_websites()?;
         let key = idempotency_key.trim();
         let tx = self
             .conn
@@ -557,6 +593,12 @@ impl ControlStore {
         safe_error: Option<&str>,
         now: &str,
     ) -> Result<bool, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| {
+                pg.website_complete(site_id, request_id, operation, succeeded, safe_error, now)
+            });
+        }
+        self.require_sqlite_websites()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -601,6 +643,10 @@ impl ControlStore {
     }
 
     pub fn get_website(&self, site_id: Uuid) -> Result<WebsiteRecord, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_get(site_id, None));
+        }
+        self.require_sqlite_websites()?;
         get_by_id(&self.conn, site_id)?.ok_or(StoreError::WebsiteNotFound(site_id))
     }
 
@@ -609,11 +655,19 @@ impl ControlStore {
         site_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<WebsiteRecord, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_get(site_id, Some(tenant_id)));
+        }
+        self.require_sqlite_websites()?;
         get_by_id_for_tenant(&self.conn, site_id, tenant_id)?
             .ok_or(StoreError::WebsiteNotFound(site_id))
     }
 
     pub fn list_websites(&self) -> Result<Vec<WebsiteRecord>, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_list(None));
+        }
+        self.require_sqlite_websites()?;
         let mut statement = self.conn.prepare(
             "SELECT site_id, domain, spec, state, last_error, created_at, updated_at, operation_request_id, job_id, tenant_id FROM websites ORDER BY domain COLLATE NOCASE, site_id",
         )?;
@@ -625,6 +679,10 @@ impl ControlStore {
         &self,
         tenant_id: Uuid,
     ) -> Result<Vec<WebsiteRecord>, StoreError> {
+        if self.website_backend.is_some() {
+            return self.with_pg_websites(|pg| pg.website_list(Some(tenant_id)));
+        }
+        self.require_sqlite_websites()?;
         let mut statement = self.conn.prepare(
             "SELECT site_id, domain, spec, state, last_error, created_at, updated_at, operation_request_id, job_id, tenant_id FROM websites WHERE tenant_id = ?1 ORDER BY domain COLLATE NOCASE, site_id",
         )?;

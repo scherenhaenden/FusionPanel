@@ -11,7 +11,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const SUPPORTED_BUILD_SYSTEMS: &[&str] = &["nixpacks", "buildpacks"];
+pub const SUPPORTED_BUILD_SYSTEMS: &[&str] = &["nixpacks", "buildpacks", "podman-dockerfile"];
 pub const SUPPORTED_BUILD_LANGUAGES: &[&str] = &["nodejs", "python", "rust", "go", "static"];
 
 pub fn is_supported_build_system(s: &str) -> bool {
@@ -312,6 +312,23 @@ fn redact_secret(secret: &str) -> String {
     }
 }
 
+/// Durable, server-authored context for a signed webhook job.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WebhookBuildIntent {
+    pub target_id: Uuid,
+    pub node_id: Uuid,
+    pub commit_sha: String,
+    pub branch: String,
+    pub pr_number: Option<u32>,
+    pub preview: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manual: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl ControlStore {
     pub fn ensure_cicd_ext_tables(&self) -> Result<(), StoreError> {
         self.conn.execute_batch(
@@ -399,6 +416,18 @@ impl ControlStore {
                 updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_cicd_promotions_tenant ON cicd_promotions(tenant_id);
+            CREATE TABLE IF NOT EXISTS cicd_production_requesters (
+                promotion_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                user_id TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cicd_release_links (
+                promotion_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                job_id TEXT NOT NULL UNIQUE,
+                image_digest TEXT NOT NULL,
+                approver TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS cicd_oidc_bindings (
                 id TEXT PRIMARY KEY,
@@ -564,6 +593,79 @@ impl ControlStore {
     // -----------------------------------------------------------------------
     // DEP-03 / DEP-11: Builds & Failure Diagnostics
     // -----------------------------------------------------------------------
+
+    /// Atomically record a terminal webhook job and its preview, once. The
+    /// caller validates the node result and the stored intent before calling.
+    pub fn complete_webhook_build(
+        &self,
+        tenant: Uuid,
+        request_id: Uuid,
+        intent: &WebhookBuildIntent,
+        outcome: &SimulatedBuildOutcome,
+        now: &str,
+        expires_at: &str,
+    ) -> Result<serde_json::Value, StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let resource = self.get_tenant_resource(tenant, request_id)?;
+        if resource.desired_state.get("kind").and_then(|v| v.as_str()) != Some("webhook_intent")
+            || resource.desired_state.get("intent") != Some(&serde_json::to_value(intent)?)
+        {
+            return Err(StoreError::Parse("webhook intent mismatch".into()));
+        }
+        if let Some(result) = resource.observed_state {
+            tx.commit()?;
+            return Ok(result);
+        }
+        let target = self
+            .get_cicd_git_target(tenant, intent.target_id)?
+            .ok_or(StoreError::NotFound(intent.target_id))?;
+        let build = self.record_cicd_build(
+            tenant,
+            target.id,
+            &intent.commit_sha,
+            &intent.branch,
+            &target.build_system,
+            &target.language,
+            if intent.manual {
+                "manual_push"
+            } else {
+                "webhook"
+            },
+            outcome,
+            now,
+        )?;
+        let preview = if outcome.status == "succeeded" && intent.preview {
+            let mut preview = self.create_cicd_preview(
+                tenant,
+                target.id,
+                build.id,
+                &intent.commit_sha,
+                &target.domain,
+                intent.pr_number,
+                24,
+                expires_at,
+                now,
+            )?;
+            // The preview ID also identifies the isolated Compose project on the node.
+            tx.execute(
+                "UPDATE cicd_previews SET id = ?1 WHERE id = ?2 AND tenant_id = ?3",
+                params![
+                    request_id.to_string(),
+                    preview.id.to_string(),
+                    tenant.to_string()
+                ],
+            )?;
+            preview.id = request_id;
+            Some(preview)
+        } else {
+            None
+        };
+        let result = serde_json::json!({"build_id":build.id,"preview_id":preview.map(|p| p.id)});
+        tx.execute("UPDATE resources SET observed_state = ?1, revision = revision + 1 WHERE resource_id = ?2 AND tenant_id = ?3",
+            params![serde_json::to_string(&result)?, request_id.to_string(), tenant.to_string()])?;
+        tx.commit()?;
+        Ok(result)
+    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn record_cicd_build(
@@ -806,7 +908,8 @@ impl ControlStore {
         let affected = self.conn.execute(
             "UPDATE cicd_previews
              SET status = 'cleaned_up', updated_at = ?1
-             WHERE tenant_id = ?2 AND status = 'active' AND expires_at <= ?1",
+             WHERE tenant_id = ?2 AND status = 'active' AND expires_at <= ?1
+               AND id NOT IN (SELECT resource_id FROM resources WHERE tenant_id = ?2)",
             params![now, tenant_id.to_string()],
         )?;
         Ok(affected)
@@ -1009,6 +1112,111 @@ impl ControlStore {
             )
             .optional()
             .map_err(StoreError::from)
+    }
+
+    pub fn record_cicd_production_requester(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+        user: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn.execute(
+            "INSERT INTO cicd_production_requesters (promotion_id, tenant_id, user_id)
+             SELECT id, tenant_id, requested_by FROM cicd_promotions
+             WHERE id = ?1 AND tenant_id = ?2 AND requested_by = ?3
+             AND target_environment = 'production' AND status = 'pending_approval'",
+            params![promotion.to_string(), tenant.to_string(), user],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_cicd_production_requester(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+        user: &str,
+    ) -> Result<bool, StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM cicd_production_requesters
+             WHERE tenant_id = ?1 AND promotion_id = ?2 AND user_id = ?3)",
+                params![tenant.to_string(), promotion.to_string(), user],
+                |r| r.get(0),
+            )
+            .map_err(StoreError::from)
+    }
+
+    /// Return the immutable binding for an explicitly authorized release.
+    pub fn get_cicd_release_link(
+        &self,
+        tenant: Uuid,
+        promotion: Uuid,
+    ) -> Result<Option<(String, String, String)>, StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        self.conn
+            .query_row(
+                "SELECT job_id, image_digest, approver FROM cicd_release_links
+             WHERE tenant_id = ?1 AND promotion_id = ?2",
+                params![tenant.to_string(), promotion.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    /// Bind approval and the durable deployment job before publishing the job.
+    pub fn bind_cicd_release(
+        &mut self,
+        tenant: Uuid,
+        promotion: Uuid,
+        job: Uuid,
+        digest: &str,
+        approver: &str,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE cicd_promotions SET approved_by = ?1, status = 'releasing', updated_at = ?2
+             WHERE id = ?3 AND tenant_id = ?4 AND status = 'pending_approval'
+             AND target_environment = 'production' AND requested_by != ?1",
+            params![approver, now, promotion.to_string(), tenant.to_string()],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::IdempotencyConflict);
+        }
+        tx.execute(
+            "INSERT INTO cicd_release_links (promotion_id, tenant_id, job_id, image_digest, approver)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![promotion.to_string(), tenant.to_string(), job.to_string(), digest, approver],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Only an observed deployment job completion can finish an attested release.
+    pub fn finish_cicd_release(
+        &mut self,
+        job: Uuid,
+        status: &str,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.ensure_cicd_ext_tables()?;
+        if !matches!(status, "deployed" | "release_failed" | "release_uncertain") {
+            return Err(StoreError::Parse("invalid release completion".into()));
+        }
+        self.conn.execute(
+            "UPDATE cicd_promotions SET status = ?1, updated_at = ?2
+             WHERE status = 'releasing' AND id IN (
+                 SELECT promotion_id FROM cicd_release_links WHERE job_id = ?3
+             )",
+            params![status, now, job.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn approve_cicd_promotion(
@@ -1379,4 +1587,82 @@ fn row_to_oidc_artifact(row: &rusqlite::Row<'_>) -> Result<CicdArtifactRecord, r
         verified: row.get::<_, i64>(10)? != 0,
         created_at: row.get(11)?,
     })
+}
+
+#[cfg(test)]
+mod webhook_build_tests {
+    use super::*;
+    use crate::{ControlStore, OwnershipMode};
+
+    #[test]
+    fn webhook_build_completion_is_atomic_and_idempotent() {
+        let mut store = ControlStore::new_in_memory().unwrap();
+        let tenant = Uuid::new_v4();
+        let target = store
+            .create_cicd_git_target(
+                tenant,
+                &NewCicdGitTargetSpec {
+                    project_id: None,
+                    name: "fixture".into(),
+                    repo_url: "https://example.test/repo.git".into(),
+                    branch: "main".into(),
+                    provider: "github".into(),
+                    build_system: "nixpacks".into(),
+                    language: "static".into(),
+                    domain: "example.test".into(),
+                    webhook_secret: "test-secret".into(),
+                    auto_deploy: true,
+                },
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        let id = Uuid::new_v4();
+        let intent = WebhookBuildIntent {
+            target_id: target.id,
+            node_id: Uuid::new_v4(),
+            commit_sha: "a".repeat(40),
+            branch: "main".into(),
+            pr_number: Some(1),
+            preview: true,
+            manual: false,
+        };
+        store
+            .create_resource(
+                tenant,
+                id,
+                OwnershipMode::PlatformManaged,
+                serde_json::json!({"kind":"webhook_intent","intent":intent}),
+            )
+            .unwrap();
+        // This is a persistence contract test, not a live build.
+        let outcome = SimulatedBuildOutcome {
+            status: "succeeded".into(),
+            exit_code: 0,
+            image_digest: Some(format!("sha256:{}", "a".repeat(64))),
+            build_logs: "test".into(),
+            diagnostics: None,
+            duration_ms: 0,
+        };
+        let first = store
+            .complete_webhook_build(tenant, id, &intent, &outcome, "now", "later")
+            .unwrap();
+        let second = store
+            .complete_webhook_build(tenant, id, &intent, &outcome, "now", "later")
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            store
+                .list_cicd_builds(tenant, Some(target.id))
+                .unwrap()
+                .len(),
+            1
+        );
+        let previews = store.list_cicd_previews(tenant).unwrap();
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].id, id);
+        assert_eq!(
+            store.cleanup_expired_cicd_previews(tenant, "zzz").unwrap(),
+            0
+        );
+    }
 }

@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Folder, FileText, Trash2, Edit3, RefreshCw, ArrowUp, Plus } from 'lucide-react';
 import { api, FileEntry, WebsiteRecord } from '../../api';
@@ -195,9 +196,7 @@ export default function FilesView() {
             onClick={() => selectedSiteId && void loadEntries(selectedSiteId, currentPath)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
           >
-            <RefreshCw className="w-4 h-4" />
-            Refresh
-          </button>
+            <RefreshCw className="w-4 h-4" />{t("Refresh")}</button>
         </div>
       </div>
 
@@ -263,7 +262,7 @@ export default function FilesView() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                  className="rounded brand-button px-3 py-1 text-xs font-medium text-white "
                 >
                   Apply Rename
                 </button>
@@ -271,18 +270,16 @@ export default function FilesView() {
                   type="button"
                   onClick={() => setRenameFrom(null)}
                   className="rounded border border-gray-300 px-2.5 py-1 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-300"
-                >
-                  Cancel
-                </button>
+                >{t("Cancel")}</button>
               </form>
             )}
 
             <table className="w-full text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase text-gray-500 dark:bg-gray-700/50 dark:text-gray-400">
                 <tr>
-                  <th className="px-4 py-2.5">Name</th>
+                  <th className="px-4 py-2.5">{t("Name")}</th>
                   <th className="px-4 py-2.5">Size</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <th className="px-4 py-2.5 text-right">{t("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -395,7 +392,7 @@ export default function FilesView() {
             <button
               type="submit"
               disabled={busy || !editorPath.trim()}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
             >
               Save File
             </button>

@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useState, useEffect } from 'react';
 import {
   api,
@@ -200,7 +201,7 @@ export default function SecurityRulesUI() {
     <div style={{ padding: '20px', fontFamily: 'sans-serif' }}>
       <h1>Security & Firewall Rules</h1>
 
-      {apiError && <div role="alert" className="error-banner text-red-500 mb-4">{apiError} <button onClick={loadRules} className="underline ml-2">Retry</button></div>}
+      {apiError && <div role="alert" className="error-banner text-red-500 mb-4">{apiError} <button onClick={loadRules} className="underline ml-2">{t("Retry")}</button></div>}
 
       <div className="mb-6 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
         <div className="flex items-center justify-between">
@@ -214,7 +215,7 @@ export default function SecurityRulesUI() {
             <button
               type="button"
               onClick={handleEnrollMfa}
-              className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+              className="rounded-lg brand-button px-3 py-1.5 text-sm font-medium text-white "
             >
               Enable MFA
             </button>
@@ -315,7 +316,7 @@ export default function SecurityRulesUI() {
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                 <button type="submit" style={{ flex: 1, padding: '8px' }}>Save Rule</button>
-                <button type="button" onClick={() => { setIsModalOpen(false); setShowSshWarning(false); setError(''); }} style={{ flex: 1, padding: '8px' }}>Cancel</button>
+                <button type="button" onClick={() => { setIsModalOpen(false); setShowSshWarning(false); setError(''); }} style={{ flex: 1, padding: '8px' }}>{t("Cancel")}</button>
               </div>
             </form>
           </div>
@@ -323,15 +324,15 @@ export default function SecurityRulesUI() {
       )}
 
       {isLoading ? (
-        <div>Loading...</div>
+        <div>{t("Loading...")}</div>
       ) : (
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '2px solid #ddd' }}>
-              <th style={{ padding: '10px' }}>Port</th>
+              <th style={{ padding: '10px' }}>{t("Port")}</th>
               <th>Protocol</th>
               <th>Source CIDR</th>
-              <th>Action</th>
+              <th>{t("Action")}</th>
               <th>Priority</th>
             </tr>
           </thead>

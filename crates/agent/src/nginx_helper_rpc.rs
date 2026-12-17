@@ -458,7 +458,8 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
             let spec = site_spec_to_managed(payload.spec);
             operations.delete_site_tls(payload.site_id, &payload.domain, &spec)
         }
-        Operation::SystemInfo(_)
+        Operation::BuildHost(_)
+        | Operation::SystemInfo(_)
         | Operation::SiteValidate(_)
         | Operation::DatabaseApply(_)
         | Operation::DatabaseDelete(_)
