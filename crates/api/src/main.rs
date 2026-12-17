@@ -10,6 +10,7 @@ mod backups;
 mod baremetal;
 mod billing;
 mod billing_backend;
+mod billing_v2;
 mod brokers;
 mod build_runtime;
 mod cellular;
@@ -385,6 +386,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(billing_v2::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
