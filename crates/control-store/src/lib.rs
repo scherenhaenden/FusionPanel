@@ -12,6 +12,7 @@ mod backups;
 mod baremetal;
 pub mod billing;
 mod brokers;
+mod chaos_pentest;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -69,6 +70,10 @@ pub use baremetal::{
 };
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
+};
+pub use chaos_pentest::{
+    ChaosCertificationDrill, FindingSeverity, NewChaosCertificationSpec, NewPentestFindingSpec,
+    PentestFinding, SecuritySignoffReport,
 };
 pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
@@ -1562,6 +1567,37 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 32)?;
         }
 
+        if user_version < 41 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS chaos_certifications (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    drill_name TEXT NOT NULL,
+                    target_cells_json TEXT NOT NULL,
+                    fault_injected TEXT NOT NULL,
+                    rto_seconds INTEGER NOT NULL,
+                    max_allowed_rto_seconds INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    certified_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pentest_findings (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    cve_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    component TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    remediated INTEGER NOT NULL DEFAULT 0,
+                    remediation_note TEXT,
+                    reported_at TEXT NOT NULL,
+                    remediated_at TEXT
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 41)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2673,7 +2709,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 32);
+            assert_eq!(user_version, 41);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2733,7 +2769,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 32);
+        assert_eq!(user_version, 41);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
