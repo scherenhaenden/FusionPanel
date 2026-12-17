@@ -25,6 +25,7 @@ mod cron;
 mod cron_backend;
 mod databases;
 mod databases_backend;
+mod deep_observability;
 mod deployments;
 mod dev_portal;
 mod dns;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(deep_observability::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)

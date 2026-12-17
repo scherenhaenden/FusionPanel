@@ -25,6 +25,7 @@ mod containers_adv_ext;
 mod contracts_ext;
 mod cron;
 mod databases;
+mod deep_observability;
 mod deployments;
 mod dev_portal;
 mod dns;
@@ -135,6 +136,10 @@ pub use contracts_ext::{
     SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
+pub use deep_observability::{
+    ContinuousProfileSample, NewContinuousProfileSpec, NewSloBurnPolicySpec, SloBurnEvaluation,
+    SloBurnPolicy,
+};
 pub use dev_portal::{
     NewPortalMarketplaceItemSpec, NewPushSubscriptionSpec, PortalMarketplaceItem,
     PushNotificationSub, PwaManifestConfig, UpsertPwaManifestSpec,
@@ -2018,6 +2023,40 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 55 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS continuous_profiles (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    service_name TEXT NOT NULL,
+                    trace_id TEXT NOT NULL,
+                    span_id TEXT NOT NULL,
+                    profile_type TEXT NOT NULL,
+                    stack_frames TEXT NOT NULL,
+                    cpu_ns INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_continuous_profiles_tenant_trace
+                    ON continuous_profiles (tenant_id, trace_id);
+                CREATE INDEX IF NOT EXISTS idx_continuous_profiles_tenant_service
+                    ON continuous_profiles (tenant_id, service_name);
+                CREATE TABLE IF NOT EXISTS slo_burn_policies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    service_name TEXT NOT NULL,
+                    objective_pct REAL NOT NULL,
+                    fast_burn_threshold REAL NOT NULL,
+                    slow_burn_threshold REAL NOT NULL,
+                    window_minutes INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, service_name)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 55)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3168,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 55);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3228,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 55);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
