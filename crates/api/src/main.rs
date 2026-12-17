@@ -13,6 +13,7 @@ mod billing_backend;
 mod brokers;
 mod build_runtime;
 mod cellular;
+mod chaos_pentest;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -390,6 +391,7 @@ fn app(state: AppState) -> Router {
         .merge(cellular::routes())
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
+        .merge(chaos_pentest::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
