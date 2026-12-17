@@ -66,6 +66,7 @@ mod postgres_control;
 mod pq_crypto;
 mod security;
 mod siem_forensics;
+mod slsa_l4;
 mod sovereign_edge;
 mod telemetry;
 mod tls;
@@ -294,6 +295,7 @@ pub use security::{
 pub use siem_forensics::{
     ForensicsSnapshot, NewForensicsSnapshotSpec, NewSiemConnectorSpec, SiemConnector, SiemPlatform,
 };
+pub use slsa_l4::{SlsaAttestationL4, SupplyChainGateDecision, VexAdvisory, VexTriageStatus};
 pub use sovereign_edge::{
     EdgeMeshPopState, EdgePartitionResync, NewSovereignEdgePopSpec, SovereignEdgePop,
 };
@@ -2572,6 +2574,37 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 58)?;
         }
 
+        if user_version < 59 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS slsa_l4_attestations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    artifact_digest TEXT NOT NULL,
+                    builder_id TEXT NOT NULL,
+                    source_uri TEXT NOT NULL,
+                    in_toto_predicate_type TEXT NOT NULL,
+                    hermetic INTEGER NOT NULL,
+                    reproducible INTEGER NOT NULL,
+                    two_person_reviewed INTEGER NOT NULL,
+                    slsa_level INTEGER NOT NULL,
+                    attested_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS vex_advisories (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    artifact_digest TEXT NOT NULL,
+                    cve_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    justification TEXT NOT NULL,
+                    triaged_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, artifact_digest, cve_id)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 59)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3683,7 +3716,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 58);
+            assert_eq!(user_version, 59);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3743,7 +3776,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 58);
+        assert_eq!(user_version, 59);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

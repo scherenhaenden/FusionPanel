@@ -75,6 +75,7 @@ mod pq_crypto;
 mod realtime;
 mod resource_api;
 mod siem_forensics;
+mod slsa_l4;
 mod sovereign_edge;
 mod telemetry;
 mod vector_store;
@@ -426,6 +427,7 @@ fn app(state: AppState) -> Router {
         .merge(deep_observability::routes())
         .merge(billing_v2::routes())
         .merge(mesh_50k::routes())
+        .merge(slsa_l4::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
