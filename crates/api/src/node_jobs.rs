@@ -1681,6 +1681,7 @@ mod postgres_node_tests {
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
         };
         let session_a = session(&state, a).await;
         let session_b = session(&state, b).await;
