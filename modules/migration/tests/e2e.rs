@@ -21,5 +21,5 @@ fn e2e_migration_plan_generation_blocked() {
     let plan = migration::planner::Planner::create_plan(&inventory, true);
 
     // E2E asserts on plan length or specific properties of the real database
-    assert!(plan.actions.len() > 0);
+    assert!(!plan.actions.is_empty());
 }

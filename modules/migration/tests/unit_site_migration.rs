@@ -45,15 +45,24 @@ fn test_invalid_domain_rejection() {
 
     // No dot
     let planner2 = SiteMigrationPlanner::new("examplecom".to_string(), 1000, 1500, true);
-    assert!(matches!(planner2.plan(), Err(MigrationError::InvalidDomain)));
+    assert!(matches!(
+        planner2.plan(),
+        Err(MigrationError::InvalidDomain)
+    ));
 
     // Starts with hyphen
     let planner3 = SiteMigrationPlanner::new("-example.com".to_string(), 1000, 1500, true);
-    assert!(matches!(planner3.plan(), Err(MigrationError::InvalidDomain)));
+    assert!(matches!(
+        planner3.plan(),
+        Err(MigrationError::InvalidDomain)
+    ));
 
     // Invalid chars
     let planner4 = SiteMigrationPlanner::new("ex@mple.com".to_string(), 1000, 1500, true);
-    assert!(matches!(planner4.plan(), Err(MigrationError::InvalidDomain)));
+    assert!(matches!(
+        planner4.plan(),
+        Err(MigrationError::InvalidDomain)
+    ));
 }
 
 #[test]

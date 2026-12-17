@@ -54,10 +54,8 @@ impl Planner {
                         site_collisions.insert(&item.name);
                     }
                 }
-                InventoryItemType::Database => {
-                    if !db_names.insert(&item.name) {
-                        db_collisions.insert(&item.name);
-                    }
+                InventoryItemType::Database if !db_names.insert(&item.name) => {
+                    db_collisions.insert(&item.name);
                 }
                 _ => {}
             }
@@ -227,7 +225,7 @@ mod tests {
         ));
 
         let plan = Planner::create_plan(&inventory, true);
-        assert_eq!(plan.is_dry_run, true);
+        assert!(plan.is_dry_run);
         assert_eq!(plan.actions.len(), 4);
 
         assert_eq!(plan.actions[0].action, PlanActionType::Create); // example.com
@@ -247,7 +245,7 @@ mod tests {
         ));
 
         let plan = Planner::create_plan(&inventory, false);
-        assert_eq!(plan.is_dry_run, false);
+        assert!(!plan.is_dry_run);
         assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.actions[0].action, PlanActionType::Unsupported);
         assert_eq!(
@@ -270,7 +268,7 @@ mod tests {
         ));
 
         let plan = Planner::create_plan(&inventory, false);
-        assert_eq!(plan.is_dry_run, false);
+        assert!(!plan.is_dry_run);
         assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.actions[0].action, PlanActionType::Create);
     }
@@ -300,7 +298,7 @@ mod tests {
     fn test_review_plan_empty_inventory_decommission_not_allowed() {
         let inventory = MigrationInventory::new("CloudPanel".to_string(), "2.4.0".to_string());
         let plan = Planner::create_review_plan(&inventory, false, Some(&get_full_evidence()));
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -313,7 +311,7 @@ mod tests {
             Some("8.1".to_string()),
         ));
         let plan = Planner::create_review_plan(&inventory, true, Some(&get_full_evidence()));
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -326,7 +324,7 @@ mod tests {
             Some("5.6".to_string()),
         )); // PHP 5.6 is unsupported
         let plan = Planner::create_review_plan(&inventory, true, Some(&get_full_evidence()));
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -339,7 +337,7 @@ mod tests {
             None,
         ));
         let plan = Planner::create_review_plan(&inventory, true, Some(&get_full_evidence()));
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -352,7 +350,7 @@ mod tests {
             None,
         ));
         let plan = Planner::create_review_plan(&inventory, true, Some(&get_full_evidence()));
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -365,7 +363,7 @@ mod tests {
             Some("8.1".to_string()),
         ));
         let plan = Planner::create_review_plan(&inventory, false, None);
-        assert_eq!(plan.decommission_allowed, false);
+        assert!(!plan.decommission_allowed);
     }
 
     #[test]
@@ -407,7 +405,7 @@ mod tests {
 
         for ev in evs {
             let plan = Planner::create_review_plan(&inventory, false, Some(&ev));
-            assert_eq!(plan.decommission_allowed, false);
+            assert!(!plan.decommission_allowed);
         }
     }
 

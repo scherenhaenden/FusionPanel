@@ -20,14 +20,17 @@ fn test_parse_valid_configuration() {
     assert_eq!(sites.len(), 2);
 
     assert_eq!(sites[0].domain, "example.com");
-    assert_eq!(sites[0].aliases, vec!["www.example.com", "mail.example.com"]);
-    assert_eq!(sites[0].ssl_enabled, true);
+    assert_eq!(
+        sites[0].aliases,
+        vec!["www.example.com", "mail.example.com"]
+    );
+    assert!(sites[0].ssl_enabled);
     assert_eq!(sites[0].php_version, Some("8.1".to_string()));
     assert_eq!(sites[0].web_backend, "fpm-8.1");
 
     assert_eq!(sites[1].domain, "test.org");
     assert!(sites[1].aliases.is_empty());
-    assert_eq!(sites[1].ssl_enabled, false);
+    assert!(!sites[1].ssl_enabled);
     assert_eq!(sites[1].php_version, None);
     assert_eq!(sites[1].web_backend, "fpm-7.4");
 }
@@ -36,7 +39,7 @@ fn test_parse_valid_configuration() {
 fn test_parse_corrupted_or_empty_configuration() {
     let mut file = NamedTempFile::new().unwrap();
     writeln!(file, "# This is a comment").unwrap();
-    writeln!(file, "").unwrap();
+    writeln!(file).unwrap();
     writeln!(file, "INVALID_FORMAT").unwrap();
     writeln!(file, "DOMAIN='nodocroot.com'").unwrap();
 
@@ -44,7 +47,7 @@ fn test_parse_corrupted_or_empty_configuration() {
     assert_eq!(sites.len(), 1);
     assert_eq!(sites[0].domain, "nodocroot.com");
     assert!(sites[0].aliases.is_empty());
-    assert_eq!(sites[0].ssl_enabled, false);
+    assert!(!sites[0].ssl_enabled);
     assert_eq!(sites[0].php_version, None);
 }
 
@@ -62,7 +65,7 @@ fn test_sanitize_malicious_domain() {
     // example.com/../malicious is rejected by `/` or `..`
     // example.com\0null is rejected by `\0` control char or literal null
     // test\nnewline is rejected by control char
-    
+
     // Only normal.com should be valid
     assert_eq!(sites.len(), 1);
     assert_eq!(sites[0].domain, "normal.com");

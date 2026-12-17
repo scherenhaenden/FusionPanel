@@ -59,6 +59,6 @@ fn integration_dry_run_plan_generation() {
     let inventory = CloudPanelDiscovery::discover(&db_path).unwrap();
     let plan = migration::planner::Planner::create_plan(&inventory, true);
 
-    assert_eq!(plan.is_dry_run, true);
+    assert!(plan.is_dry_run);
     assert_eq!(plan.actions.len(), 3);
 }

@@ -36,7 +36,7 @@ fn test_migration_discovery_and_planning_e2e() {
 
     // 2. MIG-08: Migration dry-run planning and pre-flight validation
     let plan = Planner::create_plan(&inventory, true);
-    assert_eq!(plan.is_dry_run, true);
+    assert!(plan.is_dry_run);
     assert!(!plan.actions.is_empty());
 
     // 3. MIG-10: Whole-server rollback drill (Simulate failure during handoff)
@@ -48,7 +48,7 @@ fn test_migration_discovery_and_planning_e2e() {
     };
 
     let review_plan = Planner::create_review_plan(&inventory, false, Some(&review_evidence));
-    assert_eq!(review_plan.decommission_allowed, false);
+    assert!(!review_plan.decommission_allowed);
 
     // 4. MIG-12: Downtime control (Ensure decommission fails for empty inventory)
     let empty_inventory = MigrationInventory::new("CloudPanel".to_string(), "2.4.0".to_string());
@@ -62,5 +62,5 @@ fn test_migration_discovery_and_planning_e2e() {
             handoff_completed: true,
         }),
     );
-    assert_eq!(empty_review_plan.decommission_allowed, false); // Fails due to empty inventory
+    assert!(!empty_review_plan.decommission_allowed); // Fails due to empty inventory
 }

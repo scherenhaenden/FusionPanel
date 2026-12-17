@@ -57,9 +57,7 @@ impl SiteMigrationPlanner {
         ])
     }
 
-    pub fn generate_rollback_sequence(
-        completed_phases: &[MigrationPhase],
-    ) -> Vec<MigrationPhase> {
+    pub fn generate_rollback_sequence(completed_phases: &[MigrationPhase]) -> Vec<MigrationPhase> {
         completed_phases.iter().cloned().rev().collect()
     }
 
