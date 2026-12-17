@@ -611,6 +611,7 @@ mod tests {
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
         };
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());

@@ -17,7 +17,9 @@ fn state() -> AppState {
         admin_token: Arc::new(TOKEN.into()),
         identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
         control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
-        jobs_store: Arc::new(Mutex::new(JobStore::in_memory().unwrap())),
+        jobs_store: Arc::new(Mutex::new(
+            crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+        )),
         metrics_store: crate::metrics::shared_store(),
         alerts_store: crate::alerts::test_store(),
         frontend_dir: None,
