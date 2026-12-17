@@ -123,7 +123,6 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
-        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
         .route("/v1/jobs/claim", post(claim_job))
         .route("/v1/jobs/{id}", get(get_job))
