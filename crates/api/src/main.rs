@@ -2,6 +2,7 @@
 
 mod admin;
 mod admin_ext;
+mod agent_sandbox;
 mod aiops;
 mod airgap_sync;
 mod alerts;
@@ -408,6 +409,7 @@ fn app(state: AppState) -> Router {
         .merge(confidential_tee::routes())
         .merge(ebpf_guard::routes())
         .merge(vector_store::routes())
+        .merge(agent_sandbox::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
