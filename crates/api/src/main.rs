@@ -24,6 +24,7 @@ mod databases;
 mod databases_backend;
 mod deployments;
 mod dns;
+mod edge_functions;
 mod files;
 mod ga_ext;
 mod geo_dns;
@@ -368,6 +369,7 @@ fn app(state: AppState) -> Router {
         .merge(baremetal::routes())
         .merge(ha_db_clusters::routes())
         .merge(brokers::routes())
+        .merge(edge_functions::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
