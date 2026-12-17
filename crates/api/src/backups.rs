@@ -861,11 +861,11 @@ fn next_schedule_time(expr: &str, timezone: &str, after: DateTime<Utc>) -> Optio
     let mut candidate = after.with_second(0)?.with_nanosecond(0)? + chrono::Duration::minutes(1);
     for _ in 0..=1440 {
         let matches_minute = if minute.2 {
-            candidate.minute() % minute.1 == 0
+            candidate.minute().is_multiple_of(minute.1)
         } else {
             candidate.minute() == minute.0
         };
-        if matches_minute && hour.map_or(true, |h| h == candidate.hour()) {
+        if matches_minute && hour.is_none_or(|h| h == candidate.hour()) {
             return Some(candidate);
         }
         candidate += chrono::Duration::minutes(1);
