@@ -18,6 +18,7 @@ mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
 mod compliance_ext;
+mod confidential_tee;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(confidential_tee::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
