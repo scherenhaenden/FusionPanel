@@ -30,6 +30,7 @@ mod cron;
 mod cron_backend;
 mod databases;
 mod databases_backend;
+mod deep_observability;
 mod deployments;
 mod dev_portal;
 mod distributed_gpu;
@@ -418,6 +419,7 @@ fn app(state: AppState) -> Router {
         .merge(carbon_aware::routes())
         .merge(iac_parity::routes())
         .merge(policy_engine::routes())
+        .merge(deep_observability::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
