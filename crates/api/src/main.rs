@@ -43,6 +43,7 @@ mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
 mod limits_ext;
+mod livepatch;
 mod mail;
 mod mesh_tls;
 mod metrics;
@@ -386,6 +387,7 @@ fn app(state: AppState) -> Router {
         .merge(dev_portal::routes())
         .merge(federation::routes())
         .merge(cellular::routes())
+        .merge(livepatch::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)

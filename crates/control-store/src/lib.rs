@@ -37,6 +37,7 @@ mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
+mod livepatch;
 mod mail;
 mod migrations;
 mod mobility_ext;
@@ -175,6 +176,9 @@ pub use limits_ext::{
     EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
     TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
     SUPPORTED_QUOTA_DRIVERS,
+};
+pub use livepatch::{
+    KernelLivepatchRecord, NewKernelLivepatchSpec, NodeDrainOperation, StartNodeDrainSpec,
 };
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
@@ -1859,6 +1863,42 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 38)?;
         }
 
+        if user_version < 39 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS kernel_livepatches (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_name TEXT NOT NULL,
+                    kernel_version TEXT NOT NULL,
+                    patch_id TEXT NOT NULL,
+                    cve_ids_json TEXT NOT NULL,
+                    reboot_required INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_kernel_livepatches_tenant_node
+                    ON kernel_livepatches (tenant_id, node_name, applied_at);
+                CREATE TABLE IF NOT EXISTS node_drain_operations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_name TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    workloads_evacuated INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    health_gate_passed INTEGER,
+                    undrained INTEGER NOT NULL DEFAULT 0,
+                    health_check_summary TEXT,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_node_drain_operations_tenant_node
+                    ON node_drain_operations (tenant_id, node_name, started_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 39)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2970,7 +3010,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 38);
+            assert_eq!(user_version, 39);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3030,7 +3070,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 38);
+        assert_eq!(user_version, 39);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
