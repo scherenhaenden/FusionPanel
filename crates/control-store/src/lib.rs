@@ -14,6 +14,7 @@ mod backup_destinations;
 mod backups;
 mod baremetal;
 pub mod billing;
+mod billing_v2;
 mod brokers;
 mod capacity_market;
 mod carbon_aware;
@@ -98,6 +99,10 @@ pub use backups::{
 };
 pub use baremetal::{
     BareMetalEnrollRecord, ImmutableOsProfile, NewImmutableOsProfileSpec, OsProvisionFormat,
+};
+pub use billing_v2::{
+    compute_tiered_discount_pct, BillingCommitment, NewBillingCommitmentSpec, NewUsageRatingSpec,
+    UsageMetricKind, UsageRatingInvoice,
 };
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
@@ -2491,6 +2496,43 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 56)?;
         }
 
+        if user_version < 57 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS billing_commitments_v2 (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    plan_name TEXT NOT NULL,
+                    committed_cents INTEGER NOT NULL,
+                    remaining_cents INTEGER NOT NULL,
+                    tier_discount_pct INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_billing_commitments_v2_tenant
+                    ON billing_commitments_v2(tenant_id, created_at);
+                CREATE TABLE IF NOT EXISTS billing_usage_invoices_v2 (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    commitment_id TEXT,
+                    metric_kind TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    unit_price_cents INTEGER NOT NULL,
+                    gross_cents INTEGER NOT NULL,
+                    applied_discount_pct INTEGER NOT NULL,
+                    discount_cents INTEGER NOT NULL,
+                    net_cents INTEGER NOT NULL,
+                    commitment_drawn_cents INTEGER NOT NULL,
+                    payable_cents INTEGER NOT NULL,
+                    rated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_billing_usage_invoices_v2_tenant
+                    ON billing_usage_invoices_v2(tenant_id, rated_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 57)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3602,7 +3644,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 56);
+            assert_eq!(user_version, 57);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3662,7 +3704,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 56);
+        assert_eq!(user_version, 57);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

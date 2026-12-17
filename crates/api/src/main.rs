@@ -12,6 +12,7 @@ mod backups;
 mod baremetal;
 mod billing;
 mod billing_backend;
+mod billing_v2;
 mod brokers;
 mod build_runtime;
 mod capacity_market;
@@ -422,6 +423,7 @@ fn app(state: AppState) -> Router {
         .merge(iac_parity::routes())
         .merge(policy_engine::routes())
         .merge(deep_observability::routes())
+        .merge(billing_v2::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
