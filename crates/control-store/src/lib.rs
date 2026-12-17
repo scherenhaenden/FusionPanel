@@ -30,6 +30,7 @@ mod databases;
 mod deployments;
 mod dev_portal;
 mod dns;
+mod ebpf_guard;
 mod edge_functions;
 mod federation;
 mod finops;
@@ -145,6 +146,10 @@ pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservat
 pub use dev_portal::{
     NewPortalMarketplaceItemSpec, NewPushSubscriptionSpec, PortalMarketplaceItem,
     PushNotificationSub, PwaManifestConfig, UpsertPwaManifestSpec,
+};
+pub use ebpf_guard::{
+    EbpfBlockedEvent, EbpfPolicyMode, EbpfRuntimePolicy, EbpfSyscallEventSpec,
+    NewEbpfRuntimePolicySpec,
 };
 pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
@@ -2118,6 +2123,39 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 45)?;
         }
 
+        if user_version < 46 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS ebpf_runtime_policies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_id TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    blocked_syscalls_json TEXT NOT NULL,
+                    allowed_spiffe_ids_json TEXT NOT NULL,
+                    l7_allowed_methods_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, workload_id)
+                );
+                CREATE TABLE IF NOT EXISTS ebpf_blocked_events (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    policy_id TEXT NOT NULL,
+                    workload_id TEXT NOT NULL,
+                    syscall_name TEXT NOT NULL,
+                    peer_spiffe_id TEXT,
+                    l7_method TEXT,
+                    mode TEXT NOT NULL,
+                    blocked INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 46)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3229,7 +3267,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 45);
+            assert_eq!(user_version, 46);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3289,7 +3327,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 45);
+        assert_eq!(user_version, 46);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

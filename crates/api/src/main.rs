@@ -30,6 +30,7 @@ mod databases_backend;
 mod deployments;
 mod dev_portal;
 mod dns;
+mod ebpf_guard;
 mod edge_functions;
 mod federation;
 mod files;
@@ -400,6 +401,7 @@ fn app(state: AppState) -> Router {
         .merge(chaos_pentest::routes())
         .merge(pq_crypto::routes())
         .merge(confidential_tee::routes())
+        .merge(ebpf_guard::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
