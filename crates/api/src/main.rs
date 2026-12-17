@@ -2,6 +2,7 @@
 
 mod admin;
 mod admin_ext;
+mod agent_sandbox;
 mod aiops;
 mod alerts;
 mod audit_mfa;
@@ -385,6 +386,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(agent_sandbox::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())

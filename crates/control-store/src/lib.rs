@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod admin_ext;
+mod agent_sandbox;
 mod aiops;
 mod backup_destinations;
 mod backups;
@@ -64,6 +65,9 @@ pub use admin_ext::{
     MonthlyClientReportRecord, NewResellerSpec, OsUpdateJobRecord, OsUpdatePackageRecord,
     ResellerRecord, SshCommandAuditRecord, SystemdActionAuditRecord, SystemdServiceRecord,
     UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
+};
+pub use agent_sandbox::{
+    AgentSandboxPolicy, McpToolCallSpec, McpToolExecution, NewAgentSandboxSpec, SandboxIsolation,
 };
 pub use aiops::{
     AiopsAnomalyRecord, CapacityForecast, NewAiopsAnomalySpec, NewCapacityForecastSpec,
@@ -2018,6 +2022,38 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 50 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS agent_sandboxes (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    isolation TEXT NOT NULL,
+                    allowed_egress_hosts_json TEXT NOT NULL,
+                    token_budget_limit INTEGER NOT NULL,
+                    tokens_used INTEGER NOT NULL DEFAULT 0,
+                    require_human_approval INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS mcp_tool_executions (
+                    id TEXT PRIMARY KEY,
+                    sandbox_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    target_host TEXT NOT NULL,
+                    estimated_tokens INTEGER NOT NULL,
+                    human_approved INTEGER NOT NULL,
+                    allowed INTEGER NOT NULL,
+                    denial_reason TEXT,
+                    executed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 50)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3165,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 50);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3225,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 50);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
