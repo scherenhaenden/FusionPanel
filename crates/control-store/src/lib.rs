@@ -50,6 +50,7 @@ mod otel_ext;
 mod php_ext;
 mod plugin_outbox;
 mod postgres_control;
+mod pq_crypto;
 mod security;
 mod siem_forensics;
 mod telemetry;
@@ -232,6 +233,7 @@ pub use postgres_control::{
     ControlResourceBackend, LeaderHealth, LeaderLease, PgControlError, PostgresControlStore,
     ReplicationProgress, SqliteReplication,
 };
+pub use pq_crypto::{PqKemAlgorithm, PqSpiffeCertRotation, PqTlsPolicy};
 pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
     OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
@@ -2018,6 +2020,32 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 43 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS pq_tls_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    kem_algorithm TEXT NOT NULL,
+                    require_hybrid_pq INTEGER NOT NULL,
+                    allow_classical_fallback INTEGER NOT NULL,
+                    min_tls_version TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pq_spiffe_rotations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    spiffe_id TEXT NOT NULL,
+                    kem_algorithm TEXT NOT NULL,
+                    previous_serial TEXT NOT NULL,
+                    new_serial TEXT NOT NULL,
+                    hybrid_enforced INTEGER NOT NULL,
+                    rotated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 43)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3157,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 43);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3217,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 43);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
