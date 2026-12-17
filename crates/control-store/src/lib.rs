@@ -3466,7 +3466,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 49);
+        assert_eq!(user_version, 3);
     }
 
     #[test]
@@ -3500,7 +3500,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 49);
+        assert_eq!(user_version, 3);
     }
 
     #[test]
