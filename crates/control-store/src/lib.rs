@@ -29,6 +29,7 @@ mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
+mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
@@ -134,6 +135,10 @@ pub use geo_dns::{
     NewGeoDnsPolicySpec, PopHealthProbe,
 };
 pub use gitops::{GitOpsApp, GitOpsReconcileRun, NewGitOpsAppSpec};
+pub use gpu_inference::{
+    GpuPartitionMode, GpuSlice, InferenceEndpoint, InferenceEngine, InferenceTokenUsage,
+    NewGpuSliceSpec, NewInferenceEndpointSpec,
+};
 pub use ha_db_clusters::{
     HaDbCluster, HaDbEngine, HaDbPitrRestore, HaDbReplica, HaDbReplicationMode, NewHaDbClusterSpec,
 };
@@ -1565,6 +1570,52 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 32)?;
+        }
+
+        if user_version < 33 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS gpu_slices (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    gpu_model TEXT NOT NULL,
+                    partition_mode TEXT NOT NULL,
+                    mig_profile TEXT,
+                    vram_gb INTEGER NOT NULL,
+                    compute_units INTEGER NOT NULL,
+                    allocated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS inference_endpoints (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    slice_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    openai_compat_path TEXT NOT NULL,
+                    max_context_tokens INTEGER NOT NULL,
+                    prompt_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS inference_token_usage (
+                    id TEXT PRIMARY KEY,
+                    endpoint_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    prompt_tokens INTEGER NOT NULL,
+                    completion_tokens INTEGER NOT NULL,
+                    total_tokens INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 33)?;
         }
 
         if user_version < 34 {
