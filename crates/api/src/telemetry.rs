@@ -803,13 +803,13 @@ async fn public_status_page(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::{app, AppState};
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use http_body_util::BodyExt;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use serde_json::Value;

@@ -743,7 +743,9 @@ mod tests {
             control_store: Arc::new(Mutex::new(
                 fusionpanel_control_store::ControlStore::new_in_memory().unwrap(),
             )),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
             frontend_dir: None,

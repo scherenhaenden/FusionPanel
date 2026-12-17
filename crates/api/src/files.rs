@@ -319,13 +319,13 @@ fn not_found() -> ErrorResponse {
 #[cfg(test)]
 mod tests {
     use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::AppState;
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::{ControlStore, WebsiteSpec};
-    use fusionpanel_jobs::JobStore;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use std::sync::Arc;
     use tokio::sync::Mutex;

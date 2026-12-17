@@ -1,0 +1,58 @@
+name: Sprint 46 real mTLS reconnect
+
+on:
+  pull_request:
+    branches: [sprint-46]
+    paths:
+      - 'crates/agent/src/mesh.rs'
+      - 'crates/agent/src/worker.rs'
+      - 'crates/agent/src/worker/mesh_live_tests.rs'
+      - 'crates/api/src/mesh_tls.rs'
+      - 'crates/api/src/mesh_tls/**'
+      - 'tests/qualification/s46-mtls-reconnect.py'
+      - '.github/workflows/s46-mtls-reconnect.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s46-mtls-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  reconnect:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s46-mtls-reconnect')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s46-mtls-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          command -v openssl
+          df -h / /tmp "$RUNNER_TEMP"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          test "$available" -ge 10485760
+      - name: Exercise actual TLS server and agent across API crash
+        run: |
+          set -euo pipefail
+          timeout 34m python3 -B tests/qualification/s46-mtls-reconnect.py
+      - name: Remove task-owned build output
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s46-mtls-cargo-${GITHUB_RUN_ID}" ]]; then rm -rf -- "$CARGO_TARGET_DIR"; fi
+          df -h "$RUNNER_TEMP"
