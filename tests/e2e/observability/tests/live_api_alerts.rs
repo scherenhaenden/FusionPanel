@@ -1039,7 +1039,11 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
         .args(["--json", "bootstrap", "operator", "--database-url"])
         .arg(&database)
         .args(["--username", "status-admin", "--password"])
-        .arg(format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
+        .arg(format!(
+            "{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        ))
         .output()
         .expect("bootstrap disposable tenant");
     assert!(bootstrap.status.success(), "tenant bootstrap failed");
@@ -1052,14 +1056,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    let mut api = spawn_api(
-        &binary,
-        &database,
-        &admin,
-        &key,
-        port,
-        temp.path(),
-    );
+    let mut api = spawn_api(&binary, &database, &admin, &key, port, temp.path());
     assert!(wait_for_health(&mut api, &client, &api_url).await);
     std::fs::write(temp.path().join("index.html"), "fixture").unwrap();
     let target_port = reserve_loopback_port();
@@ -1109,7 +1106,7 @@ async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
         client
             .post(format!("{api_url}/v1/telemetry/checks/{check}/run"))
             .bearer_auth(&admin)
-        .header("x-fusionpanel-tenant-id", tenant_id)
+            .header("x-fusionpanel-tenant-id", tenant_id)
             .send()
             .await
             .unwrap()
