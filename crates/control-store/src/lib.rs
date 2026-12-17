@@ -38,6 +38,7 @@ mod gitops;
 mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
+mod iac_parity;
 mod limits_ext;
 mod livepatch;
 mod mail;
@@ -178,6 +179,7 @@ pub use ha_mig_ext::{
     HaFailoverEventRecord, HaPeerRecord, ImportedDnsRecord, ImportedDomainSpec,
     MigrationMailDnsMapping, MigrationManifestRecord, ParsedPanelManifest, RedactedTransportConfig,
 };
+pub use iac_parity::{IacDriftCheck, IacEngine, IacResourceState, NewIacResourceSpec};
 pub use limits_ext::{
     compute_bandwidth_state, compute_quota_state, is_valid_apparmor_profile,
     is_valid_safe_abs_path, is_valid_systemd_slice, is_valid_unix_identifier,
@@ -2018,6 +2020,32 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 53 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS iac_resources_v3 (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_name TEXT NOT NULL,
+                    api_version TEXT NOT NULL,
+                    desired_spec_hash TEXT NOT NULL,
+                    live_spec_hash TEXT NOT NULL,
+                    auto_reconcile INTEGER NOT NULL,
+                    parity_v3_covered INTEGER NOT NULL,
+                    drifted INTEGER NOT NULL,
+                    generation INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_iac_resources_v3_tenant
+                    ON iac_resources_v3 (tenant_id, engine, resource_kind, resource_name);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 53)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3157,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 53);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3217,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 53);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
