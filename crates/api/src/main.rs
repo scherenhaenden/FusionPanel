@@ -62,6 +62,7 @@ mod realtime;
 mod resource_api;
 mod siem_forensics;
 mod telemetry;
+mod vector_store;
 mod webhook_runtime;
 mod websites;
 mod websites_backend;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(vector_store::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
