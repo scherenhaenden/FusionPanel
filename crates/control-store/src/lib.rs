@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod admin_ext;
 mod backup_destinations;
 mod backups;
+mod baremetal;
 pub mod billing;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -57,6 +58,9 @@ pub use backups::{
     BackupOperation, BackupOperationReservation, BackupOverlapPolicy, BackupRecord,
     BackupScheduleRecord, BackupScheduleRunRecord, BackupScheduleRunStatus, BackupState,
     NewBackupScheduleSpec, TriggerScheduleSlotResult,
+};
+pub use baremetal::{
+    BareMetalEnrollRecord, ImmutableOsProfile, NewImmutableOsProfileSpec, OsProvisionFormat,
 };
 pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
@@ -1301,6 +1305,43 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 26)?;
         }
 
+        if user_version < 27 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS immutable_os_profiles (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    image_uri TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    provision_format TEXT NOT NULL,
+                    active_slot TEXT NOT NULL,
+                    rollback_slot TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_immutable_os_profiles_tenant
+                ON immutable_os_profiles (tenant_id, name);
+                CREATE TABLE IF NOT EXISTS baremetal_enrollments (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    hostname TEXT NOT NULL,
+                    mac_address TEXT NOT NULL,
+                    rendered_userdata TEXT NOT NULL,
+                    enrolled INTEGER NOT NULL DEFAULT 0,
+                    enrolled_node_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_baremetal_enrollments_tenant
+                ON baremetal_enrollments (tenant_id, created_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 27)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2412,7 +2453,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 26);
+            assert_eq!(user_version, 27);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2472,7 +2513,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 26);
+        assert_eq!(user_version, 27);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

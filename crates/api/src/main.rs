@@ -6,6 +6,7 @@ mod alerts;
 mod audit_mfa;
 mod backup_ext;
 mod backups;
+mod baremetal;
 mod billing;
 mod billing_backend;
 mod build_runtime;
@@ -362,6 +363,7 @@ fn app(state: AppState) -> Router {
         .merge(zero_trust::routes())
         .merge(object_storage::routes())
         .merge(compliance_auto::routes())
+        .merge(baremetal::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
