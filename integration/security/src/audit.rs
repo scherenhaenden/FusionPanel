@@ -25,6 +25,16 @@ impl Default for AuditLog {
     }
 }
 
+pub fn redact_secret_material(input: &str, secrets: &[&str]) -> String {
+    let mut out = input.to_string();
+    for secret in secrets {
+        if !secret.is_empty() {
+            out = out.replace(secret, "[REDACTED]");
+        }
+    }
+    out
+}
+
 impl AuditLog {
     pub fn new() -> Self {
         Self {
@@ -35,6 +45,12 @@ impl AuditLog {
     pub async fn log(&self, record: AuditRecord) {
         let mut records = self.records.write().await;
         records.push(record);
+    }
+
+    pub async fn log_redacted(&self, mut record: AuditRecord, secrets: &[&str]) {
+        record.action = redact_secret_material(&record.action, secrets);
+        record.resource = record.resource.map(|r| redact_secret_material(&r, secrets));
+        self.log(record).await;
     }
 
     pub async fn get_records(&self) -> Vec<AuditRecord> {

@@ -54,15 +54,19 @@ impl WebAuthnStore {
     pub fn generate_challenge(&mut self) -> Result<Vec<u8>, WebAuthnError> {
         let mut buf = [0u8; 32];
         let mut f = File::open("/dev/urandom").map_err(|_| WebAuthnError::RngError)?;
-        f.read_exact(&mut buf).map_err(|_| WebAuthnError::RngError)?;
+        f.read_exact(&mut buf)
+            .map_err(|_| WebAuthnError::RngError)?;
 
         let challenge = buf.to_vec();
         let expires_at = SystemTime::now() + Duration::from_secs(60);
 
-        self.challenges.insert(challenge.clone(), Challenge {
-            data: challenge.clone(),
-            expires_at,
-        });
+        self.challenges.insert(
+            challenge.clone(),
+            Challenge {
+                data: challenge.clone(),
+                expires_at,
+            },
+        );
 
         Ok(challenge)
     }
@@ -71,7 +75,11 @@ impl WebAuthnStore {
         self.verify_challenge_at(challenge_data, SystemTime::now())
     }
 
-    pub fn verify_challenge_at(&mut self, challenge_data: &[u8], now: SystemTime) -> Result<(), WebAuthnError> {
+    pub fn verify_challenge_at(
+        &mut self,
+        challenge_data: &[u8],
+        now: SystemTime,
+    ) -> Result<(), WebAuthnError> {
         if let Some(challenge) = self.challenges.remove(challenge_data) {
             if challenge.expires_at >= now {
                 Ok(())
@@ -83,24 +91,38 @@ impl WebAuthnStore {
         }
     }
 
-    pub fn register_credential(&mut self, id: Vec<u8>, public_key: Vec<u8>, initial_counter: u32) -> Result<(), WebAuthnError> {
+    pub fn register_credential(
+        &mut self,
+        id: Vec<u8>,
+        public_key: Vec<u8>,
+        initial_counter: u32,
+    ) -> Result<(), WebAuthnError> {
         if self.credentials.contains_key(&id) {
             return Err(WebAuthnError::CredentialAlreadyRegistered);
         }
 
-        self.credentials.insert(id.clone(), Credential {
-            id,
-            public_key,
-            signature_counter: initial_counter,
-        });
+        self.credentials.insert(
+            id.clone(),
+            Credential {
+                id,
+                public_key,
+                signature_counter: initial_counter,
+            },
+        );
 
         Ok(())
     }
 
-    pub fn update_signature_counter(&mut self, id: &[u8], new_counter: u32) -> Result<(), WebAuthnError> {
+    pub fn update_signature_counter(
+        &mut self,
+        id: &[u8],
+        new_counter: u32,
+    ) -> Result<(), WebAuthnError> {
         if let Some(cred) = self.credentials.get_mut(id) {
             // Strictly increasing counter, or zero if authenticator doesn't support counters (always 0)
-            if new_counter > cred.signature_counter || (cred.signature_counter == 0 && new_counter == 0) {
+            if new_counter > cred.signature_counter
+                || (cred.signature_counter == 0 && new_counter == 0)
+            {
                 cred.signature_counter = new_counter;
                 Ok(())
             } else {

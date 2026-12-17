@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
-use security::{WebAuthnStore, WebAuthnError};
+use security::{WebAuthnError, WebAuthnStore};
 use std::time::{Duration, SystemTime};
 
 #[test]
 fn test_generate_and_verify_challenge() {
     let mut store = WebAuthnStore::new();
-    let challenge = store.generate_challenge().expect("Failed to generate challenge");
+    let challenge = store
+        .generate_challenge()
+        .expect("Failed to generate challenge");
 
     assert_eq!(challenge.len(), 32);
 
@@ -22,7 +24,9 @@ fn test_generate_and_verify_challenge() {
 #[test]
 fn test_verify_expired_challenge() {
     let mut store = WebAuthnStore::new();
-    let challenge = store.generate_challenge().expect("Failed to generate challenge");
+    let challenge = store
+        .generate_challenge()
+        .expect("Failed to generate challenge");
 
     // Fast-forward time
     let future_time = SystemTime::now() + Duration::from_secs(61);
@@ -35,7 +39,9 @@ fn test_verify_expired_challenge() {
 #[test]
 fn test_cleanup_expired_challenges() {
     let mut store = WebAuthnStore::new();
-    let challenge = store.generate_challenge().expect("Failed to generate challenge");
+    let challenge = store
+        .generate_challenge()
+        .expect("Failed to generate challenge");
 
     // Immediately it should be there, but we want to simulate expiration.
     // We can't directly mutate the internal challenge time without mocking or time travel,
@@ -71,20 +77,31 @@ fn test_update_signature_counter() {
     let id = vec![1, 2, 3];
     let public_key = vec![4, 5, 6];
 
-    store.register_credential(id.clone(), public_key.clone(), 10).unwrap();
+    store
+        .register_credential(id.clone(), public_key.clone(), 10)
+        .unwrap();
 
     // Increasing counter succeeds
     assert_eq!(store.update_signature_counter(&id, 11), Ok(()));
     assert_eq!(store.get_credential(&id).unwrap().signature_counter, 11);
 
     // Same counter fails
-    assert_eq!(store.update_signature_counter(&id, 11), Err(WebAuthnError::ReplayDetected));
+    assert_eq!(
+        store.update_signature_counter(&id, 11),
+        Err(WebAuthnError::ReplayDetected)
+    );
 
     // Lower counter fails
-    assert_eq!(store.update_signature_counter(&id, 5), Err(WebAuthnError::ReplayDetected));
+    assert_eq!(
+        store.update_signature_counter(&id, 5),
+        Err(WebAuthnError::ReplayDetected)
+    );
 
     // Unknown credential
-    assert_eq!(store.update_signature_counter(&vec![9, 9, 9], 15), Err(WebAuthnError::CredentialNotFound));
+    assert_eq!(
+        store.update_signature_counter(&[9, 9, 9], 15),
+        Err(WebAuthnError::CredentialNotFound)
+    );
 }
 
 #[test]
@@ -94,7 +111,9 @@ fn test_zero_counter_authenticator() {
     let public_key = vec![10, 11, 12];
 
     // Register with 0 initial counter
-    store.register_credential(id.clone(), public_key.clone(), 0).unwrap();
+    store
+        .register_credential(id.clone(), public_key.clone(), 0)
+        .unwrap();
 
     // Same counter 0 succeeds for authenticators not supporting counters
     assert_eq!(store.update_signature_counter(&id, 0), Ok(()));
@@ -103,7 +122,10 @@ fn test_zero_counter_authenticator() {
     assert_eq!(store.update_signature_counter(&id, 1), Ok(()));
 
     // Once > 0, 0 is no longer allowed
-    assert_eq!(store.update_signature_counter(&id, 0), Err(WebAuthnError::ReplayDetected));
+    assert_eq!(
+        store.update_signature_counter(&id, 0),
+        Err(WebAuthnError::ReplayDetected)
+    );
 }
 
 #[test]

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::field_reassign_with_default)]
 
 use security::bot_jail::NginxBadBotJail;
 
@@ -27,9 +28,7 @@ fn test_generate_jail_config() {
     jail.maxretry = 5;
     jail.findtime = 300;
     jail.bantime = 3600;
-    jail.log_paths = vec![
-        "/opt/nginx/logs/access.log".to_string()
-    ];
+    jail.log_paths = vec!["/opt/nginx/logs/access.log".to_string()];
 
     let config = jail.generate_jail_config();
 
@@ -48,17 +47,15 @@ fn test_generate_jail_config() {
 #[test]
 fn test_generate_filter_config() {
     let mut jail = NginxBadBotJail::default();
-    jail.bad_bots = vec![
-        "EvilBot".to_string(),
-        "NaughtySpider".to_string(),
-    ];
+    jail.bad_bots = vec!["EvilBot".to_string(), "NaughtySpider".to_string()];
 
     let config = jail.generate_filter_config();
 
     assert!(config.contains("[Definition]"));
     assert!(config.contains("ignoreregex = "));
 
-    let expected_failregex = "failregex = ^<HOST> -.*\"(GET|POST|HEAD).*HTTP.*\" .*\"(?:EvilBot|NaughtySpider)\".*$";
+    let expected_failregex =
+        "failregex = ^<HOST> -.*\"(GET|POST|HEAD).*HTTP.*\" .*\"(?:EvilBot|NaughtySpider)\".*$";
     assert!(config.contains(expected_failregex));
 }
 
@@ -73,8 +70,13 @@ fn test_multiple_log_paths() {
 
     let config = jail.generate_jail_config();
 
-    assert!(config.contains("logpath = /var/log/nginx/access.log /var/log/nginx/error.log /var/log/nginx/custom.log"));
+    assert!(config.contains(
+        "logpath = /var/log/nginx/access.log /var/log/nginx/error.log /var/log/nginx/custom.log"
+    ));
 
-    let logpath_count = config.lines().filter(|line| line.starts_with("logpath = ")).count();
+    let logpath_count = config
+        .lines()
+        .filter(|line| line.starts_with("logpath = "))
+        .count();
     assert_eq!(logpath_count, 1);
 }

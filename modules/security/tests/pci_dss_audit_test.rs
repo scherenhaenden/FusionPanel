@@ -68,22 +68,53 @@ fn test_non_compliant_snapshot() {
     assert_eq!(report.overall_status, ComplianceStatus::Fail);
 
     // Check TLS finding
-    let tls_finding = report.findings.iter().find(|f| f.requirement == "4.2.1").unwrap();
+    let tls_finding = report
+        .findings
+        .iter()
+        .find(|f| f.requirement == "4.2.1")
+        .unwrap();
     assert_eq!(tls_finding.status, ComplianceStatus::Fail);
-    assert_eq!(tls_finding.remediation.as_deref(), Some("Disable TLS 1.0 and TLS 1.1. Disable weak ciphers."));
+    assert_eq!(
+        tls_finding.remediation.as_deref(),
+        Some("Disable TLS 1.0 and TLS 1.1. Disable weak ciphers.")
+    );
 
     // Check Password finding
-    let pwd_finding = report.findings.iter().find(|f| f.requirement == "8.3.6").unwrap();
+    let pwd_finding = report
+        .findings
+        .iter()
+        .find(|f| f.requirement == "8.3.6")
+        .unwrap();
     assert_eq!(pwd_finding.status, ComplianceStatus::Fail);
-    assert!(pwd_finding.remediation.as_ref().unwrap().contains("Increase minimum password length"));
+    assert!(pwd_finding
+        .remediation
+        .as_ref()
+        .unwrap()
+        .contains("Increase minimum password length"));
 
     // Check Firewall finding
-    let fw_finding = report.findings.iter().find(|f| f.requirement == "1.2").unwrap();
+    let fw_finding = report
+        .findings
+        .iter()
+        .find(|f| f.requirement == "1.2")
+        .unwrap();
     assert_eq!(fw_finding.status, ComplianceStatus::Fail);
-    assert!(fw_finding.remediation.as_ref().unwrap().contains("Set default firewall inbound action to deny or drop."));
+    assert!(fw_finding
+        .remediation
+        .as_ref()
+        .unwrap()
+        .contains("Set default firewall inbound action to deny or drop."));
 
     // Check Audit finding
-    let audit_finding = report.findings.iter().find(|f| f.requirement == "10.2").unwrap();
+    let audit_finding = report
+        .findings
+        .iter()
+        .find(|f| f.requirement == "10.2")
+        .unwrap();
     assert_eq!(audit_finding.status, ComplianceStatus::Fail);
-    assert!(audit_finding.remediation.as_ref().unwrap().contains("Enable audit logging."));
+    assert!(audit_finding
+        .remediation
+        .as_ref()
+        .unwrap()
+        .contains("Enable audit logging."));
 }

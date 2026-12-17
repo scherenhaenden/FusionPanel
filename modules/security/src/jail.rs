@@ -169,19 +169,19 @@ impl JailManager {
     /// Clean up expired bans and old failed attempts
     pub fn cleanup(&mut self, now: SystemTime) {
         // Remove expired bans
-        for (_, bans) in self.banned_ips.iter_mut() {
+        for bans in self.banned_ips.values_mut() {
             bans.retain(|_, &mut expire_time| expire_time > now);
         }
         self.banned_ips.retain(|_, bans| !bans.is_empty());
 
-        for (_, bans) in self.banned_subnets.iter_mut() {
+        for bans in self.banned_subnets.values_mut() {
             bans.retain(|_, &mut expire_time| expire_time > now);
         }
         self.banned_subnets.retain(|_, bans| !bans.is_empty());
 
         // Remove old failed attempts outside of findtime
         let findtime = self.config.findtime;
-        for (_, jail_attempts) in self.failed_attempts.iter_mut() {
+        for jail_attempts in self.failed_attempts.values_mut() {
             jail_attempts.retain(|_, attempts| {
                 attempts.retain(|&attempt_time| {
                     if let Ok(elapsed) = now.duration_since(attempt_time) {
@@ -227,11 +227,8 @@ impl JailManager {
             return Ok(true); // Already banned
         }
 
-        let jail_attempts = self
-            .failed_attempts
-            .entry(jail.to_string())
-            .or_insert_with(HashMap::new);
-        let attempts = jail_attempts.entry(ip).or_insert_with(Vec::new);
+        let jail_attempts = self.failed_attempts.entry(jail.to_string()).or_default();
+        let attempts = jail_attempts.entry(ip).or_default();
         attempts.push(now);
 
         if attempts.len() as u32 >= self.config.maxretry {
@@ -251,10 +248,7 @@ impl JailManager {
                 .count() as u32;
             if count >= self.config.subnet_ban_threshold {
                 let expire_time = now + self.config.bantime;
-                let jail_subnets = self
-                    .banned_subnets
-                    .entry(jail.to_string())
-                    .or_insert_with(HashMap::new);
+                let jail_subnets = self.banned_subnets.entry(jail.to_string()).or_default();
                 jail_subnets.insert(subnet.clone(), expire_time);
             }
         }
@@ -283,10 +277,7 @@ impl JailManager {
     /// Manually ban an IP address in a jail
     pub fn ban(&mut self, jail: &str, ip: IpAddr, now: SystemTime) {
         let expire_time = now + self.config.bantime;
-        let jail_bans = self
-            .banned_ips
-            .entry(jail.to_string())
-            .or_insert_with(HashMap::new);
+        let jail_bans = self.banned_ips.entry(jail.to_string()).or_default();
         jail_bans.insert(ip, expire_time);
 
         if let Some(jail_attempts) = self.failed_attempts.get_mut(jail) {

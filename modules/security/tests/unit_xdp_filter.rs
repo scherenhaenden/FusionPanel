@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use std::net::IpAddr;
 use security::xdp_filter::{CidrBlock, XdpAction, XdpFilterPolicy};
+use std::net::IpAddr;
 
 #[test]
 fn test_cidr_block_creation() {
