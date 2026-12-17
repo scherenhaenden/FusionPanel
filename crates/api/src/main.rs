@@ -27,6 +27,7 @@ mod dns;
 mod edge_functions;
 mod files;
 mod ga_ext;
+mod ga_v3;
 mod geo_dns;
 mod gitops;
 mod ha_db_clusters;
@@ -362,6 +363,7 @@ fn app(state: AppState) -> Router {
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
+        .merge(ga_v3::routes())
         .merge(telemetry::routes())
         .merge(realtime::routes())
         .merge(otel_ext::routes())
