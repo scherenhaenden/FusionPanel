@@ -2,6 +2,7 @@
 
 mod admin;
 mod admin_ext;
+mod aiops;
 mod alerts;
 mod audit_mfa;
 mod backup_ext;
@@ -374,6 +375,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(aiops::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
