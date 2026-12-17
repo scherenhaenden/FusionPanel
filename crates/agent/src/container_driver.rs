@@ -44,6 +44,8 @@ pub struct ContainerApplyPayload {
     #[serde(default)]
     pub ports: Vec<ContainerPortSpec>,
     #[serde(default)]
+    pub resources: Option<fusionpanel_agent_protocol::ContainerResourceLimits>,
+    #[serde(default)]
     pub mounts: Vec<ContainerMountSpec>,
     #[serde(default)]
     pub network: Option<String>,
@@ -206,6 +208,29 @@ struct InspectDetails {
 pub struct NodeContainerDriver {
     node_id: String,
     runner: Arc<dyn DockerRunner>,
+}
+
+fn resource_limit_args(
+    resources: fusionpanel_agent_protocol::ContainerResourceLimits,
+) -> Result<Vec<String>, ContainerDriverError> {
+    resources
+        .validate()
+        .map_err(|_| ContainerDriverError::InvalidInput("invalid resource limits".to_string()))?;
+    let mut args = vec![
+        "--cpus".to_string(),
+        format!(
+            "{}.{:03}",
+            resources.cpu_millicores / 1000,
+            resources.cpu_millicores % 1000
+        ),
+        "--memory".to_string(),
+        resources.memory_bytes.to_string(),
+    ];
+    if let Some(pids) = resources.pids_limit {
+        args.push("--pids-limit".to_string());
+        args.push(pids.to_string());
+    }
+    Ok(args)
 }
 
 impl NodeContainerDriver {
@@ -375,6 +400,9 @@ impl NodeContainerDriver {
             "--name".to_string(),
             payload.container_id.clone(),
         ];
+        if let Some(resources) = payload.resources {
+            args.extend(resource_limit_args(resources)?);
+        }
         if let Some(network) = &payload.network {
             args.push("--network".to_string());
             args.push(network.clone());
@@ -422,6 +450,11 @@ impl NodeContainerDriver {
                 payload.container_id
             )));
         }
+        if let Some(resources) = payload.resources {
+            resources.validate().map_err(|_| {
+                ContainerDriverError::InvalidInput("invalid resource limits".to_string())
+            })?;
+        }
         let spec_hash = Self::compute_spec_hash(payload);
 
         if let Some(existing) = self.inspect_details(&payload.container_id).await? {
@@ -432,6 +465,13 @@ impl NodeContainerDriver {
             }
             if existing.labels.get(LABEL_SPEC_HASH).map(String::as_str) == Some(spec_hash.as_str())
             {
+                // Update limits in place so changing them preserves container volumes.
+                if let Some(resources) = payload.resources {
+                    let mut args = vec!["update".to_string()];
+                    args.extend(resource_limit_args(resources)?);
+                    args.push(payload.container_id.clone());
+                    self.run_checked(args, "update").await?;
+                }
                 return if payload.desired_running {
                     if existing.running {
                         Ok(ContainerApplyOutcome::AlreadyRunning)
@@ -692,6 +732,8 @@ mod tests {
     struct MockRunner {
         containers: Mutex<HashMap<String, FakeContainer>>,
         create_calls: Mutex<usize>,
+        last_create_args: Mutex<Vec<String>>,
+        last_update_args: Mutex<Vec<String>>,
     }
 
     impl MockRunner {
@@ -735,6 +777,7 @@ mod tests {
                 }
                 "create" => {
                     *self.create_calls.lock().unwrap() += 1;
+                    *self.last_create_args.lock().unwrap() = args.to_vec();
                     let mut name = String::new();
                     let mut labels = BTreeMap::new();
                     let mut i = 1;
@@ -752,7 +795,8 @@ mod tests {
                                 }
                                 i += 2;
                             }
-                            "--network" | "--restart" | "-p" | "-v" | "-e" => i += 2,
+                            "--network" | "--restart" | "--cpus" | "--memory" | "--pids-limit"
+                            | "-p" | "-v" | "-e" => i += 2,
                             _ => i += 1,
                         }
                     }
@@ -767,6 +811,14 @@ mod tests {
                     Ok(DockerOutput {
                         success: true,
                         stdout: "id".to_string(),
+                        stderr: String::new(),
+                    })
+                }
+                "update" => {
+                    *self.last_update_args.lock().unwrap() = args.to_vec();
+                    Ok(DockerOutput {
+                        success: true,
+                        stdout: String::new(),
                         stderr: String::new(),
                     })
                 }
@@ -840,6 +892,7 @@ mod tests {
             tenant_id: Some(Uuid::nil()),
             image: "nginx:1.25".to_string(),
             ports: vec![],
+            resources: None,
             mounts: vec![],
             network: None,
             env: BTreeMap::new(),
@@ -847,6 +900,45 @@ mod tests {
             restart_policy: Some("unless-stopped".to_string()),
             desired_running: true,
         }
+    }
+
+    #[tokio::test]
+    async fn resource_limits_reach_docker_and_change_in_place() {
+        let runner = Arc::new(MockRunner::default());
+        let driver = NodeContainerDriver::with_runner("node-1", runner.clone()).unwrap();
+        let mut payload = sample_payload("limited-1");
+        payload.resources = Some(fusionpanel_agent_protocol::ContainerResourceLimits {
+            cpu_millicores: 750,
+            memory_bytes: 128 * 1024 * 1024,
+            pids_limit: Some(64),
+        });
+        assert_eq!(
+            driver.apply(&payload).await.unwrap(),
+            ContainerApplyOutcome::Created
+        );
+        let args = runner.last_create_args.lock().unwrap().clone();
+        for pair in [
+            ["--cpus", "0.750"],
+            ["--memory", "134217728"],
+            ["--pids-limit", "64"],
+        ] {
+            assert!(args.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]));
+        }
+        payload.resources.as_mut().unwrap().cpu_millicores = 1000;
+        assert_eq!(
+            driver.apply(&payload).await.unwrap(),
+            ContainerApplyOutcome::AlreadyRunning
+        );
+        let update = runner.last_update_args.lock().unwrap().clone();
+        assert!(update
+            .windows(2)
+            .any(|w| w[0] == "--cpus" && w[1] == "1.000"));
+        assert_eq!(*runner.create_calls.lock().unwrap(), 1);
+        payload.resources.as_mut().unwrap().cpu_millicores = 0;
+        assert!(matches!(
+            driver.apply(&payload).await,
+            Err(ContainerDriverError::InvalidInput(_))
+        ));
     }
 
     #[tokio::test]

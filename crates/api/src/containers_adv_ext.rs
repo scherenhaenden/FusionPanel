@@ -45,6 +45,14 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/containers/compose/stacks/{id}/stop",
             post(stop_compose_stack),
         )
+        .route(
+            "/v1/containers/compose/stacks/{id}/remove",
+            post(remove_compose_runtime),
+        )
+        .route(
+            "/v1/containers/compose/stacks/{id}/purge",
+            post(purge_compose_volumes),
+        )
         // CTR-07: Host GPU Inventory & Passthrough
         .route(
             "/v1/containers/gpus",
@@ -113,6 +121,11 @@ fn map_store_error(err: StoreError) -> ContainerError {
         StoreError::ContainerNotFound(_) | StoreError::NotFound(_) => {
             json_error(StatusCode::NOT_FOUND, "not_found", "Resource not found")
         }
+        StoreError::IdempotencyConflict | StoreError::ContainerOperationInProgress => json_error(
+            StatusCode::CONFLICT,
+            "conflict",
+            "Compose operation conflicts with an existing request",
+        ),
         StoreError::ContainerConflict(msg) => json_error(StatusCode::CONFLICT, "conflict", msg),
         _ => node_jobs::internal_error().into(),
     }
@@ -197,46 +210,241 @@ async fn get_compose_stack(
     Ok(Json(json!({ "stack": stack })))
 }
 
+async fn queue_compose_operation(
+    state: &AppState,
+    tenant: Uuid,
+    stack_id: Uuid,
+    action: fusionpanel_agent_protocol::compose_v1::ComposeAction,
+    headers: &HeaderMap,
+) -> Result<Json<Value>, ContainerError> {
+    use fusionpanel_agent_protocol::{
+        compose_v1::{parse_compose_subset, ComposeAction, ComposePayload},
+        Operation, Request,
+    };
+    let stack = state
+        .control_store
+        .lock()
+        .await
+        .get_compose_stack_for_tenant(stack_id, tenant)
+        .map_err(map_store_error)?
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
+    let node = stack.node_id.ok_or_else(|| {
+        json_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "compose_runtime_unavailable",
+            "Assign a node to the Compose stack before execution",
+        )
+    })?;
+    if stack.allow_host_network {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "unsupported_compose",
+            "Host networking is unsupported",
+        ));
+    }
+    let services = parse_compose_subset(&stack.compose_yaml)
+        .map_err(|e| json_error(StatusCode::BAD_REQUEST, "unsupported_compose", e))?;
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty() && s.len() <= 100 && s.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "A valid Idempotency-Key is required",
+            )
+        })?;
+    let scoped_key = format!("compose:{tenant}:{key}");
+    let action_name = match action {
+        ComposeAction::Deploy => "deploy",
+        ComposeAction::Stop => "stop",
+        ComposeAction::Remove => "remove",
+        ComposeAction::Purge => "purge",
+    };
+    let reservation = state
+        .control_store
+        .lock()
+        .await
+        .reserve_compose_operation(tenant, stack_id, node, action_name, &scoped_key)
+        .map_err(map_store_error)?;
+    let request = Request {
+        version: 1,
+        request_id: reservation.request_id,
+        operation: Operation::ComposeApply(ComposePayload {
+            tenant_id: tenant,
+            node_id: node,
+            stack_id,
+            action,
+            services,
+        }),
+    };
+    request.validate().map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Invalid Compose request",
+        )
+    })?;
+    let payload = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
+    let (job_id, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent(
+            "agent_operation",
+            &payload,
+            &scoped_key,
+            &payload,
+            &node.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    let job = state
+        .jobs_store
+        .lock()
+        .await
+        .get(&job_id)
+        .map_err(node_jobs::map_job_error)?;
+    Ok(Json(
+        json!({"job": node_jobs::sanitize_job_for_operator(job), "stack_id": stack_id}),
+    ))
+}
+
 async fn deploy_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, ContainerError> {
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
         .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
         .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
-    let tenant_id = context.tenant_id.to_uuid();
-    let now = Utc::now().to_rfc3339();
-
-    let mut store = state.control_store.lock().await;
-    let stack = store
-        .transition_compose_stack_state(stack_id, tenant_id, "running", &now)
-        .map_err(map_store_error)?;
-    Ok(Json(json!({ "stack": stack })))
+    let result = queue_compose_operation(
+        &state,
+        context.tenant_id.to_uuid(),
+        stack_id,
+        fusionpanel_agent_protocol::compose_v1::ComposeAction::Deploy,
+        &headers,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, result))
 }
 
 async fn stop_compose_stack(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_str): Path<String>,
-) -> Result<Json<Value>, ContainerError> {
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
     let context = website_authorization_context(&state, &headers)
         .await
         .map_err(ContainerError::from)?;
     require_website_permission(&context, Permission::SiteUpdate, None)
         .map_err(ContainerError::from)?;
     let stack_id = parse_uuid(&id_str, "stack id")?;
-    let tenant_id = context.tenant_id.to_uuid();
-    let now = Utc::now().to_rfc3339();
+    let result = queue_compose_operation(
+        &state,
+        context.tenant_id.to_uuid(),
+        stack_id,
+        fusionpanel_agent_protocol::compose_v1::ComposeAction::Stop,
+        &headers,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, result))
+}
 
-    let mut store = state.control_store.lock().await;
-    let stack = store
-        .transition_compose_stack_state(stack_id, tenant_id, "stopped", &now)
-        .map_err(map_store_error)?;
-    Ok(Json(json!({ "stack": stack })))
+async fn remove_compose_runtime(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
+    let context = website_authorization_context(&state, &headers)
+        .await
+        .map_err(ContainerError::from)?;
+    require_website_permission(&context, Permission::SiteDelete, None)
+        .map_err(ContainerError::from)?;
+    let stack_id = parse_uuid(&id_str, "stack id")?;
+    let result = queue_compose_operation(
+        &state,
+        context.tenant_id.to_uuid(),
+        stack_id,
+        fusionpanel_agent_protocol::compose_v1::ComposeAction::Remove,
+        &headers,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PurgeComposeRequest {
+    confirm_stack_id: Uuid,
+}
+
+async fn purge_compose_volumes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_str): Path<String>,
+    Json(body): Json<PurgeComposeRequest>,
+) -> Result<(StatusCode, Json<Value>), ContainerError> {
+    let context = website_authorization_context(&state, &headers)
+        .await
+        .map_err(ContainerError::from)?;
+    require_website_permission(&context, Permission::SiteDelete, None)
+        .map_err(ContainerError::from)?;
+    let stack_id = parse_uuid(&id_str, "stack id")?;
+    if body.confirm_stack_id != stack_id {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Confirm the exact stack ID to purge its data",
+        ));
+    }
+    let result = queue_compose_operation(
+        &state,
+        context.tenant_id.to_uuid(),
+        stack_id,
+        fusionpanel_agent_protocol::compose_v1::ComposeAction::Purge,
+        &headers,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, result))
+}
+
+pub(super) async fn record_compose_completion(
+    state: &AppState,
+    job: &fusionpanel_jobs::Job,
+) -> Result<(), super::ErrorResponse> {
+    use fusionpanel_agent_protocol::{Operation, Request};
+    let Ok(request) = serde_json::from_value::<Request>(job.payload.clone()) else {
+        return Ok(());
+    };
+    if !matches!(request.operation, Operation::ComposeApply(_)) {
+        return Ok(());
+    }
+    let node = job
+        .worker_id
+        .as_deref()
+        .and_then(|s| Uuid::parse_str(s).ok());
+    state
+        .control_store
+        .lock()
+        .await
+        .complete_compose_operation(
+            request.request_id,
+            node,
+            job.state == fusionpanel_jobs::JobState::Succeeded,
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(|_| node_jobs::internal_error())?;
+    Ok(())
 }
 
 async fn delete_compose_stack(
@@ -253,6 +461,39 @@ async fn delete_compose_stack(
     let tenant_id = context.tenant_id.to_uuid();
 
     let mut store = state.control_store.lock().await;
+    if !store
+        .compose_can_delete(tenant_id, stack_id)
+        .map_err(map_store_error)?
+    {
+        return Err(json_error(
+            StatusCode::CONFLICT,
+            "conflict",
+            "Remove the Compose runtime before deleting its definition",
+        ));
+    }
+    let stack = store
+        .get_compose_stack_for_tenant(stack_id, tenant_id)
+        .map_err(map_store_error)?
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Compose stack not found",
+            )
+        })?;
+    if stack.state == "removed" {
+        let has_volumes =
+            fusionpanel_agent_protocol::compose_v1::parse_compose_subset(&stack.compose_yaml)
+                .map(|services| services.values().any(|s| !s.mounts.is_empty()))
+                .unwrap_or(true);
+        if has_volumes {
+            return Err(json_error(
+                StatusCode::CONFLICT,
+                "conflict",
+                "Purge retained Compose volumes before deleting the definition",
+            ));
+        }
+    }
     store
         .delete_compose_stack(stack_id, tenant_id)
         .map_err(map_store_error)?;
@@ -726,7 +967,7 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
 
-        // 4. Create valid multi-service stack -> deploy -> stop -> delete
+        // 4. Store a definition without claiming a runtime deployment
         let valid_yaml = "services:\n  web:\n    image: nginx:1.27\n    ports:\n      - \"8080:80\"\n    volumes:\n      - web_data:/usr/share/nginx/html\n  db:\n    image: postgres:16\n    volumes:\n      - pg_data:/var/lib/postgresql/data\nvolumes:\n  web_data:\n  pg_data:\n";
         let (s, created) = call_json(
             &router,
@@ -753,8 +994,8 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(s, StatusCode::OK);
-        assert_eq!(deployed["stack"]["state"], "running");
+        assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(deployed["error"]["code"], "compose_runtime_unavailable");
 
         let (s, stopped) = call_json(
             &router,
@@ -764,8 +1005,18 @@ mod tests {
             None,
         )
         .await;
+        assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(stopped["error"]["code"], "compose_runtime_unavailable");
+        let (s, unchanged) = call_json(
+            &router,
+            "GET",
+            &format!("/v1/containers/compose/stacks/{stack_id}"),
+            &admin,
+            None,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(stopped["stack"]["state"], "stopped");
+        assert_eq!(unchanged["stack"]["state"], "created");
 
         let (s, _) = call_json(
             &router,

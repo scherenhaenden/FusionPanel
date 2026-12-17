@@ -1,0 +1,34 @@
+name: Sprint 45 disposable Ubuntu systemd VM
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s45-vm-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'test/s45-vm-probe' || github.event.pull_request.head.ref == 'fix/s45-sync-1216')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      npm_config_maxsockets: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build package and boot disposable VM
+        run: timeout 80m bash tests/qualification/sprint45/vm-systemd.sh
+      - name: Remove scoped VM and build files
+        if: always()
+        run: rm -rf -- "/tmp/fp-s45-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

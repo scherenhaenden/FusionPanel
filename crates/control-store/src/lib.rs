@@ -13,6 +13,7 @@ pub mod billing;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
+mod compose_runtime;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;

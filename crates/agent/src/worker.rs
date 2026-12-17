@@ -454,6 +454,7 @@ enum TypedOperation {
     CronApply(fusionpanel_agent_protocol::CronApplyPayload),
     CronDelete(fusionpanel_agent_protocol::CronDeletePayload),
     CronRunNow(fusionpanel_agent_protocol::CronRunNowPayload),
+    ComposeApply(Box<fusionpanel_agent_protocol::compose_v1::ComposePayload>),
     ContainerApply(Box<fusionpanel_agent_protocol::ContainerApplyPayload>),
     ContainerStart(fusionpanel_agent_protocol::ContainerLifecyclePayload),
     ContainerStop(fusionpanel_agent_protocol::ContainerLifecyclePayload),
@@ -880,6 +881,14 @@ impl AgentWorker {
                     OperationOutcome::failure("cron.run_now failed")
                 }
             },
+            Ok(TypedOperation::ComposeApply(payload)) => {
+                match crate::compose_driver::execute(&node.node_id, &payload).await {
+                    Ok(summary) => OperationOutcome::success(summary),
+                    Err(_) => OperationOutcome::failure(
+                        "Compose operation failed; inspect the assigned node before retrying",
+                    ),
+                }
+            }
             Ok(TypedOperation::ContainerApply(payload)) => {
                 match execute_container_apply(&node.node_id, &payload).await {
                     Ok(summary) => OperationOutcome::success(summary),
@@ -1559,6 +1568,9 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::CronApply(payload) => Ok(TypedOperation::CronApply(payload)),
         ProtocolOperation::CronDelete(payload) => Ok(TypedOperation::CronDelete(payload)),
         ProtocolOperation::CronRunNow(payload) => Ok(TypedOperation::CronRunNow(payload)),
+        ProtocolOperation::ComposeApply(payload) => {
+            Ok(TypedOperation::ComposeApply(Box::new(payload)))
+        }
         ProtocolOperation::ContainerApply(payload) => {
             Ok(TypedOperation::ContainerApply(Box::new(payload)))
         }
@@ -1698,6 +1710,7 @@ fn execute_operation(
         | TypedOperation::CronApply(_)
         | TypedOperation::CronDelete(_)
         | TypedOperation::CronRunNow(_)
+        | TypedOperation::ComposeApply(_)
         | TypedOperation::ContainerApply(_)
         | TypedOperation::ContainerStart(_)
         | TypedOperation::ContainerStop(_)
@@ -1803,6 +1816,7 @@ async fn execute_container_apply(
                 container_port: p.container_port,
             })
             .collect(),
+        resources: Some(payload.resources),
         mounts: Vec::new(),
         network: None,
         env: payload.env.clone(),

@@ -1,0 +1,35 @@
+name: Sprint 45 isolated APT client
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s45-apt-client-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  apt-client:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/s45-apt-client'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract public APT metadata tool without installation
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          base="$RUNNER_TEMP/s45-apt-client"
+          mkdir -p "$base"
+          cd "$base"
+          if ! command -v apt-ftparchive >/dev/null; then
+            apt-get download apt-utils
+            dpkg-deb -x ./*.deb extracted
+            echo "$base/extracted/usr/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Authenticate and download through an isolated APT client
+        run: bash packaging/tests/test_signed_apt_repo.sh
+      - name: Remove scoped tool files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/s45-apt-client"
