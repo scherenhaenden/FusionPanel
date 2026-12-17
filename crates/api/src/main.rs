@@ -14,6 +14,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod capacity_market;
 mod carbon_aware;
 mod cellular;
 mod chaos_pentest;
@@ -398,6 +399,7 @@ fn app(state: AppState) -> Router {
         .merge(gpu_inference::routes())
         .merge(distributed_gpu::routes())
         .merge(finops::routes())
+        .merge(capacity_market::routes())
         .merge(aiops::routes())
         .merge(dev_portal::routes())
         .merge(federation::routes())

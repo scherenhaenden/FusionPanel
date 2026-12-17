@@ -15,6 +15,7 @@ mod backups;
 mod baremetal;
 pub mod billing;
 mod brokers;
+mod capacity_market;
 mod carbon_aware;
 mod cellular;
 mod chaos_pentest;
@@ -97,6 +98,7 @@ pub use baremetal::{
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
 };
+pub use capacity_market::{CapacityListing, CapacityReservationBid, NewCapacityListingSpec};
 pub use carbon_aware::{
     CarbonScheduleRequestSpec, GreenPlacementDecision, GridCarbonTelemetry,
     NewGridCarbonTelemetrySpec,
@@ -2324,6 +2326,38 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 51)?;
         }
 
+        if user_version < 52 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS capacity_listings (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    gpu_model TEXT NOT NULL,
+                    total_units INTEGER NOT NULL,
+                    available_units INTEGER NOT NULL,
+                    price_cents_per_unit_hour INTEGER NOT NULL,
+                    region TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS capacity_bids (
+                    id TEXT PRIMARY KEY,
+                    listing_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    requested_units INTEGER NOT NULL,
+                    max_price_cents_per_unit_hour INTEGER NOT NULL,
+                    matched_price_cents_per_unit_hour INTEGER NOT NULL,
+                    total_cost_cents_per_hour INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 52)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3435,7 +3469,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 51);
+            assert_eq!(user_version, 52);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3495,7 +3529,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 51);
+        assert_eq!(user_version, 52);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
