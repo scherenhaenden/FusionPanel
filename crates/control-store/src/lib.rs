@@ -12,6 +12,7 @@ mod backups;
 pub mod billing;
 mod cicd_ext;
 mod cloudpanel_ext;
+mod compliance_auto;
 mod compliance_ext;
 mod compose_runtime;
 mod containers;
@@ -70,6 +71,10 @@ pub use cloudpanel_ext::{
     CloudPanelCutoverSpec, CloudPanelDatabaseSpec, CloudPanelDiffCron, CloudPanelDiffDatabase,
     CloudPanelDiffSite, CloudPanelDiscoveryResult, CloudPanelDryRunDiff, CloudPanelImportRecord,
     CloudPanelSiteSpec, CloudPanelTlsCertSpec, CutoverStepResult,
+};
+pub use compliance_auto::{
+    ComplianceControlEvaluation, ComplianceEvidenceBundle, ComplianceFramework, ControlEvalStatus,
+    NewComplianceControlEvalSpec,
 };
 pub use compliance_ext::{
     is_valid_sha256_hex, render_csp_header, sha256_hex, validate_csp_directive,
@@ -1261,6 +1266,41 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 25)?;
         }
 
+        if user_version < 26 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS compliance_control_evals (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    framework TEXT NOT NULL,
+                    control_code TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    drift_detected INTEGER NOT NULL DEFAULT 0,
+                    evidence_summary TEXT NOT NULL,
+                    evaluated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, framework, control_code)
+                );
+                CREATE INDEX IF NOT EXISTS idx_compliance_evals_tenant
+                ON compliance_control_evals (tenant_id, framework);
+                CREATE TABLE IF NOT EXISTS compliance_evidence_bundles (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    framework TEXT NOT NULL,
+                    control_count INTEGER NOT NULL,
+                    passing_count INTEGER NOT NULL,
+                    drift_count INTEGER NOT NULL,
+                    bundle_sha256 TEXT NOT NULL,
+                    manifest_json TEXT NOT NULL,
+                    signed_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_compliance_bundles_tenant
+                ON compliance_evidence_bundles (tenant_id, signed_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 26)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2372,7 +2412,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 25);
+            assert_eq!(user_version, 26);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2432,7 +2472,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 25);
+        assert_eq!(user_version, 26);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

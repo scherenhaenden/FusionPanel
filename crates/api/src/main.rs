@@ -11,6 +11,7 @@ mod billing_backend;
 mod build_runtime;
 mod cicd_ext;
 mod cloudpanel_ext;
+mod compliance_auto;
 mod compliance_ext;
 mod containers;
 mod containers_adv_ext;
@@ -360,6 +361,7 @@ fn app(state: AppState) -> Router {
         .merge(otel_ext::routes())
         .merge(zero_trust::routes())
         .merge(object_storage::routes())
+        .merge(compliance_auto::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
