@@ -490,10 +490,10 @@ export const Sprint31CicdPanels: React.FC = () => {
 
         <div className="space-y-2">
           {builds.map((b) => (
-            <div key={b.id} className="p-3 rounded bg-slate-950 border border-slate-800 text-xs space-y-1.5">
+            <div key={b.id ?? (b as { job_id?: string }).job_id} className="p-3 rounded bg-slate-950 border border-slate-800 text-xs space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-slate-200">
-                  {b.commit_sha.slice(0, 7)} · {b.build_system}/{b.language} · exit={b.exit_code}
+                  {(b.commit_sha ?? (b as { job_id?: string }).job_id ?? 'queued').slice(0, 7)} · {b.build_system ?? 'host'}/{b.language ?? 'build'} · exit={b.exit_code ?? '-'}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded border ${
