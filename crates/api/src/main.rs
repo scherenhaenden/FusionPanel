@@ -620,6 +620,23 @@ mod tests {
             )
             .unwrap();
             store.create_user(&user).unwrap();
+            let tenant_id = "00000000-0000-0000-0000-000000000001"
+                .parse::<identity::TenantId>()
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::super_admin(),
+                    scope: identity::Scope::Global,
+                })
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::tenant_admin(),
+                    scope: identity::Scope::Tenant { tenant_id },
+                })
+                .unwrap();
         }
 
         let make_app = || {
