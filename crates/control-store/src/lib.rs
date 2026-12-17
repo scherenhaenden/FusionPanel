@@ -15,6 +15,7 @@ mod backups;
 mod baremetal;
 pub mod billing;
 mod brokers;
+mod carbon_aware;
 mod cellular;
 mod chaos_pentest;
 mod cicd_ext;
@@ -95,6 +96,10 @@ pub use baremetal::{
 };
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
+};
+pub use carbon_aware::{
+    CarbonScheduleRequestSpec, GreenPlacementDecision, GridCarbonTelemetry,
+    NewGridCarbonTelemetrySpec,
 };
 pub use cellular::{
     CellDirectoryEntry, CellScaleSimResult, ControlPlaneCell, NewControlPlaneCellSpec,
@@ -2291,6 +2296,34 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 50)?;
         }
 
+        if user_version < 51 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS grid_carbon_telemetry (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    gco2_per_kwh INTEGER NOT NULL,
+                    renewable_pct INTEGER NOT NULL,
+                    green_window_available_at TEXT,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS carbon_placement_decisions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    selected_region TEXT NOT NULL,
+                    gco2_per_kwh INTEGER NOT NULL,
+                    renewable_pct INTEGER NOT NULL,
+                    deferred INTEGER NOT NULL,
+                    scheduled_for TEXT NOT NULL,
+                    decided_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 51)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3402,7 +3435,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 50);
+            assert_eq!(user_version, 51);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3462,7 +3495,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 50);
+        assert_eq!(user_version, 51);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

@@ -14,6 +14,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod carbon_aware;
 mod cellular;
 mod chaos_pentest;
 mod cicd_ext;
@@ -410,6 +411,7 @@ fn app(state: AppState) -> Router {
         .merge(ebpf_guard::routes())
         .merge(vector_store::routes())
         .merge(agent_sandbox::routes())
+        .merge(carbon_aware::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
