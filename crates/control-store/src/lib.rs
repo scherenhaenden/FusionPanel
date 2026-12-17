@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod admin_ext;
+mod aiops;
 mod backup_destinations;
 mod backups;
 mod baremetal;
@@ -56,6 +57,10 @@ pub use admin_ext::{
     MonthlyClientReportRecord, NewResellerSpec, OsUpdateJobRecord, OsUpdatePackageRecord,
     ResellerRecord, SshCommandAuditRecord, SystemdActionAuditRecord, SystemdServiceRecord,
     UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
+};
+pub use aiops::{
+    AiopsAnomalyRecord, CapacityForecast, NewAiopsAnomalySpec, NewCapacityForecastSpec,
+    SelfHealingExecution, SelfHealingRequest,
 };
 pub use backup_destinations::{
     BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination, ResticSnapshotRecord,
@@ -1670,6 +1675,49 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 34)?;
         }
 
+        if user_version < 35 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS aiops_anomalies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    metric_name TEXT NOT NULL,
+                    baseline_mean REAL NOT NULL,
+                    baseline_stddev REAL NOT NULL,
+                    observed_value REAL NOT NULL,
+                    z_score REAL NOT NULL,
+                    is_anomalous INTEGER NOT NULL,
+                    severity TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS capacity_forecasts (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    current_utilization_pct REAL NOT NULL,
+                    growth_rate_pct_per_hour REAL NOT NULL,
+                    threshold_pct REAL NOT NULL,
+                    hours_to_exhaustion REAL,
+                    exhaustion_imminent INTEGER NOT NULL,
+                    forecasted_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS self_healing_executions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    playbook TEXT NOT NULL,
+                    cooldown_seconds INTEGER NOT NULL,
+                    executed INTEGER NOT NULL,
+                    guardrail_reason TEXT,
+                    executed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 35)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2781,7 +2829,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 34);
+            assert_eq!(user_version, 35);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2841,7 +2889,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 34);
+        assert_eq!(user_version, 35);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
