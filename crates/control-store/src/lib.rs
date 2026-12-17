@@ -52,6 +52,7 @@ mod plugin_outbox;
 mod postgres_control;
 mod security;
 mod siem_forensics;
+mod sovereign_edge;
 mod telemetry;
 mod tls;
 mod websites;
@@ -239,6 +240,9 @@ pub use security::{
 };
 pub use siem_forensics::{
     ForensicsSnapshot, NewForensicsSnapshotSpec, NewSiemConnectorSpec, SiemConnector, SiemPlatform,
+};
+pub use sovereign_edge::{
+    EdgeMeshPopState, EdgePartitionResync, NewSovereignEdgePopSpec, SovereignEdgePop,
 };
 pub use zero_trust::{
     BastionSession, HardwareAuthPolicy, NewBastionSessionSpec, NewSpiffeIdentitySpec,
@@ -2018,6 +2022,39 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 47 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS sovereign_edge_pops (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    pop_code TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    cache_capacity_mb INTEGER NOT NULL,
+                    autonomous_ttl_seconds INTEGER NOT NULL,
+                    cached_entries INTEGER NOT NULL,
+                    pending_mutations INTEGER NOT NULL,
+                    last_synced_revision INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, pop_code)
+                );
+                CREATE TABLE IF NOT EXISTS edge_partition_resyncs (
+                    id TEXT PRIMARY KEY,
+                    pop_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    replayed_mutations INTEGER NOT NULL,
+                    conflict_count INTEGER NOT NULL,
+                    target_revision INTEGER NOT NULL,
+                    deterministic_digest TEXT NOT NULL,
+                    completed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 47)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3166,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 47);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3226,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 47);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

@@ -61,6 +61,7 @@ mod plugins;
 mod realtime;
 mod resource_api;
 mod siem_forensics;
+mod sovereign_edge;
 mod telemetry;
 mod webhook_runtime;
 mod websites;
@@ -393,6 +394,7 @@ fn app(state: AppState) -> Router {
         .merge(cellular::routes())
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
+        .merge(sovereign_edge::routes())
         .merge(chaos_pentest::routes())
         .fallback(fallback_handler)
         .with_state(state)
