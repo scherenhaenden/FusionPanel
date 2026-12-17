@@ -21,6 +21,7 @@ mod cloudpanel_ext;
 mod compliance_auto;
 mod compliance_ext;
 mod compose_runtime;
+mod confidential_tee;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -51,6 +52,7 @@ mod otel_ext;
 mod php_ext;
 mod plugin_outbox;
 mod postgres_control;
+mod pq_crypto;
 mod security;
 mod siem_forensics;
 mod telemetry;
@@ -118,6 +120,9 @@ pub use compliance_ext::{
     GenerateAgplBundleSpec, ProvenancePreflightOutcome, RegisterReleaseProvenanceSpec,
     ReleaseProvenanceRecord, SiteCspPolicyRecord, SiteCspPolicySpec, SiteCspRenderedConfig,
     SiteCspReportRecord, SiteCspReportSpec, GENESIS_HASH, SUPPORTED_SYSLOG_FORMATS,
+};
+pub use confidential_tee::{
+    ConfidentialEnclave, NewConfidentialEnclaveSpec, TeeArchitecture, TeeAttestationReport,
 };
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
@@ -234,6 +239,7 @@ pub use postgres_control::{
     ControlResourceBackend, LeaderHealth, LeaderLease, PgControlError, PostgresControlStore,
     ReplicationProgress, SqliteReplication,
 };
+pub use pq_crypto::{PqKemAlgorithm, PqSpiffeCertRotation, PqTlsPolicy};
 pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
     OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
@@ -2020,6 +2026,66 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 43 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS pq_tls_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    kem_algorithm TEXT NOT NULL,
+                    require_hybrid_pq INTEGER NOT NULL,
+                    allow_classical_fallback INTEGER NOT NULL,
+                    min_tls_version TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pq_spiffe_rotations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    spiffe_id TEXT NOT NULL,
+                    kem_algorithm TEXT NOT NULL,
+                    previous_serial TEXT NOT NULL,
+                    new_serial TEXT NOT NULL,
+                    hybrid_enforced INTEGER NOT NULL,
+                    rotated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 43)?;
+        }
+
+        if user_version < 44 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS confidential_enclaves (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    architecture TEXT NOT NULL,
+                    expected_measurement TEXT NOT NULL,
+                    sealed_secret_ref TEXT NOT NULL,
+                    attested INTEGER NOT NULL,
+                    last_tcb_version TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS tee_attestations (
+                    id TEXT PRIMARY KEY,
+                    enclave_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    architecture TEXT NOT NULL,
+                    observed_measurement TEXT NOT NULL,
+                    quote_signature_valid INTEGER NOT NULL,
+                    tcb_version TEXT NOT NULL,
+                    verified INTEGER NOT NULL,
+                    secret_unsealed INTEGER NOT NULL,
+                    failure_reason TEXT,
+                    attested_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 44)?;
+        }
+
         if user_version < 45 {
             tx.execute_batch(
                 r#"
@@ -3263,7 +3329,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 3);
+        assert_eq!(user_version, 45);
     }
 
     #[test]
@@ -3297,7 +3363,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 3);
+        assert_eq!(user_version, 45);
     }
 
     #[test]
