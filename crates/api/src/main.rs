@@ -26,6 +26,7 @@ mod dns;
 mod files;
 mod ga_ext;
 mod geo_dns;
+mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
@@ -364,6 +365,7 @@ fn app(state: AppState) -> Router {
         .merge(object_storage::routes())
         .merge(compliance_auto::routes())
         .merge(baremetal::routes())
+        .merge(ha_db_clusters::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
