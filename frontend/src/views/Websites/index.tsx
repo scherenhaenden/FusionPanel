@@ -14,6 +14,7 @@ import { SiteList } from './SiteList';
 import { PhpSitePoolsPanel } from '../../components/Sprint30Panels';
 import { SiteQuotasLimitsEdgePanel } from '../../components/Sprint32Panels';
 import { SiteCspPanel } from '../../components/Sprint36Panels';
+import { KubernetesSitePanel } from '../../components/KubernetesSitePanel';
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -455,6 +456,7 @@ export const WebsitesView: React.FC = () => {
             </div>
           )}
           {selectedSite && (
+            <>
             <SiteDetail
               site={selectedSite}
               tls={selectedSiteTls}
@@ -465,6 +467,8 @@ export const WebsitesView: React.FC = () => {
               onDeleteTls={handleDeleteTls}
               onClose={handleCloseDetails}
             />
+            <KubernetesSitePanel key={selectedSite.id} siteId={selectedSite.id} />
+            </>
           )}
           {!selectedSite && !isDetailLoading && <p role="status">Website not found.</p>}
         </section>
