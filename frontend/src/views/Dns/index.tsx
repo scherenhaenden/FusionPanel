@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DnssecTemplatesPanel } from '../../components/Sprint27Panels';
 import {
@@ -274,9 +275,7 @@ export const DnsView: React.FC = () => {
                   type="button"
                   onClick={() => setIsCreateOpen(false)}
                   className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
-                >
-                  Cancel
-                </button>
+                >{t("Cancel")}</button>
                 <button
                   type="submit"
                   className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium rounded"
@@ -365,11 +364,11 @@ export const DnsView: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-800 bg-slate-950/50 text-xs font-medium text-slate-400 uppercase">
-                      <th className="py-2.5 px-4">Name</th>
+                      <th className="py-2.5 px-4">{t("Name")}</th>
                       <th className="py-2.5 px-4">Type</th>
                       <th className="py-2.5 px-4">Value</th>
                       <th className="py-2.5 px-4">TTL</th>
-                      <th className="py-2.5 px-4 text-right">Actions</th>
+                      <th className="py-2.5 px-4 text-right">{t("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-sm">
@@ -403,16 +402,12 @@ export const DnsView: React.FC = () => {
                                 if (rec.priority !== null) setRecPriority(String(rec.priority));
                               }}
                               className="text-xs text-sky-400 hover:text-sky-300"
-                            >
-                              Edit
-                            </button>
+                            >{t("Edit")}</button>
                             <button
                               type="button"
                               onClick={() => void handleDeleteRecord(rec.id)}
                               className="text-xs text-red-400 hover:text-red-300"
-                            >
-                              Delete
-                            </button>
+                            >{t("Delete")}</button>
                           </td>
                         </tr>
                       ))

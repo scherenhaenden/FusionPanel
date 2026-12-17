@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { WordPressFleetOpsPanel } from '../../components/Sprint35Panels';
@@ -255,7 +256,7 @@ export const WordPressView: React.FC = () => {
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
           >
             {submitting ? 'Provisioning...' : 'Install WordPress'}
           </button>
@@ -334,9 +335,7 @@ export const WordPressView: React.FC = () => {
                       onClick={() => void handleDelete(inst.instance_id)}
                       disabled={submitting}
                       className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950"
-                    >
-                      Delete
-                    </button>
+                    >{t("Delete")}</button>
                   </div>
                 </div>
                 {updatingId === inst.instance_id && (

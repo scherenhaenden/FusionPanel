@@ -42,7 +42,7 @@ test('manages jailed static site files served by Nginx and executes cron jobs vi
 
   // 4. Write index.html in File Manager and verify Nginx serves it
   await page.getByRole('link', { name: 'Files' }).click();
-  await expect(page.getByLabel('Website')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('combobox', { name: 'Website', exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByLabel('File Path').fill('index.html');
   await page.getByLabel('File Content').fill('hello-sprint8');
   await page.getByRole('button', { name: 'Save File' }).click();

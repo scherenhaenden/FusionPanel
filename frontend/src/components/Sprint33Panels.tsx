@@ -219,7 +219,7 @@ export const WorkloadMobilityAndPlacementPanel: React.FC = () => {
           </label>
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Recommend Placement
           </button>

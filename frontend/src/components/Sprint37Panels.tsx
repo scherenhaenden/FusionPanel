@@ -243,7 +243,7 @@ export const CloudPanelMigrationPanel: React.FC<{ onPlanCreated?: () => void }> 
           </button>
           <button
             type="submit"
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+            className="rounded brand-button px-3 py-1.5 text-xs font-medium text-white "
           >
             Import CloudPanel Plan
           </button>

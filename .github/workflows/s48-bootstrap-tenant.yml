@@ -1,0 +1,48 @@
+name: Bootstrap tenant isolation
+on:
+  pull_request:
+    branches: [sprint-48]
+    paths:
+      - 'crates/cli/**'
+      - 'integration/identity/**'
+      - 'modules/identity/**'
+      - 'tests/e2e/bootstrap-tenant/**'
+      - '.github/workflows/s48-bootstrap-tenant.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bootstrap-tenant-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  bootstrap:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'fix/s48-bootstrap-tenant')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require unprivileged hosted runner
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 6291456
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check CLI bootstrap and scoped grants
+        run: cargo test --locked -p fusionpanel-cli --test unit_bootstrap
+      - name: Build API and CLI
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Check real login and tenant isolation
+        run: node tests/e2e/bootstrap-tenant/run.mjs
