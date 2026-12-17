@@ -58,6 +58,7 @@ mod php_ext;
 mod plugins;
 mod realtime;
 mod resource_api;
+mod siem_forensics;
 mod telemetry;
 mod webhook_runtime;
 mod websites;
@@ -388,6 +389,7 @@ fn app(state: AppState) -> Router {
         .merge(federation::routes())
         .merge(cellular::routes())
         .merge(livepatch::routes())
+        .merge(siem_forensics::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
