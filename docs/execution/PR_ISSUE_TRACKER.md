@@ -2,6 +2,8 @@
 
 This register lists reviewed package PRs and directly related documentation or coordination PRs. Each package PR maps to its package issue and work package; a non-package PR links an issue only when that issue directly governs the change. The issue is the source of acceptance criteria, and PR state/evidence are verified against GitHub. A merge alone does not mark a capability accepted.
 
+The [17 December readiness views](READINESS.md) are cross-sprint documentation checkpoints for Sprints 50, 60 and 70. There is no single governing package issue because they archive existing evidence across multiple packages without changing product implementation.
+
 | PR | Work package | Primary issue | Scope | State and merge evidence | Issue disposition |
 |---|---|---|---|---|---|
 | [#7](https://github.com/scherenhaenden/FusionPanel/pull/7) | [S02](sessions/S02.md) Control-plane API | [#1](https://github.com/scherenhaenden/FusionPanel/issues/1) | Foundation API | Merged 2026-11-01 at `4b487310b967298bec134cd9307ce8be034a1ab7`; 5 API tests pass; format follow-up #82 also merged | Issue #1 closed after both merges and final checks were recorded |
