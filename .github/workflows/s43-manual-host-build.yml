@@ -1,0 +1,40 @@
+name: Sprint 43 manual host build contract
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s43-manual-host-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s43-manual-host-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s43-manual-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and verify real API routing
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 8388608
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+          FP_API_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-api" FP_CLI_BINARY="$CARGO_TARGET_DIR/debug/fusionpanel-cli" node tests/qualification/sprint43/preview-fixture/webhook.mjs
+      - name: Remove scoped build output
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s43-manual-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi

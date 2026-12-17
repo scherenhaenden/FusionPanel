@@ -215,6 +215,14 @@ async fn run_cli(
                 };
                 id_store.save_role_binding(&binding)?;
 
+                // Login selects a tenant from scoped bindings. Keep the global
+                // operator role and also associate the new default tenant.
+                id_store.save_role_binding(&RoleBinding {
+                    user_id: user.id(),
+                    role: Role::tenant_admin(),
+                    scope: Scope::Tenant { tenant_id },
+                })?;
+
                 let boot_output = BootstrapOutput {
                     user_id: user.id().to_string(),
                     username,

@@ -1,3 +1,4 @@
+import { t } from '../localization';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import {
@@ -158,7 +159,7 @@ export const ContractsSdksTerraformPanel: React.FC = () => {
           <table className="min-w-full text-xs divide-y divide-gray-200 dark:divide-gray-700">
             <thead>
               <tr className="text-left text-gray-500 dark:text-gray-400">
-                <th className="py-2 pr-4">Language</th>
+                <th className="py-2 pr-4">{t("Language")}</th>
                 <th className="py-2 pr-4">Package</th>
                 <th className="py-2 pr-4">Version</th>
                 <th className="py-2 pr-4">Entry Point</th>
