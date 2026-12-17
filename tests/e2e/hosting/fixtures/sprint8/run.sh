@@ -13,7 +13,7 @@ state_dir=$(mktemp -d /tmp/fusionpanel-sprint8-e2e.XXXXXX)
 api_ctx="$state_dir/api-ctx"
 node_ctx="$state_dir/node-ctx"
 sites_dir="$state_dir/sites"
-log_file="/tmp/fusionpanel-sprint8-e2e-${suffix}.log"
+log_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint8-e2e-${suffix}.log"
 compose_invoked=0
 
 export FUSIONPANEL_S8_REPO_ROOT="$repo_root"
@@ -56,13 +56,14 @@ docker system df
 
 mkdir -p "$api_ctx" "$node_ctx" "$sites_dir/files-e2e.local"
 chmod 0777 "$sites_dir" "$sites_dir/files-e2e.local"
-cp "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" "$api_ctx/Dockerfile"
+cp "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" "$api_ctx/Dockerfile"
 cp "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh" "$api_ctx/seed-admin.sh"
 cp "$script_dir/Dockerfile" "$node_ctx/Dockerfile"
 cp "$script_dir/start-node.sh" "$node_ctx/start-node.sh"
+bash "$repo_root/tests/e2e/hosting/fixtures/sprint3/prepare-node-base.sh" "$node_ctx/Dockerfile"
 
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/Cargo.toml" -p fusionpanel-api -p fusionpanel-cli
-RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --bin fusionpanel-agent --bin fusionpanel-nginx-helper
+RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --target-dir "$repo_root/target" --bin fusionpanel-agent --bin fusionpanel-nginx-helper
 npm --prefix "$repo_root/frontend" run build
 
 DOCKER_BUILDKIT=0 docker build --file "$api_ctx/Dockerfile" --tag "$FUSIONPANEL_S8_API_IMAGE" "$api_ctx"
@@ -81,4 +82,4 @@ export FUSIONPANEL_FRONTEND_URL="http://127.0.0.1:${api_port}"
 export FUSIONPANEL_NGINX_URL="http://127.0.0.1:${nginx_port}"
 
 "$browser_dir/node_modules/.bin/playwright" test \
-  --config "$hosting_dir/playwright.sprint8.config.mjs"
+  --config "$hosting_dir/playwright.sprint8.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-8"
