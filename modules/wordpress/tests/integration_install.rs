@@ -6,6 +6,7 @@ use wordpress::install::{GeneratedDbCredentials, Orchestrator};
 use wordpress::wp_cli::{commands::WpCli, WpCliExecutor};
 
 #[tokio::test]
+#[ignore = "requires MariaDB and wp-cli in the host environment"]
 async fn test_atomic_install_integration() {
     let mariadb_output = Command::new("mysql").arg("--version").output();
 
