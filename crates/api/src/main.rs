@@ -34,6 +34,7 @@ mod files;
 mod finops;
 mod ga_ext;
 mod ga_v3;
+mod gameday_redteam;
 mod geo_dns;
 mod gitops;
 mod gpu_inference;
@@ -373,6 +374,7 @@ fn app(state: AppState) -> Router {
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(ga_v3::routes())
+        .merge(gameday_redteam::routes())
         .merge(telemetry::routes())
         .merge(realtime::routes())
         .merge(otel_ext::routes())
