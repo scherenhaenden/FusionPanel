@@ -27,6 +27,7 @@ mod databases;
 mod databases_backend;
 mod deployments;
 mod dev_portal;
+mod distributed_gpu;
 mod dns;
 mod edge_functions;
 mod federation;
@@ -386,6 +387,7 @@ fn app(state: AppState) -> Router {
         .merge(oci_registry::routes())
         .merge(gitops::routes())
         .merge(gpu_inference::routes())
+        .merge(distributed_gpu::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
         .merge(dev_portal::routes())
