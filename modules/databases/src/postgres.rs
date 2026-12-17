@@ -352,10 +352,16 @@ impl DatabaseAdapter for PostgresAdapter {
             ));
         }
 
-        // Then grant privileges on all tables in public schema
+        // PostgreSQL 15+ no longer grants CREATE on public to every user.
+        // Explicitly grant schema access and permit object creation only for ALL.
+        let schema_privs = if privs == "ALL" || privs == "ALL PRIVILEGES" {
+            "USAGE, CREATE"
+        } else {
+            "USAGE"
+        };
         let sql = format!(
-            "GRANT {} ON ALL TABLES IN SCHEMA public TO \"{}\";",
-            privs, plan.username.0
+            "GRANT {schema_privs} ON SCHEMA public TO \"{}\"; GRANT {privs} ON ALL TABLES IN SCHEMA public TO \"{}\";",
+            plan.username.0, plan.username.0
         );
 
         let mut cmd = self.build_cmd("psql");

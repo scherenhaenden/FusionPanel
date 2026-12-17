@@ -19,6 +19,19 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if !args.is_empty() {
+        if args.len() == 2 && args[0] == "--enroll-wireguard" {
+            if let Err(error) = agent::mesh::enroll_wireguard(Path::new(&args[1])) {
+                eprintln!("WireGuard enrollment failed: {error}");
+                process::exit(1);
+            }
+            println!("WireGuard peer enrolled in runtime configuration");
+            return;
+        }
+        eprintln!("Usage: fusionpanel-agent [--enroll-wireguard INVENTORY_PATH]");
+        process::exit(2);
+    }
     let mode_text = env::var("FUSIONPANEL_AGENT_MODE").ok();
     let legacy_environment_present = [
         "FUSIONPANEL_AGENT_URL",
@@ -35,6 +48,18 @@ async fn main() {
         }
     };
 
+    if matches!(mode, AgentMode::LegacyWebSocket)
+        && [
+            "FUSIONPANEL_MESH_CA",
+            "FUSIONPANEL_MESH_CLIENT_CERT",
+            "FUSIONPANEL_MESH_CLIENT_KEY",
+        ]
+        .iter()
+        .any(|key| env::var_os(key).is_some())
+    {
+        eprintln!("Mesh credentials require HTTP agent mode");
+        process::exit(1);
+    }
     let result = match mode {
         AgentMode::Http => run_http_worker().await,
         AgentMode::LegacyWebSocket => run_legacy_websocket().await,

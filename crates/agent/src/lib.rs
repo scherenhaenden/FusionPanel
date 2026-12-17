@@ -2,6 +2,9 @@
 
 pub mod acme;
 pub mod backup_driver;
+pub mod build_compose_host;
+pub mod build_logs;
+pub mod build_runtime;
 pub mod container_driver;
 pub mod cron_driver;
 pub mod daemon;
@@ -12,10 +15,13 @@ pub mod executor;
 pub mod files;
 pub mod heartbeat;
 pub mod mail_driver;
+pub mod mesh;
 pub mod metrics;
 pub mod migration_driver;
+pub mod migration_telemetry_host;
 pub mod mode;
 pub mod nginx_helper_rpc;
+pub mod podman_host;
 pub mod protocol;
 pub mod security_driver;
 pub mod wordpress_driver;

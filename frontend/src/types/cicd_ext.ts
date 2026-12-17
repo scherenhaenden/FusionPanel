@@ -1,4 +1,4 @@
-export type CicdBuildSystem = 'nixpacks' | 'buildpacks';
+export type CicdBuildSystem = 'nixpacks' | 'buildpacks' | 'podman-dockerfile';
 export type CicdBuildLanguage = 'nodejs' | 'python' | 'rust' | 'go' | 'static';
 export type CicdGitProvider = 'github' | 'gitlab' | 'gitea' | 'git_push';
 export type CicdEnvironment = 'staging' | 'production';

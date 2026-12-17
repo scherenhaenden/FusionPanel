@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { JobLogEntry, JobRecord, JobState } from '../../types';
@@ -64,42 +65,54 @@ export const JobsView: React.FC = () => {
 
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stream: EventSource | undefined;
+    let streaming = false;
+    if (typeof EventSource !== 'undefined') {
+      stream = new EventSource(`/v1/realtime/jobs/${encodeURIComponent(selectedJobId)}`);
+      stream.onopen = () => { streaming = true; };
+      stream.onerror = () => { streaming = false; };
+      stream.addEventListener('job-log', (event) => {
+        if (!current) return;
+        try {
+          const incoming = JSON.parse((event as MessageEvent).data) as { logs: JobLogEntry[] };
+          setLogs((previous) => {
+            const entries = new Map(previous.map((log) => [log.sequence, log]));
+            for (const log of incoming.logs) entries.set(log.sequence, log);
+            return [...entries.values()].sort((a, b) => a.sequence - b.sequence);
+          });
+        } catch { streaming = false; }
+      });
+    }
     const poll = async () => {
       try {
-        const [job, jobLogs] = await Promise.all([
-          api.getJob(selectedJobId),
-          api.getJobLogs(selectedJobId),
-        ]);
+        const job = await api.getJob(selectedJobId);
         if (!current) return;
-        setSelectedJob(job);
-        setJobs((currentJobs) => {
-          const alreadyListed = currentJobs.some((currentJob) => currentJob.id === job.id);
-          return alreadyListed
-            ? currentJobs.map((currentJob) => (currentJob.id === job.id ? job : currentJob))
-            : [job, ...currentJobs];
-        });
-        setLogs(jobLogs);
-        setDetailsError(null);
-        if (activeStates.includes(job.state)) {
-          timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        if (!streaming || !activeStates.includes(job.state)) {
+          const jobLogs = await api.getJobLogs(selectedJobId);
+          if (!current) return;
+          setLogs(jobLogs);
         }
+        setSelectedJob(job);
+        setJobs((previous) => previous.some((item) => item.id === job.id)
+          ? previous.map((item) => item.id === job.id ? job : item) : [job, ...previous]);
+        setDetailsError(null);
+        if (activeStates.includes(job.state)) timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        else stream?.close();
       } catch (loadError) {
         if (current) {
           setDetailsError(messageFromError(loadError));
-          if (!selectedJob || activeStates.includes(selectedJob.state)) {
-            timer = setTimeout(() => void poll(), RETRY_INTERVAL_MS);
-          }
+          timer = setTimeout(() => void poll(), RETRY_INTERVAL_MS);
         }
       } finally {
         if (current) setDetailsLoading(false);
       }
     };
-
     setDetailsLoading(true);
     setDetailsError(null);
     void poll();
     return () => {
       current = false;
+      stream?.close();
       if (timer) clearTimeout(timer);
     };
   }, [selectedJobId, detailsRetry]);
@@ -133,7 +146,7 @@ export const JobsView: React.FC = () => {
     <main className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Jobs</h1>
+          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">{t("Jobs")}</h1>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Queue a supported agent operation and follow its persisted status and logs.
           </p>
@@ -162,19 +175,19 @@ export const JobsView: React.FC = () => {
       {jobsError && (
         <div role="alert" className="rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
           <p>{jobsError}</p>
-          <button type="button" onClick={() => void loadJobs()} className="mt-2 underline">Retry</button>
+          <button type="button" onClick={() => void loadJobs()} className="mt-2 underline">{t("Retry")}</button>
         </div>
       )}
 
       <section aria-labelledby="jobs-list-heading" className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800">
         <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-700">
-          <h2 id="jobs-list-heading" className="font-semibold text-gray-900 dark:text-white">Job history</h2>
+          <h2 id="jobs-list-heading" className="font-semibold text-gray-900 dark:text-white">{t("Job history")}</h2>
         </div>
         {isLoading && jobs.length === 0 ? (
           <p role="status" className="p-6 text-gray-600 dark:text-gray-300">Loading jobs…</p>
         ) : jobsError && jobs.length === 0 ? null : jobs.length === 0 ? (
           <div className="p-6">
-            <p className="font-medium text-gray-900 dark:text-white">No jobs yet.</p>
+            <p className="font-medium text-gray-900 dark:text-white">{t("No jobs yet.")}</p>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Use “Run System Info Job” to enqueue a supported operation.</p>
           </div>
         ) : (
@@ -182,11 +195,11 @@ export const JobsView: React.FC = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left dark:divide-gray-700">
               <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-900 dark:text-gray-400">
                 <tr>
-                  <th scope="col" className="px-5 py-3">Job</th>
-                  <th scope="col" className="px-5 py-3">Status</th>
-                  <th scope="col" className="px-5 py-3">Created</th>
-                  <th scope="col" className="px-5 py-3">Worker</th>
-                  <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>
+                  <th scope="col" className="px-5 py-3">{t("Job")}</th>
+                  <th scope="col" className="px-5 py-3">{t("Status")}</th>
+                  <th scope="col" className="px-5 py-3">{t("Created")}</th>
+                  <th scope="col" className="px-5 py-3">{t("Worker")}</th>
+                  <th scope="col" className="px-5 py-3"><span className="sr-only">{t("Actions")}</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -246,10 +259,10 @@ export const JobsView: React.FC = () => {
           {selectedJob && (
             <div className="mt-4 grid gap-5 md:grid-cols-2">
               <div className="space-y-3">
-                <div><span className="text-sm text-gray-500 dark:text-gray-400">State</span><div className="mt-1"><JobStatus state={selectedJob.state} /></div></div>
-                <div><span className="text-sm text-gray-500 dark:text-gray-400">Worker</span><p className="mt-1 break-all text-sm text-gray-900 dark:text-white">{selectedJob.worker_id || 'Not claimed'}</p></div>
-                <div><span className="text-sm text-gray-500 dark:text-gray-400">Updated</span><p className="mt-1 text-sm text-gray-900 dark:text-white">{formatDate(selectedJob.updated_at)}</p></div>
-                {selectedJob.error_text && <div role="alert"><span className="text-sm text-gray-500 dark:text-gray-400">Error</span><p className="mt-1 whitespace-pre-wrap text-sm text-red-700 dark:text-red-300">{selectedJob.error_text}</p></div>}
+                <div><span className="text-sm text-gray-500 dark:text-gray-400">{t("State")}</span><div className="mt-1"><JobStatus state={selectedJob.state} /></div></div>
+                <div><span className="text-sm text-gray-500 dark:text-gray-400">{t("Worker")}</span><p className="mt-1 break-all text-sm text-gray-900 dark:text-white">{selectedJob.worker_id || 'Not claimed'}</p></div>
+                <div><span className="text-sm text-gray-500 dark:text-gray-400">{t("Updated")}</span><p className="mt-1 text-sm text-gray-900 dark:text-white">{formatDate(selectedJob.updated_at)}</p></div>
+                {selectedJob.error_text && <div role="alert"><span className="text-sm text-gray-500 dark:text-gray-400">{t("Error")}</span><p className="mt-1 whitespace-pre-wrap text-sm text-red-700 dark:text-red-300">{selectedJob.error_text}</p></div>}
                 <div><span className="text-sm text-gray-500 dark:text-gray-400">Request</span><pre className="mt-1 overflow-x-auto rounded bg-gray-50 p-3 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-200">{JSON.stringify(selectedJob.payload, null, 2)}</pre></div>
               </div>
 

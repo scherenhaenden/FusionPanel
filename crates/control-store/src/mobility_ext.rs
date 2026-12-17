@@ -747,6 +747,9 @@ impl ControlStore {
         spec: &AtomicProvisionSpec,
         now: &str,
     ) -> Result<AtomicProvisionOutcome, StoreError> {
+        // Composite mobility writes span SQLite repositories. Refuse before any
+        // side effects when websites have moved to PostgreSQL.
+        self.require_sqlite_websites()?;
         self.ensure_mobility_ext_tables()?;
 
         // Resolve target node: either explicit or load-aware scheduler recommendation
@@ -1092,6 +1095,9 @@ impl ControlStore {
         spec: &WorkloadTransferSpec,
         now: &str,
     ) -> Result<WorkloadTransferOutcome, StoreError> {
+        // Composite mobility writes span SQLite repositories. Refuse before any
+        // side effects when websites have moved to PostgreSQL.
+        self.require_sqlite_websites()?;
         self.ensure_mobility_ext_tables()?;
         if spec.mode != "move" && spec.mode != "copy" {
             return Err(StoreError::Parse(

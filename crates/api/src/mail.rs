@@ -1717,7 +1717,7 @@ mod tests {
             identity_store,
             control_store: Arc::new(Mutex::new(control_store)),
             jobs_store: Arc::new(Mutex::new(
-                fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
             )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),

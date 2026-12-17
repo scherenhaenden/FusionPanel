@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MailPolicyLogsPanel } from '../../components/Sprint27Panels';
 import {
@@ -675,9 +676,7 @@ export const MailView: React.FC = () => {
             type="button"
             onClick={() => void loadInitialData()}
             className="px-3 py-1 bg-red-900/70 hover:bg-red-800 text-red-100 rounded text-xs"
-          >
-            Retry
-          </button>
+          >{t("Retry")}</button>
         </div>
       )}
 
@@ -715,9 +714,7 @@ export const MailView: React.FC = () => {
                 type="button"
                 onClick={() => setConfirmTarget(null)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
-              >
-                Cancel
-              </button>
+              >{t("Cancel")}</button>
               <button
                 type="button"
                 disabled={isSubmitting}
@@ -801,7 +798,7 @@ export const MailView: React.FC = () => {
                   onChange={(e) => setDomainDnsZoneId(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm"
                 >
-                  <option value="">None</option>
+                  <option value="">{t("None")}</option>
                   {dnsZones.map((zone) => (
                     <option key={zone.id} value={zone.id}>
                       {zone.domain} ({zone.state})
@@ -815,16 +812,14 @@ export const MailView: React.FC = () => {
                   checked={domainActive}
                   onChange={(e) => setDomainActive(e.target.checked)}
                 />
-                <span>Active</span>
+                <span>{t("Active")}</span>
               </label>
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsDomainModalOpen(false)}
                   className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
-                >
-                  Cancel
-                </button>
+                >{t("Cancel")}</button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
@@ -939,8 +934,8 @@ export const MailView: React.FC = () => {
                     <tr className="border-b border-slate-800 text-xs font-medium text-slate-400 uppercase">
                       <th className="py-2 px-3">Address</th>
                       <th className="py-2 px-3">Quota</th>
-                      <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3 text-right">Actions</th>
+                      <th className="py-2 px-3">{t("Status")}</th>
+                      <th className="py-2 px-3 text-right">{t("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-sm">
@@ -974,9 +969,7 @@ export const MailView: React.FC = () => {
                                 setMailboxValidationError(null);
                               }}
                               className="text-xs text-sky-400 hover:text-sky-300"
-                            >
-                              Edit
-                            </button>
+                            >{t("Edit")}</button>
                             <button
                               type="button"
                               onClick={() =>
@@ -987,9 +980,7 @@ export const MailView: React.FC = () => {
                                 })
                               }
                               className="text-xs text-red-400 hover:text-red-300"
-                            >
-                              Delete
-                            </button>
+                            >{t("Delete")}</button>
                           </td>
                         </tr>
                       ))
@@ -1050,7 +1041,7 @@ export const MailView: React.FC = () => {
                         checked={mailboxActive}
                         onChange={(e) => setMailboxActive(e.target.checked)}
                       />
-                      <span>Active</span>
+                      <span>{t("Active")}</span>
                     </label>
                     <div className="flex gap-2">
                       {editingMailboxId && (
@@ -1064,9 +1055,7 @@ export const MailView: React.FC = () => {
                             setMailboxActive(true);
                           }}
                           className="px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200"
-                        >
-                          Cancel
-                        </button>
+                        >{t("Cancel")}</button>
                       )}
                       <button
                         type="submit"
@@ -1086,10 +1075,10 @@ export const MailView: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-800 text-xs font-medium text-slate-400 uppercase">
-                      <th className="py-2 px-3">Source</th>
+                      <th className="py-2 px-3">{t("Source")}</th>
                       <th className="py-2 px-3">Destinations</th>
-                      <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3 text-right">Actions</th>
+                      <th className="py-2 px-3">{t("Status")}</th>
+                      <th className="py-2 px-3 text-right">{t("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-sm">
@@ -1122,9 +1111,7 @@ export const MailView: React.FC = () => {
                                 setAliasValidationError(null);
                               }}
                               className="text-xs text-sky-400 hover:text-sky-300"
-                            >
-                              Edit
-                            </button>
+                            >{t("Edit")}</button>
                             <button
                               type="button"
                               onClick={() =>
@@ -1135,9 +1122,7 @@ export const MailView: React.FC = () => {
                                 })
                               }
                               className="text-xs text-red-400 hover:text-red-300"
-                            >
-                              Delete
-                            </button>
+                            >{t("Delete")}</button>
                           </td>
                         </tr>
                       ))
@@ -1185,7 +1170,7 @@ export const MailView: React.FC = () => {
                         checked={aliasActive}
                         onChange={(e) => setAliasActive(e.target.checked)}
                       />
-                      <span>Active</span>
+                      <span>{t("Active")}</span>
                     </label>
                     <div className="flex gap-2">
                       {editingAliasId && (
@@ -1198,9 +1183,7 @@ export const MailView: React.FC = () => {
                             setAliasActive(true);
                           }}
                           className="px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200"
-                        >
-                          Cancel
-                        </button>
+                        >{t("Cancel")}</button>
                       )}
                       <button
                         type="submit"
@@ -1310,7 +1293,7 @@ export const MailView: React.FC = () => {
                       onChange={(e) => setDkimDnsZoneId(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm"
                     >
-                      <option value="">None</option>
+                      <option value="">{t("None")}</option>
                       {dnsZones.map((zone) => (
                         <option key={zone.id} value={zone.id}>
                           {zone.domain} ({zone.state})
@@ -1325,7 +1308,7 @@ export const MailView: React.FC = () => {
                         checked={dkimEnabled}
                         onChange={(e) => setDkimEnabled(e.target.checked)}
                       />
-                      <span>Enabled</span>
+                      <span>{t("Enabled")}</span>
                     </label>
                     <label className="flex items-center gap-1.5 text-xs text-slate-300">
                       <input

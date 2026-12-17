@@ -205,12 +205,13 @@ trap 'exit 143' TERM
 
 sprint3_stage_build_context \
   "$api_build_context" \
-  "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" \
+  "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" \
   "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh"
 sprint3_stage_build_context \
   "$node_build_context" \
   "$fixture_dir/Dockerfile" \
   "$fixture_dir/start-node.sh"
+bash "$repo_root/tests/e2e/hosting/fixtures/sprint3/prepare-node-base.sh" "$node_build_context/Dockerfile"
 export FUSIONPANEL_S3_API_BUILD_CONTEXT="$api_build_context"
 export FUSIONPANEL_S3_NODE_BUILD_CONTEXT="$node_build_context"
 
@@ -227,7 +228,12 @@ if ! docker_compose_version=$(docker compose version) || [ -z "$docker_compose_v
   printf 'BLOCKED: could not record the Docker Compose version.\n' >&2
   exit 2
 fi
-if docker_buildx_version=$(docker buildx version 2>/dev/null) && [ -n "$docker_buildx_version" ]; then
+if [ "${FUSIONPANEL_S43_LEGACY_DOCKER_BUILD:-0}" = 1 ]; then
+  # The hosted identity lane uses the existing legacy build path to avoid
+  # starting a separate Buildx daemon container.
+  docker_buildx_version="disabled-for-hosted-identity-lane"
+  use_buildx=0
+elif docker_buildx_version=$(docker buildx version 2>/dev/null) && [ -n "$docker_buildx_version" ]; then
   use_buildx=1
 else
   docker_buildx_version="legacy-docker-build"
@@ -280,11 +286,15 @@ if [ "$use_buildx" -eq 1 ]; then
     --file "$api_build_context/Dockerfile" \
     --tag "$FUSIONPANEL_S3_API_IMAGE" \
     --load "$api_build_context"
-  docker buildx build \
+  if [ -n "${FUSIONPANEL_S43_NODE_BASE:-}" ]; then
+    DOCKER_BUILDKIT=0 docker build --file "$node_build_context/Dockerfile" --tag "$FUSIONPANEL_S3_NODE_IMAGE" "$node_build_context"
+  else
+    docker buildx build \
     --builder "$builder_name" \
     --file "$node_build_context/Dockerfile" \
     --tag "$FUSIONPANEL_S3_NODE_IMAGE" \
     --load "$node_build_context"
+  fi
 else
   DOCKER_BUILDKIT=0 docker build \
     --file "$api_build_context/Dockerfile" \
@@ -321,12 +331,17 @@ export FUSIONPANEL_S4_HTTPS_PORT="${nginx_https_port}"
 export FUSIONPANEL_S3_NGINX_CONFIG="$fixture_dir/nginx.conf"
 
 "$browser_dir/node_modules/.bin/playwright" test \
-  --config "$hosting_dir/playwright.sprint4.config.mjs"
+  --config "$hosting_dir/playwright.sprint4.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-4"
 
-if compose exec -T node sh -c \
-  'test -d /etc/nginx/fusionpanel/sites-enabled \
-   && ls /etc/nginx/fusionpanel/tls/acme-site.test/fullchain-*.pem >/dev/null 2>&1 \
-   && test ! -e /etc/nginx/fusionpanel/tls/custom-site.test'; then
+if compose exec -T node sh -c '
+  root=/etc/nginx/fusionpanel
+  acme="$root/sites-enabled/acme-site.test.conf"
+  custom="$root/sites-enabled/custom-site.test.conf"
+  test -f "$acme" && test -f "$custom" &&
+  grep -q "ssl_certificate .*certs/" "$acme" &&
+  test "$(find "$root/certs" -type f -name "fullchain-*.pem" | wc -l)" -eq 1 &&
+  ! grep -q "ssl_certificate" "$custom"
+'; then
   printf 'PASS: ACME cert persisted and deleted Custom PEM cert was cleaned up.\n'
 else
   printf 'TLS file state on node did not match Sprint 4 expectations.\n' >&2
