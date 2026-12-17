@@ -22,14 +22,14 @@ fn test_default_bot_jail() {
 
 #[test]
 fn test_generate_jail_config() {
-    let mut jail = NginxBadBotJail::default();
-    jail.name = "custom-badbots".to_string();
-    jail.maxretry = 5;
-    jail.findtime = 300;
-    jail.bantime = 3600;
-    jail.log_paths = vec![
-        "/opt/nginx/logs/access.log".to_string()
-    ];
+    let jail = NginxBadBotJail {
+        name: "custom-badbots".to_string(),
+        maxretry: 5,
+        findtime: 300,
+        bantime: 3600,
+        log_paths: vec!["/opt/nginx/logs/access.log".to_string()],
+        ..Default::default()
+    };
 
     let config = jail.generate_jail_config();
 
@@ -47,34 +47,41 @@ fn test_generate_jail_config() {
 
 #[test]
 fn test_generate_filter_config() {
-    let mut jail = NginxBadBotJail::default();
-    jail.bad_bots = vec![
-        "EvilBot".to_string(),
-        "NaughtySpider".to_string(),
-    ];
+    let jail = NginxBadBotJail {
+        bad_bots: vec!["EvilBot".to_string(), "NaughtySpider".to_string()],
+        ..Default::default()
+    };
 
     let config = jail.generate_filter_config();
 
     assert!(config.contains("[Definition]"));
     assert!(config.contains("ignoreregex = "));
 
-    let expected_failregex = "failregex = ^<HOST> -.*\"(GET|POST|HEAD).*HTTP.*\" .*\"(?:EvilBot|NaughtySpider)\".*$";
+    let expected_failregex =
+        "failregex = ^<HOST> -.*\"(GET|POST|HEAD).*HTTP.*\" .*\"(?:EvilBot|NaughtySpider)\".*$";
     assert!(config.contains(expected_failregex));
 }
 
 #[test]
 fn test_multiple_log_paths() {
-    let mut jail = NginxBadBotJail::default();
-    jail.log_paths = vec![
-        "/var/log/nginx/access.log".to_string(),
-        "/var/log/nginx/error.log".to_string(),
-        "/var/log/nginx/custom.log".to_string(),
-    ];
+    let jail = NginxBadBotJail {
+        log_paths: vec![
+            "/var/log/nginx/access.log".to_string(),
+            "/var/log/nginx/error.log".to_string(),
+            "/var/log/nginx/custom.log".to_string(),
+        ],
+        ..Default::default()
+    };
 
     let config = jail.generate_jail_config();
 
-    assert!(config.contains("logpath = /var/log/nginx/access.log /var/log/nginx/error.log /var/log/nginx/custom.log"));
+    assert!(config.contains(
+        "logpath = /var/log/nginx/access.log /var/log/nginx/error.log /var/log/nginx/custom.log"
+    ));
 
-    let logpath_count = config.lines().filter(|line| line.starts_with("logpath = ")).count();
+    let logpath_count = config
+        .lines()
+        .filter(|line| line.starts_with("logpath = "))
+        .count();
     assert_eq!(logpath_count, 1);
 }

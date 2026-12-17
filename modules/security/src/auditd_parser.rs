@@ -97,7 +97,8 @@ impl AuditEvent {
         }
 
         let uid = self.uid().unwrap_or(4294967295);
-        let euid = self.get_field(AuditRecordType::Syscall, "euid")
+        let euid = self
+            .get_field(AuditRecordType::Syscall, "euid")
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(4294967295);
 
@@ -106,19 +107,27 @@ impl AuditEvent {
 
     pub fn get_command_line(&self) -> Vec<String> {
         let mut args = Vec::new();
-        if let Some(execve_record) = self.records.iter().find(|r| r.record_type == AuditRecordType::Execve) {
+        if let Some(execve_record) = self
+            .records
+            .iter()
+            .find(|r| r.record_type == AuditRecordType::Execve)
+        {
             let mut i = 0;
             while let Some(arg) = execve_record.fields.get(&format!("a{}", i)) {
                 args.push(arg.clone());
                 i += 1;
             }
-            if let Some(argc) = execve_record.fields.get("argc").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some(argc) = execve_record
+                .fields
+                .get("argc")
+                .and_then(|s| s.parse::<usize>().ok())
+            {
                 if args.len() < argc {
                     // Try parsing argc arguments
                     for j in i..argc {
-                       if let Some(arg) = execve_record.fields.get(&format!("a{}", j)) {
-                           args.push(arg.clone());
-                       }
+                        if let Some(arg) = execve_record.fields.get(&format!("a{}", j)) {
+                            args.push(arg.clone());
+                        }
                     }
                 }
             }
@@ -131,7 +140,10 @@ impl AuditEvent {
     pub fn is_suspicious_root_command(&self) -> bool {
         let is_root = self.uid() == Some(0)
             || self.auid() == Some(0)
-            || self.get_field(AuditRecordType::Syscall, "euid").and_then(|s| s.parse::<u32>().ok()) == Some(0);
+            || self
+                .get_field(AuditRecordType::Syscall, "euid")
+                .and_then(|s| s.parse::<u32>().ok())
+                == Some(0);
 
         if !is_root {
             return false;
@@ -155,7 +167,9 @@ impl AuditEvent {
             "curl http",
         ];
 
-        suspicious_patterns.iter().any(|pattern| cmd.contains(pattern))
+        suspicious_patterns
+            .iter()
+            .any(|pattern| cmd.contains(pattern))
     }
 }
 
@@ -182,8 +196,12 @@ impl AuditdParser {
         if let Some(record) = Self::parse_record(line) {
             let msg_id = record.msg_id.clone();
 
-            let event = self.events.entry(msg_id.clone()).or_insert_with(|| AuditEvent::new(msg_id.clone()));
-            let is_proctitle = record.record_type == AuditRecordType::Other("PROCTITLE".to_string());
+            let event = self
+                .events
+                .entry(msg_id.clone())
+                .or_insert_with(|| AuditEvent::new(msg_id.clone()));
+            let is_proctitle =
+                record.record_type == AuditRecordType::Other("PROCTITLE".to_string());
             let is_eoe = record.record_type == AuditRecordType::Other("EOE".to_string());
             let is_user_cmd = record.record_type == AuditRecordType::UserCmd;
 
@@ -211,7 +229,9 @@ impl AuditdParser {
                 } else if k == "msg" {
                     // It can be msg=audit(...) or msg='cwd="..."'
                     if v.starts_with("audit(") {
-                        if let Some(id) = v.strip_prefix("audit(").and_then(|s| s.strip_suffix("):")) {
+                        if let Some(id) =
+                            v.strip_prefix("audit(").and_then(|s| s.strip_suffix("):"))
+                        {
                             msg_id = Some(id.to_string());
                         }
                     } else if v.starts_with('\'') {
@@ -246,7 +266,7 @@ impl AuditdParser {
     }
 
     fn decode_hex(hex_str: &str) -> Result<Vec<u8>, ()> {
-        if hex_str.len() % 2 != 0 {
+        if !hex_str.len().is_multiple_of(2) {
             return Err(());
         }
 
@@ -268,12 +288,18 @@ impl AuditdParser {
 
         // If it looks like hex (only 0-9a-fA-F) and even length
         // Must contain at least one letter so we don't treat plain numbers like "1000" as hex string
-        if val.len() % 2 == 0 && val.chars().all(|c| c.is_ascii_hexdigit()) && val.chars().any(|c| c.is_ascii_alphabetic()) {
+        if val.len().is_multiple_of(2)
+            && val.chars().all(|c| c.is_ascii_hexdigit())
+            && val.chars().any(|c| c.is_ascii_alphabetic())
+        {
             if let Ok(bytes) = Self::decode_hex(val) {
                 if let Ok(s) = String::from_utf8(bytes) {
                     // Null terminated string handling from auditd
                     // Ensure the decoded string is mostly printable ASCII to avoid accidentally decoding valid numbers that happen to contain A-F
-                    if s.chars().all(|c| c.is_ascii() && (c.is_ascii_graphic() || c.is_ascii_whitespace() || c == '\0')) {
+                    if s.chars().all(|c| {
+                        c.is_ascii()
+                            && (c.is_ascii_graphic() || c.is_ascii_whitespace() || c == '\0')
+                    }) {
                         return s.trim_end_matches('\0').to_string();
                     }
                 }

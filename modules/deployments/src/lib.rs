@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod artifact_verifier;
 pub mod build;
 pub mod builder;
 pub mod domain;
@@ -11,4 +12,3 @@ pub mod types;
 pub mod webhook;
 pub mod webhooks;
 pub mod workflow;
-pub mod artifact_verifier;

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use security::totp_auth::{TotpAuthenticator, TotpError, generate_totp};
+use security::totp_auth::{generate_totp, TotpAuthenticator, TotpError};
 
 #[test]
 fn test_rfc_6238_vectors() {
@@ -27,10 +27,10 @@ fn test_drift_and_replay() {
     let secret_b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // Base32 for "12345678901234567890"
 
     let time = 59;
-    
+
     // Test code for current step
     let code_curr = "287082";
-    
+
     // Verify successful for current step
     assert!(auth.verify(secret_b32, code_curr, time).is_ok());
 

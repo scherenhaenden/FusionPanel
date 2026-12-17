@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use security::{AuditdParser};
+use security::AuditdParser;
 
 #[test]
 fn test_auditd_parser_basic_syscall() {
@@ -58,10 +58,16 @@ fn test_auditd_parser_user_cmd() {
 fn test_auditd_hex_decoding() {
     // "chmod 777 /etc/passwd"
     let hex_val = "63686D6F6420373737202F6574632F706173737764";
-    assert_eq!(AuditdParser::decode_audit_value(hex_val), "chmod 777 /etc/passwd");
+    assert_eq!(
+        AuditdParser::decode_audit_value(hex_val),
+        "chmod 777 /etc/passwd"
+    );
 
     // quoted string
-    assert_eq!(AuditdParser::decode_audit_value("\"/bin/bash\""), "/bin/bash");
+    assert_eq!(
+        AuditdParser::decode_audit_value("\"/bin/bash\""),
+        "/bin/bash"
+    );
 
     // normal string
     assert_eq!(AuditdParser::decode_audit_value("success"), "success");

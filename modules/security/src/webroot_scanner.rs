@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::os::unix::fs::PermissionsExt;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Severity {
@@ -42,11 +42,11 @@ impl WebrootScanner {
     pub fn scan<P: AsRef<Path>>(&self, root: P) -> io::Result<ScanReport> {
         let mut report = ScanReport::default();
         let root_path = root.as_ref();
-        
+
         if root_path.exists() {
             self.scan_path(root_path, &mut report)?;
         }
-        
+
         Ok(report)
     }
 
@@ -60,7 +60,7 @@ impl WebrootScanner {
                     message: "Path is world-writable".to_string(),
                 });
             }
-            
+
             if metadata.file_type().is_symlink() {
                 return Ok(()); // Do not traverse symlinks
             }
@@ -68,10 +68,8 @@ impl WebrootScanner {
 
         if path.is_dir() {
             if let Ok(entries) = fs::read_dir(path) {
-                for entry in entries {
-                    if let Ok(entry) = entry {
-                        self.scan_path(&entry.path(), report)?;
-                    }
+                for entry in entries.flatten() {
+                    self.scan_path(&entry.path(), report)?;
                 }
             }
         } else if path.is_file() {
@@ -83,14 +81,14 @@ impl WebrootScanner {
 
     fn scan_file(&self, path: &Path, report: &mut ScanReport) -> io::Result<()> {
         let path_str = path.to_string_lossy().replace('\\', "/");
-        
-        let is_upload_dir = path_str.contains("/uploads/") 
-            || path_str.contains("/media/") 
+
+        let is_upload_dir = path_str.contains("/uploads/")
+            || path_str.contains("/media/")
             || path_str.contains("/images/");
-            
-        let is_executable_ext = path_str.ends_with(".php") 
-            || path_str.ends_with(".cgi") 
-            || path_str.ends_with(".php5") 
+
+        let is_executable_ext = path_str.ends_with(".php")
+            || path_str.ends_with(".cgi")
+            || path_str.ends_with(".php5")
             || path_str.ends_with(".phtml");
 
         if is_upload_dir && is_executable_ext {
@@ -111,7 +109,7 @@ impl WebrootScanner {
 
         if let Ok(content) = fs::read(path) {
             let content_lossy = String::from_utf8_lossy(&content);
-            
+
             if content_lossy.contains("eval(base64_decode") {
                 report.findings.push(ScanFinding {
                     path: path.to_path_buf(),
@@ -119,9 +117,11 @@ impl WebrootScanner {
                     rule_id: "WEBSHELL_PATTERN".to_string(),
                     message: "Found eval(base64_decode) pattern".to_string(),
                 });
-            } else if content_lossy.contains("system(/home/edward/Development/web-panel/FusionPanel") 
-                || content_lossy.contains("passthru(/home/edward/Development/web-panel/FusionPanel") 
-                || content_lossy.contains("shell_exec(/home/edward/Development/web-panel/FusionPanel")
+            } else if content_lossy
+                .contains("system(/home/edward/Development/web-panel/FusionPanel")
+                || content_lossy.contains("passthru(/home/edward/Development/web-panel/FusionPanel")
+                || content_lossy
+                    .contains("shell_exec(/home/edward/Development/web-panel/FusionPanel")
             {
                 report.findings.push(ScanFinding {
                     path: path.to_path_buf(),

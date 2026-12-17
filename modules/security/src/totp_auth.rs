@@ -2,7 +2,6 @@
 
 use std::collections::{HashSet, VecDeque};
 
-
 #[derive(Debug, thiserror::Error)]
 pub enum TotpError {
     #[error("Invalid Base32 secret")]
@@ -32,7 +31,8 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     }
     buf.extend_from_slice(&ml.to_be_bytes());
 
-    for chunk in buf.chunks_exact(64) {
+    let (chunks, _) = buf.as_chunks::<64>();
+    for chunk in chunks {
         let mut w = [0u32; 80];
         for i in 0..16 {
             w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
@@ -47,7 +47,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         let mut d = h[3];
         let mut e = h[4];
 
-        for i in 0..80 {
+        for (i, &w_i) in w.iter().enumerate() {
             let (f, k) = match i {
                 0..=19 => ((b & c) | (!b & d), 0x5A827999),
                 20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
@@ -61,7 +61,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
                 .wrapping_add(f)
                 .wrapping_add(e)
                 .wrapping_add(k)
-                .wrapping_add(w[i]);
+                .wrapping_add(w_i);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -160,6 +160,12 @@ pub struct TotpAuthenticator {
     used_set: HashSet<(String, u64)>,
 }
 
+impl Default for TotpAuthenticator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TotpAuthenticator {
     pub fn new() -> Self {
         Self {
@@ -179,10 +185,15 @@ impl TotpAuthenticator {
         }
     }
 
-    pub fn verify(&mut self, secret_b32: &str, code: &str, current_time: u64) -> Result<(), TotpError> {
+    pub fn verify(
+        &mut self,
+        secret_b32: &str,
+        code: &str,
+        current_time: u64,
+    ) -> Result<(), TotpError> {
         let secret = decode_base32(secret_b32)?;
         let current_step = current_time / TIMESTEP;
-        
+
         self.prune_old_codes(current_step);
 
         for step in (current_step.saturating_sub(1))..=(current_step + 1) {

@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -80,6 +79,12 @@ pub struct ComplianceReport {
 
 pub struct PciDssAuditor;
 
+impl Default for PciDssAuditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PciDssAuditor {
     pub fn new() -> Self {
         Self
@@ -93,7 +98,11 @@ impl PciDssAuditor {
         let mut req4_2_1_status = ComplianceStatus::Pass;
         let mut req4_2_1_remediation = Vec::new();
 
-        let has_weak_versions = config.tls_config.versions.iter().any(|v| matches!(v, TlsVersion::Tls1_0 | TlsVersion::Tls1_1));
+        let has_weak_versions = config
+            .tls_config
+            .versions
+            .iter()
+            .any(|v| matches!(v, TlsVersion::Tls1_0 | TlsVersion::Tls1_1));
         if has_weak_versions {
             req4_2_1_status = ComplianceStatus::Fail;
             req4_2_1_remediation.push("Disable TLS 1.0 and TLS 1.1.");
@@ -107,7 +116,8 @@ impl PciDssAuditor {
         findings.push(Finding {
             requirement: "4.2.1".to_string(),
             status: req4_2_1_status.clone(),
-            description: "Strong TLS cryptography (TLS 1.2 / TLS 1.3 only, weak ciphers disabled)".to_string(),
+            description: "Strong TLS cryptography (TLS 1.2 / TLS 1.3 only, weak ciphers disabled)"
+                .to_string(),
             remediation: if req4_2_1_status == ComplianceStatus::Fail {
                 Some(req4_2_1_remediation.join(" "))
             } else {
@@ -147,7 +157,8 @@ impl PciDssAuditor {
         findings.push(Finding {
             requirement: "8.3.6".to_string(),
             status: req8_3_6_status.clone(),
-            description: "Password policy (minimum length 12, complexity, expiration/history)".to_string(),
+            description: "Password policy (minimum length 12, complexity, expiration/history)"
+                .to_string(),
             remediation: if req8_3_6_status == ComplianceStatus::Fail {
                 Some(req8_3_6_remediation.join(" "))
             } else {
@@ -169,8 +180,10 @@ impl PciDssAuditor {
         }
 
         // This is a basic check.
-        if config.firewall_config.open_ports.is_empty() && config.firewall_config.default_inbound_action == FirewallAction::Allow {
-             // Not strictly part of 1.2 but maybe.
+        if config.firewall_config.open_ports.is_empty()
+            && config.firewall_config.default_inbound_action == FirewallAction::Allow
+        {
+            // Not strictly part of 1.2 but maybe.
         }
 
         findings.push(Finding {

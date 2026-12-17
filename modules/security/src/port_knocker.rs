@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KnockProtocol {
@@ -58,7 +58,13 @@ impl PortKnocker {
     }
 
     /// Process an incoming port knock attempt.
-    pub fn process_knock(&mut self, ip: &str, port: u16, protocol: KnockProtocol, now: Instant) -> KnockResult {
+    pub fn process_knock(
+        &mut self,
+        ip: &str,
+        port: u16,
+        protocol: KnockProtocol,
+        now: Instant,
+    ) -> KnockResult {
         // Clean up expired grants first
         self.cleanup(now);
 
@@ -90,7 +96,8 @@ impl PortKnocker {
 
             if next_index == self.config.sequence.len() {
                 // Sequence completed
-                self.granted_access.insert(ip.to_string(), now + self.config.grant_duration);
+                self.granted_access
+                    .insert(ip.to_string(), now + self.config.grant_duration);
                 KnockResult::AccessGranted
             } else {
                 // Sequence advanced
@@ -107,7 +114,7 @@ impl PortKnocker {
             // Incorrect knock, if we expected the first knock, check if it matches the first knock
             let first_knock = &self.config.sequence[0];
             if port == first_knock.0 && protocol == first_knock.1 {
-                 self.active_knocks.insert(
+                self.active_knocks.insert(
                     ip.to_string(),
                     KnockState {
                         current_index: 1,
@@ -125,12 +132,15 @@ impl PortKnocker {
     /// Remove expired state
     pub fn cleanup(&mut self, now: Instant) {
         let timeout = self.config.knock_timeout;
-        self.active_knocks.retain(|_, state| now.saturating_duration_since(state.last_knock) <= timeout);
+        self.active_knocks
+            .retain(|_, state| now.saturating_duration_since(state.last_knock) <= timeout);
         self.granted_access.retain(|_, expiry| now < *expiry);
     }
 
     pub fn is_granted(&self, ip: &str, now: Instant) -> bool {
-        self.granted_access.get(ip).map_or(false, |&expiry| now < expiry)
+        self.granted_access
+            .get(ip)
+            .is_some_and(|&expiry| now < expiry)
     }
 
     /// Generates iptables commands to allow port 22 for all currently granted IPs.
@@ -138,7 +148,10 @@ impl PortKnocker {
         let mut rules = Vec::new();
         for (ip, &expiry) in &self.granted_access {
             if now < expiry {
-                rules.push(format!("iptables -I INPUT -s {} -p tcp --dport 22 -j ACCEPT", ip));
+                rules.push(format!(
+                    "iptables -I INPUT -s {} -p tcp --dport 22 -j ACCEPT",
+                    ip
+                ));
             }
         }
         rules.sort(); // Ensure deterministic output for testing
