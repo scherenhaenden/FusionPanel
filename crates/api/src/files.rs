@@ -319,13 +319,13 @@ fn not_found() -> ErrorResponse {
 #[cfg(test)]
 mod tests {
     use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::AppState;
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::{ControlStore, WebsiteSpec};
-    use fusionpanel_jobs::JobStore;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use std::sync::Arc;
     use tokio::sync::Mutex;
@@ -334,6 +334,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),

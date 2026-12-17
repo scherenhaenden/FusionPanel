@@ -1,5 +1,7 @@
+import { t } from '../../localization';
 import React, { useEffect, useState } from 'react';
 import { PluginExtensions } from '../../components/PluginExtensions';
+const SiteTerminal = React.lazy(() => import('../../components/SiteTerminal').then((module) => ({ default: module.SiteTerminal })));
 import {
   ApplyWebsiteTlsRequest,
   WebsiteRecord,
@@ -52,6 +54,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
   onDeleteTls,
   onClose,
 }) => {
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [mode, setMode] = useState<WebsiteTlsMode>(tls?.mode || 'acme_http01');
   const [acmeDirectoryUrl, setAcmeDirectoryUrl] = useState(
     tls?.acme_directory_url || DEFAULT_ACME_DIRECTORY_URL,
@@ -139,6 +142,10 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
         </button>
       </div>
 
+      <button type="button" className="mb-4 rounded border px-3 py-2 text-sm" onClick={() => setTerminalOpen(!terminalOpen)}>
+        {terminalOpen ? 'Close SSH terminal' : 'Open SSH terminal'}
+      </button>
+      {terminalOpen && <React.Suspense fallback={<p>Loading terminal…</p>}><SiteTerminal key={site.id} siteId={site.id} /></React.Suspense>}
       <dl className="grid gap-4 sm:grid-cols-2">
         <div>
           <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Domain</dt>
@@ -149,7 +156,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           <dd className="mt-1 text-gray-900 dark:text-white">{site.kind === 'static' ? 'Static site' : 'Reverse proxy'}</dd>
         </div>
         <div>
-          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">State</dt>
+          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">{t("State")}</dt>
           <dd className="mt-1 text-gray-900 dark:text-white">{stateLabels[site.state]}</dd>
         </div>
         <div>
@@ -181,7 +188,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
         </div>
       )}
       <div>
-        <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">Created</dt>
+        <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">{t("Created")}</dt>
         <dd className="mt-1 text-gray-900 dark:text-white">{site.created_at}</dd>
       </div>
       <div>
@@ -326,7 +333,7 @@ export const SiteDetail: React.FC<SiteDetailProps> = ({
           <button
             type="submit"
             disabled={!canConfigureTls || !onApplyTls}
-            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded brand-button px-4 py-2 text-sm font-medium text-white  disabled:opacity-50"
           >
             {isTlsSubmitting
               ? 'Applying TLS…'

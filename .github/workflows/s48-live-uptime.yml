@@ -1,0 +1,41 @@
+name: Sprint 48 measured uptime acceptance
+on:
+  pull_request:
+    branches: [sprint-48]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s48-live-uptime-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s48-live-uptime-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted runner and space
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Build real product binaries
+        run: |
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent --target-dir target
+      - name: Exercise measured outage and recovery
+        run: |
+          export FUSIONPANEL_API_BINARY="$PWD/target/debug/fusionpanel-api"
+          export FUSIONPANEL_AGENT_BINARY="$PWD/target/debug/fusionpanel-agent"
+          cargo test --manifest-path tests/e2e/observability/Cargo.toml --test live_api_alerts measured_http_outage_recovery_and_cancel_deliver_signed_webhooks -- --ignored --exact
+          cargo test --manifest-path tests/e2e/observability/Cargo.toml --test live_api_alerts real_agent_metrics_trigger_and_resolve_signed_alerts_across_restart -- --ignored --exact
+          cargo test --manifest-path tests/e2e/observability/Cargo.toml --test live_api_alerts pending_signed_webhook_recovers_after_api_restart_with_same_delivery_id -- --ignored --exact

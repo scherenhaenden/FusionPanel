@@ -2664,6 +2664,19 @@ export const api = {
     return response.data.builds ?? [];
   },
 
+  listCicdEligibleNodes: async (): Promise<{ node_id: string; name: string }[]> => {
+    const response = await apiClient.get<{ nodes: { node_id: string; name: string }[] }>('/v1/cicd/eligible-nodes');
+    return response.data.nodes ?? [];
+  },
+
+  bindCicdWebhookNode: async (targetId: string, nodeId: string): Promise<{ target_id: string; node_id: string }> => {
+    const response = await apiClient.post<{ target_id: string; node_id: string }>(
+      `/v1/cicd/targets/${encodeURIComponent(targetId)}/webhook-binding`,
+      { node_id: nodeId },
+    );
+    return response.data;
+  },
+
   triggerCicdBuild: async (
     targetId: string,
     payload: {
@@ -2673,12 +2686,14 @@ export const api = {
       language?: CicdBuildLanguage;
       fail_phase?: string;
     },
-  ): Promise<CicdBuildRecord> => {
-    const response = await apiClient.post<{ build: CicdBuildRecord }>(
+  ): Promise<CicdBuildRecord | { job_id: string; request_id: string; execution_mode: 'host' }> => {
+    const response = await apiClient.post<{ build: CicdBuildRecord } | {
+      job_id: string; request_id: string; execution_mode: 'host';
+    }>(
       `/v1/cicd/targets/${encodeURIComponent(targetId)}/builds`,
       payload,
     );
-    return response.data.build;
+    return 'build' in response.data ? response.data.build : response.data;
   },
 
   listCicdPreviews: async (): Promise<CicdPreviewRecord[]> => {

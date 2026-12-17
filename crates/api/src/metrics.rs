@@ -189,6 +189,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(
                 identity::SqliteIdentityStore::in_memory().unwrap(),
@@ -196,7 +197,9 @@ mod tests {
             control_store: Arc::new(Mutex::new(
                 fusionpanel_control_store::ControlStore::new_in_memory().unwrap(),
             )),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(
+                crate::jobs_backend::ApiJobs::in_memory().unwrap(),
+            )),
             metrics_store: shared_store(),
             alerts_store: crate::alerts::test_store(),
             frontend_dir: None,

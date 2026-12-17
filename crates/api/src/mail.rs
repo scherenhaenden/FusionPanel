@@ -1706,11 +1706,12 @@ mod tests {
                 .unwrap();
         }
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new(ADMIN_TOKEN.to_string()),
             identity_store,
             control_store: Arc::new(Mutex::new(control_store)),
             jobs_store: Arc::new(Mutex::new(
-                fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
             )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),

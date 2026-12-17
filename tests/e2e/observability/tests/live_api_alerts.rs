@@ -547,6 +547,40 @@ async fn stop_process(child: &mut Child) {
     let _ = timeout(Duration::from_secs(5), child.wait()).await;
 }
 
+async fn start_http_target(client: &Client, port: u16, directory: &Path) -> Child {
+    let child = Command::new("python3")
+        .args([
+            "-m",
+            "http.server",
+            &port.to_string(),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+        ])
+        .arg(directory)
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start isolated HTTP target");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if client
+            .get(format!("http://127.0.0.1:{port}/"))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+        {
+            return child;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    panic!("HTTP target did not become ready");
+}
+
 #[tokio::test]
 #[ignore = "requires locally built FusionPanel API and agent binaries; run explicitly per README"]
 async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
@@ -579,33 +613,10 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         let _ = axum::serve(webhook_listener, webhook_app).await;
     });
 
-    // Target 1: 503 on first probe, 200 on second probe.
-    let target1_listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind target 1 listener");
-    let target1_port = target1_listener.local_addr().unwrap().port();
-    let target1_task = tokio::spawn(async move {
-        for (status, label) in [(503, "Service Unavailable"), (200, "OK")] {
-            let (stream, _) = target1_listener.accept().await.unwrap();
-            let mut reader = BufReader::new(stream);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).await.unwrap();
-                if line == "\r\n" || line.is_empty() {
-                    break;
-                }
-            }
-            let _ = reader
-                .get_mut()
-                .write_all(
-                    format!(
-                        "HTTP/1.1 {status} {label}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    )
-                    .as_bytes(),
-                )
-                .await;
-        }
-    });
+    // A real independent HTTP process is stopped and restarted below.
+    std::fs::write(temp.path().join("index.html"), "healthy target").unwrap();
+    let target1_port = reserve_loopback_port();
+    let mut target1 = start_http_target(&client, target1_port, temp.path()).await;
 
     // Target 2: stays 503 until disabled.
     let target2_listener = TcpListener::bind("127.0.0.1:0")
@@ -673,7 +684,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         .bearer_auth(&admin_token)
         .json(&json!({
             "name": "Measured outage target",
-            "url": format!("http://127.0.0.1:{target1_port}/health"),
+            "url": format!("http://127.0.0.1:{target1_port}/"),
             "expected_status": 200,
             "interval_seconds": 30,
             "timeout_millis": 1000,
@@ -689,7 +700,41 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         .to_owned();
     let target1_node_id = format!("uptime:{target1_id}");
 
-    let triggered1 = next_webhook(&mut webhook_receiver, "uptime trigger").await;
+    // Require a successful product probe before interrupting the target.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let checks = operator_json(
+            &client,
+            &api_url,
+            &admin_token,
+            &format!("/v1/uptime/targets/{target1_id}/checks"),
+        )
+        .await;
+        if checks["checks"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["success"] == true && row["http_status"] == 200)
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "initial healthy probe not recorded: {checks}"
+        );
+        sleep(Duration::from_millis(100)).await;
+    }
+    stop_process(&mut target1).await;
+    assert!(
+        client
+            .get(format!("http://127.0.0.1:{target1_port}/"))
+            .send()
+            .await
+            .is_err(),
+        "the stopped target must be unreachable"
+    );
+    let triggered1 = timeout(Duration::from_secs(45), webhook_receiver.recv())
+        .await
+        .expect("timed out waiting for real outage")
+        .expect("webhook receiver closed");
     verify_webhook_event(
         &triggered1,
         &webhook_secret,
@@ -698,6 +743,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
         &rule_id,
     );
     assert!(!triggered1.delivery_id.is_empty());
+    let mut target1 = start_http_target(&client, target1_port, temp.path()).await;
 
     // Wait up to 45s for the 30s interval second probe to observe 200 OK and resolve.
     let resolved1 = timeout(Duration::from_secs(45), webhook_receiver.recv())
@@ -774,7 +820,7 @@ async fn measured_http_outage_recovery_and_cancel_deliver_signed_webhooks() {
     assert_eq!(cancelled["state"], "cancelled");
 
     stop_process(&mut api).await;
-    target1_task.abort();
+    stop_process(&mut target1).await;
     target2_task.abort();
     webhook_task.abort();
 }
@@ -979,4 +1025,108 @@ async fn pending_signed_webhook_recovers_after_api_restart_with_same_delivery_id
 
     stop_process(&mut api).await;
     webhook_task.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires a locally built FusionPanel API binary"]
+async fn public_status_tracks_real_tcp_outage_without_false_healthy() {
+    let binary = required_binary("FUSIONPANEL_API_BINARY");
+    let temp = TempDir::new().unwrap();
+    let admin = format!("fixture-{}", Uuid::new_v4().simple());
+    let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let database = temp.path().join("status.sqlite");
+    let bootstrap = std::process::Command::new(required_binary("FUSIONPANEL_CLI_BINARY"))
+        .args(["--json", "bootstrap", "operator", "--database-url"])
+        .arg(&database)
+        .args(["--username", "status-admin", "--password"])
+        .arg(format!(
+            "{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        ))
+        .output()
+        .expect("bootstrap disposable tenant");
+    assert!(bootstrap.status.success(), "tenant bootstrap failed");
+    let tenant: Value = serde_json::from_slice(&bootstrap.stdout).expect("bootstrap JSON");
+    let tenant_id = tenant["tenant_id"].as_str().expect("tenant ID");
+    let port = reserve_loopback_port();
+    let api_url = format!("http://127.0.0.1:{port}");
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let mut api = spawn_api(&binary, &database, &admin, &key, port, temp.path());
+    assert!(wait_for_health(&mut api, &client, &api_url).await);
+    std::fs::write(temp.path().join("index.html"), "fixture").unwrap();
+    let target_port = reserve_loopback_port();
+    let mut target = start_http_target(&client, target_port, temp.path()).await;
+
+    let response = client
+        .put(format!("{api_url}/v1/telemetry/status-page"))
+        .bearer_auth(&admin)
+        .header("x-fusionpanel-tenant-id", tenant_id)
+        .json(&json!({"slug":"fixture-status","title":"Fixture","enabled":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), ClientStatus::OK);
+    let status_url = format!("{api_url}/v1/status/fixture-status");
+    let status = async || {
+        client
+            .get(&status_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await["overall"], "unknown");
+    let response = client
+        .post(format!("{api_url}/v1/telemetry/checks"))
+        .bearer_auth(&admin)
+        .header("x-fusionpanel-tenant-id", tenant_id)
+        .json(&json!({
+            "name":"public HTTP socket", "kind":"tcp", "host":"127.0.0.1",
+            "port":target_port, "failure_threshold":1, "show_on_status_page":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), ClientStatus::CREATED);
+    let check = response.json::<Value>().await.unwrap()["check"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(status().await["overall"], "unknown");
+    let run = async || {
+        client
+            .post(format!("{api_url}/v1/telemetry/checks/{check}/run"))
+            .bearer_auth(&admin)
+            .header("x-fusionpanel-tenant-id", tenant_id)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    };
+    run().await;
+    assert_eq!(status().await["overall"], "operational");
+    stop_process(&mut target).await;
+    run().await;
+    let down = status().await;
+    assert_eq!(down["overall"], "major_outage");
+    assert_eq!(down["components"][0]["status"], "down");
+    assert_eq!(down["incidents"][0]["state"], "open");
+    assert!(!down.to_string().contains("127.0.0.1"));
+    let mut target = start_http_target(&client, target_port, temp.path()).await;
+    run().await;
+    let up = status().await;
+    assert_eq!(up["overall"], "operational");
+    assert_eq!(up["incidents"][0]["state"], "resolved");
+    stop_process(&mut target).await;
+    stop_process(&mut api).await;
 }
