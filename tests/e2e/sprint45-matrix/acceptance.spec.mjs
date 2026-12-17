@@ -65,7 +65,7 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
 
   await expect.poll(() => existsSync(path.join(dir, 'site.json')), { timeout: 30000 }).toBeTruthy();
   const site = JSON.parse(readFileSync(path.join(dir, 'site.json'), 'utf8')).id;
-  await page.getByRole('link', { name: 'Websites', exact: true }).click();
+  await page.goto('/websites');
   await page.getByLabel('Resource Limit Target Website').selectOption(site);
   await page.getByLabel('Soft Limit (MB)').fill('123');
   await page.getByLabel('Hard Limit (MB)').fill('456');
