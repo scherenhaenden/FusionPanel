@@ -20,12 +20,16 @@ async fn test_get_wordpress_instance_integration() {
     };
 
     let id = Uuid::new_v4();
-    app_state.instances.lock().await.push(WordPressInstance {
-        id,
-        domain: "example.com".to_string(),
-        version: "6.4.3".to_string(),
-        tenant_id: "tenant-456".to_string(),
-    });
+    app_state
+        .instances
+        .lock()
+        .await
+        .push(WordPressInstance::new_pinned(
+            id,
+            "example.com".to_string(),
+            "6.4.3".to_string(),
+            "tenant-456".to_string(),
+        ));
 
     let app = Router::new().nest("/v1/wordpress", router(app_state));
 
@@ -49,12 +53,16 @@ async fn test_upgrade_wordpress_integration() {
     };
 
     let id = Uuid::new_v4();
-    app_state.instances.lock().await.push(WordPressInstance {
-        id,
-        domain: "example.com".to_string(),
-        version: "6.4.3".to_string(),
-        tenant_id: "tenant-456".to_string(),
-    });
+    app_state
+        .instances
+        .lock()
+        .await
+        .push(WordPressInstance::new_pinned(
+            id,
+            "example.com".to_string(),
+            "6.4.3".to_string(),
+            "tenant-456".to_string(),
+        ));
 
     let app = Router::new().nest("/v1/wordpress", router(app_state));
 
@@ -79,12 +87,16 @@ async fn test_plugins_wordpress_integration() {
     };
 
     let id = Uuid::new_v4();
-    app_state.instances.lock().await.push(WordPressInstance {
-        id,
-        domain: "example.com".to_string(),
-        version: "6.4.3".to_string(),
-        tenant_id: "tenant-456".to_string(),
-    });
+    app_state
+        .instances
+        .lock()
+        .await
+        .push(WordPressInstance::new_pinned(
+            id,
+            "example.com".to_string(),
+            "6.4.3".to_string(),
+            "tenant-456".to_string(),
+        ));
 
     let app = Router::new().nest("/v1/wordpress", router(app_state));
 

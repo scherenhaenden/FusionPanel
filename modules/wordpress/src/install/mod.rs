@@ -406,6 +406,7 @@ require_once ABSPATH . 'wp-settings.php';
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn atomic_install(
         &self,
         version: &str,
@@ -501,8 +502,7 @@ require_once ABSPATH . 'wp-settings.php';
                 // As a fallback to wp db reset, we can just drop all tables with the prefix
                 // A real implementation might run `wp db reset` if wp-cli is available,
                 // but since wp core install failed, it might be safer to drop all tables in this db.
-                let drop_query = format!(
-                    "
+                let drop_query = "
                     SET FOREIGN_KEY_CHECKS = 0;
                     SET GROUP_CONCAT_MAX_LEN=32768;
                     SET @tables = NULL;
@@ -515,8 +515,7 @@ require_once ABSPATH . 'wp-settings.php';
                     EXECUTE stmt;
                     DEALLOCATE PREPARE stmt;
                     SET FOREIGN_KEY_CHECKS = 1;
-                 "
-                );
+                 ";
                 let _ = mysql_async::prelude::Queryable::query_drop(&mut conn, drop_query).await;
             }
         }
