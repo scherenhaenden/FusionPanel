@@ -27,6 +27,7 @@ mod deployments;
 mod dev_portal;
 mod dns;
 mod edge_functions;
+mod federation;
 mod files;
 mod finops;
 mod ga_ext;
@@ -382,6 +383,7 @@ fn app(state: AppState) -> Router {
         .merge(finops::routes())
         .merge(aiops::routes())
         .merge(dev_portal::routes())
+        .merge(federation::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
