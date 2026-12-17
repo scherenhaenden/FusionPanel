@@ -25,6 +25,7 @@ mod databases;
 mod deployments;
 mod dns;
 mod edge_functions;
+mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
@@ -117,6 +118,10 @@ pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservat
 pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
     NewEdgeFunctionSpec,
+};
+pub use finops::{
+    FinOpsCostEntry, NewFinOpsCostSpec, NewSpotPlacementSpec, RightsizingAdvice, RightsizingInput,
+    SpotPlacementHook,
 };
 pub use ga_ext::{
     evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
@@ -1562,6 +1567,58 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 32)?;
         }
 
+        if user_version < 34 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS finops_cost_entries (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    cost_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    period_start TEXT NOT NULL,
+                    period_end TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_finops_cost_tenant
+                    ON finops_cost_entries (tenant_id, recorded_at DESC);
+                CREATE TABLE IF NOT EXISTS spot_placements (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    primary_provider TEXT NOT NULL,
+                    primary_region TEXT NOT NULL,
+                    on_demand_cents_per_hour INTEGER NOT NULL,
+                    spot_provider TEXT NOT NULL,
+                    spot_region TEXT NOT NULL,
+                    spot_cents_per_hour INTEGER NOT NULL,
+                    arbitrage_savings_pct INTEGER NOT NULL,
+                    arbitrage_triggered INTEGER NOT NULL,
+                    min_savings_pct INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rightsizing_advice (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    current_instance_type TEXT NOT NULL,
+                    recommended_instance_type TEXT NOT NULL,
+                    cpu_utilization_pct INTEGER NOT NULL,
+                    memory_utilization_pct INTEGER NOT NULL,
+                    current_monthly_cents INTEGER NOT NULL,
+                    projected_monthly_cents INTEGER NOT NULL,
+                    estimated_monthly_savings_cents INTEGER NOT NULL,
+                    recommendation_kind TEXT NOT NULL,
+                    generated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 34)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2673,7 +2730,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 32);
+            assert_eq!(user_version, 34);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2733,7 +2790,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 32);
+        assert_eq!(user_version, 34);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

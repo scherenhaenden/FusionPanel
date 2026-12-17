@@ -26,6 +26,7 @@ mod deployments;
 mod dns;
 mod edge_functions;
 mod files;
+mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
@@ -374,6 +375,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(finops::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
