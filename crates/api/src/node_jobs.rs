@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use super::{validate_session_id, AppState, ErrorDetail, ErrorResponse};
+use super::{AppState, ErrorDetail, ErrorResponse};
 
 const NODE_ONLINE_WINDOW_SECONDS: i64 = 90;
 
