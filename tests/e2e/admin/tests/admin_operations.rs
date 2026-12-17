@@ -25,6 +25,7 @@ fn require_systemd_and_root() {
 }
 
 #[tokio::test]
+#[ignore = "requires FUSIONPANEL_E2E_DISPOSABLE=1, systemd, and root on a disposable target"]
 async fn run_admin_operations_sequentially() {
     require_disposable_env();
     require_systemd_and_root();
