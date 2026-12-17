@@ -23,6 +23,7 @@ mod cron_backend;
 mod databases;
 mod databases_backend;
 mod deployments;
+mod dev_portal;
 mod dns;
 mod edge_functions;
 mod files;
@@ -374,6 +375,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(dev_portal::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
