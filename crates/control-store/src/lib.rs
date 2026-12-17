@@ -49,6 +49,7 @@ mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugin_outbox;
+mod policy_engine;
 mod postgres_control;
 mod security;
 mod siem_forensics;
@@ -227,6 +228,10 @@ pub use php_ext::{
     PhpFpmPoolRecord, PhpFpmPoolSpec, PhpFpmRenderedConfig, PhpMyAdminAuditEntry,
     PhpMyAdminSessionRecord, PhpVersionInfo, SUPPORTED_PHP_EXTENSIONS, SUPPORTED_PHP_VERSIONS,
     SUPPORTED_PM_MODES,
+};
+pub use policy_engine::{
+    AdmissionPolicy, NewAdmissionPolicySpec, PolicyEnforcement, PolicyEvaluationResult,
+    PolicyLanguage,
 };
 pub use postgres_control::{
     ControlResourceBackend, LeaderHealth, LeaderLease, PgControlError, PostgresControlStore,
@@ -2018,6 +2023,37 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 42)?;
         }
 
+        if user_version < 54 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS admission_policies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    enforcement TEXT NOT NULL,
+                    target_surface TEXT NOT NULL,
+                    expression TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS policy_evaluations (
+                    id TEXT PRIMARY KEY,
+                    policy_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    surface TEXT NOT NULL,
+                    allowed INTEGER NOT NULL,
+                    violated INTEGER NOT NULL,
+                    enforcement TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evaluated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 54)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3129,7 +3165,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 42);
+            assert_eq!(user_version, 54);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3189,7 +3225,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 42);
+        assert_eq!(user_version, 54);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
