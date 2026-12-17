@@ -23,6 +23,7 @@ mod deployments;
 mod dns;
 mod files;
 mod ga_ext;
+mod geo_dns;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
@@ -321,6 +322,7 @@ fn app(state: AppState) -> Router {
         .merge(databases::routes())
         .merge(backups::routes())
         .merge(dns::routes())
+        .merge(geo_dns::routes())
         .merge(mail::routes())
         .merge(files::routes())
         .merge(metrics::routes())

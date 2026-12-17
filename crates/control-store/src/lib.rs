@@ -22,6 +22,7 @@ mod databases;
 mod deployments;
 mod dns;
 mod ga_ext;
+mod geo_dns;
 mod ha_mig_ext;
 mod limits_ext;
 mod mail;
@@ -99,6 +100,10 @@ pub use ga_ext::{
     GaReadinessAuditRecord, GaSecuritySweepRecord, GaSignoffRecord, GaSignoffSpec,
     GaSoakBenchmarkRecord, GaStatusSummary, RunDrDrillSpec, RunSoakBenchmarkSpec,
     SecuritySweepCheck, CATALOG_TOTAL_FEATURES, GA_RELEASE_VERSION,
+};
+pub use geo_dns::{
+    GeoDnsFailoverMode, GeoDnsPolicy, GeoDnsTarget, GeoResolveCandidate, GeoResolveDecision,
+    NewGeoDnsPolicySpec, PopHealthProbe,
 };
 pub use ha_mig_ext::{
     is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
@@ -1134,6 +1139,37 @@ impl ControlStore {
                  ON backup_schedules (enabled, next_run_at) WHERE bound_node_id IS NOT NULL;",
             )?;
             tx.pragma_update(None, "user_version", 22)?;
+        }
+
+        if user_version < 23 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS geo_dns_policies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    zone_id TEXT NOT NULL,
+                    fqdn TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    targets_json TEXT NOT NULL,
+                    failover_threshold_ms INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, fqdn)
+                );
+                CREATE INDEX IF NOT EXISTS idx_geo_dns_policies_tenant
+                ON geo_dns_policies (tenant_id, fqdn);
+                CREATE TABLE IF NOT EXISTS pop_health_probes (
+                    tenant_id TEXT NOT NULL,
+                    pop_id TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    healthy INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL,
+                    checked_at TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, pop_id)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 23)?;
         }
 
         tx.execute_batch(
@@ -2247,7 +2283,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 22);
+            assert_eq!(user_version, 23);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2307,7 +2343,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 22);
+        assert_eq!(user_version, 23);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
