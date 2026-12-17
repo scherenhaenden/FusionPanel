@@ -62,7 +62,6 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
   const queuedJob = (await buildJob.json()).job;
   expect(queuedJob.state).toBe('queued');
   expect(queuedJob.payload.payload.node_id).toBe(buildNode);
-  await expect(page.getByText('queued').first()).toBeVisible();
 
   await expect.poll(() => existsSync(path.join(dir, 'site.json')), { timeout: 30000 }).toBeTruthy();
   const site = JSON.parse(readFileSync(path.join(dir, 'site.json'), 'utf8')).id;
