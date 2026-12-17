@@ -27,6 +27,7 @@ mod dns;
 mod edge_functions;
 mod ga_ext;
 mod geo_dns;
+mod gitops;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
@@ -127,6 +128,7 @@ pub use geo_dns::{
     GeoDnsFailoverMode, GeoDnsPolicy, GeoDnsTarget, GeoResolveCandidate, GeoResolveDecision,
     NewGeoDnsPolicySpec, PopHealthProbe,
 };
+pub use gitops::{GitOpsApp, GitOpsReconcileRun, NewGitOpsAppSpec};
 pub use ha_db_clusters::{
     HaDbCluster, HaDbEngine, HaDbPitrRestore, HaDbReplica, HaDbReplicationMode, NewHaDbClusterSpec,
 };
@@ -1526,6 +1528,40 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 31)?;
         }
 
+        if user_version < 32 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS gitops_apps (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    repo_url TEXT NOT NULL,
+                    target_revision TEXT NOT NULL,
+                    synced_revision TEXT NOT NULL,
+                    auto_heal INTEGER NOT NULL DEFAULT 1,
+                    canary_weight_pct INTEGER NOT NULL DEFAULT 0,
+                    max_5xx_rate_pct INTEGER NOT NULL DEFAULT 2,
+                    rolled_back INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS gitops_reconcile_runs (
+                    id TEXT PRIMARY KEY,
+                    app_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    drift_detected INTEGER NOT NULL,
+                    auto_healed INTEGER NOT NULL,
+                    observed_5xx_rate_pct INTEGER NOT NULL,
+                    canary_rolled_back INTEGER NOT NULL,
+                    resulting_canary_weight_pct INTEGER NOT NULL,
+                    reconciled_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 32)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2637,7 +2673,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 31);
+            assert_eq!(user_version, 32);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2697,7 +2733,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 31);
+        assert_eq!(user_version, 32);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
