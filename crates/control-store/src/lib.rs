@@ -20,6 +20,7 @@ mod cloudpanel_ext;
 mod compliance_auto;
 mod compliance_ext;
 mod compose_runtime;
+mod confidential_tee;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -117,6 +118,9 @@ pub use compliance_ext::{
     GenerateAgplBundleSpec, ProvenancePreflightOutcome, RegisterReleaseProvenanceSpec,
     ReleaseProvenanceRecord, SiteCspPolicyRecord, SiteCspPolicySpec, SiteCspRenderedConfig,
     SiteCspReportRecord, SiteCspReportSpec, GENESIS_HASH, SUPPORTED_SYSLOG_FORMATS,
+};
+pub use confidential_tee::{
+    ConfidentialEnclave, NewConfidentialEnclaveSpec, TeeArchitecture, TeeAttestationReport,
 };
 pub use containers::{
     ContainerOperation, ContainerOperationReservation, ContainerPortSpec, ContainerRecord,
@@ -2046,6 +2050,40 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 43)?;
         }
 
+        if user_version < 44 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS confidential_enclaves (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    architecture TEXT NOT NULL,
+                    expected_measurement TEXT NOT NULL,
+                    sealed_secret_ref TEXT NOT NULL,
+                    attested INTEGER NOT NULL,
+                    last_tcb_version TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS tee_attestations (
+                    id TEXT PRIMARY KEY,
+                    enclave_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    architecture TEXT NOT NULL,
+                    observed_measurement TEXT NOT NULL,
+                    quote_signature_valid INTEGER NOT NULL,
+                    tcb_version TEXT NOT NULL,
+                    verified INTEGER NOT NULL,
+                    secret_unsealed INTEGER NOT NULL,
+                    failure_reason TEXT,
+                    attested_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 44)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3157,7 +3195,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 43);
+            assert_eq!(user_version, 44);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3217,7 +3255,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 43);
+        assert_eq!(user_version, 44);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
