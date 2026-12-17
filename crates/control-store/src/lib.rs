@@ -26,9 +26,11 @@ mod databases;
 mod deployments;
 mod dns;
 mod edge_functions;
+mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
+mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
@@ -123,6 +125,10 @@ pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
     NewEdgeFunctionSpec,
 };
+pub use finops::{
+    FinOpsCostEntry, NewFinOpsCostSpec, NewSpotPlacementSpec, RightsizingAdvice, RightsizingInput,
+    SpotPlacementHook,
+};
 pub use ga_ext::{
     evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
     GaReadinessAuditRecord, GaSecuritySweepRecord, GaSignoffRecord, GaSignoffSpec,
@@ -134,6 +140,10 @@ pub use geo_dns::{
     NewGeoDnsPolicySpec, PopHealthProbe,
 };
 pub use gitops::{GitOpsApp, GitOpsReconcileRun, NewGitOpsAppSpec};
+pub use gpu_inference::{
+    GpuPartitionMode, GpuSlice, InferenceEndpoint, InferenceEngine, InferenceTokenUsage,
+    NewGpuSliceSpec, NewInferenceEndpointSpec,
+};
 pub use ha_db_clusters::{
     HaDbCluster, HaDbEngine, HaDbPitrRestore, HaDbReplica, HaDbReplicationMode, NewHaDbClusterSpec,
 };
@@ -1565,6 +1575,104 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 32)?;
+        }
+
+        if user_version < 33 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS gpu_slices (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    gpu_model TEXT NOT NULL,
+                    partition_mode TEXT NOT NULL,
+                    mig_profile TEXT,
+                    vram_gb INTEGER NOT NULL,
+                    compute_units INTEGER NOT NULL,
+                    allocated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS inference_endpoints (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    slice_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    openai_compat_path TEXT NOT NULL,
+                    max_context_tokens INTEGER NOT NULL,
+                    prompt_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS inference_token_usage (
+                    id TEXT PRIMARY KEY,
+                    endpoint_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    prompt_tokens INTEGER NOT NULL,
+                    completion_tokens INTEGER NOT NULL,
+                    total_tokens INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 33)?;
+        }
+
+        if user_version < 34 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS finops_cost_entries (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    cost_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    period_start TEXT NOT NULL,
+                    period_end TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_finops_cost_tenant
+                    ON finops_cost_entries (tenant_id, recorded_at DESC);
+                CREATE TABLE IF NOT EXISTS spot_placements (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    primary_provider TEXT NOT NULL,
+                    primary_region TEXT NOT NULL,
+                    on_demand_cents_per_hour INTEGER NOT NULL,
+                    spot_provider TEXT NOT NULL,
+                    spot_region TEXT NOT NULL,
+                    spot_cents_per_hour INTEGER NOT NULL,
+                    arbitrage_savings_pct INTEGER NOT NULL,
+                    arbitrage_triggered INTEGER NOT NULL,
+                    min_savings_pct INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rightsizing_advice (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    current_instance_type TEXT NOT NULL,
+                    recommended_instance_type TEXT NOT NULL,
+                    cpu_utilization_pct INTEGER NOT NULL,
+                    memory_utilization_pct INTEGER NOT NULL,
+                    current_monthly_cents INTEGER NOT NULL,
+                    projected_monthly_cents INTEGER NOT NULL,
+                    estimated_monthly_savings_cents INTEGER NOT NULL,
+                    recommendation_kind TEXT NOT NULL,
+                    generated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 34)?;
         }
 
         if user_version < 35 {
