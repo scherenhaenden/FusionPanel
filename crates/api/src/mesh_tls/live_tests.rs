@@ -39,6 +39,7 @@ async fn serve_fixture() {
         metrics_store: crate::metrics::shared_store(),
         alerts_store: crate::alerts::test_store(),
         frontend_dir: None,
+        billing_backend: crate::billing_backend::BillingBackend::Sqlite,
     };
     let address = std::fs::read_to_string(dir.join("address")).unwrap();
     let listener = TcpListener::bind(address.trim()).await.unwrap();
@@ -67,6 +68,7 @@ async fn serve_two_identity_fixture() {
         metrics_store: crate::metrics::shared_store(),
         alerts_store: crate::alerts::test_store(),
         frontend_dir: None,
+        billing_backend: crate::billing_backend::BillingBackend::Sqlite,
     };
     let operator_address = std::fs::read_to_string(dir.join("operator-address")).unwrap();
     let operator = TcpListener::bind(operator_address.trim()).await.unwrap();
@@ -119,6 +121,7 @@ async fn serve_failover_fixture() {
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
             frontend_dir: None,
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
         };
         (state, resources)
     })

@@ -1,0 +1,46 @@
+name: Sprint 47 persistent billing HTTP acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/api/**'
+      - 'crates/control-store/**'
+      - 'crates/cli/**'
+      - 'tests/e2e/sprint47-billing/**'
+      - '.github/workflows/s47-billing-http.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s47-billing-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  billing:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'test/s47-billing-gate' || github.head_ref == 'sprint-47'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hosted unprivileged runner
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          df -h / /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 6291456
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API and bootstrap CLI
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+      - name: Run persistent HTTP billing lifecycle
+        run: node tests/e2e/sprint47-billing/run.mjs

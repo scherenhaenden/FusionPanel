@@ -1,0 +1,47 @@
+name: Sprint 47 PostgreSQL billing ledger
+on:
+  pull_request:
+    branches: [sprint-47]
+    paths:
+      - 'crates/billing-postgres/**'
+      - '.github/workflows/s47-billing-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s47-billing-postgres-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  ledger:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/s47-billing-postgres' || github.head_ref == 'feat/s47-billing-migration')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture -d fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hosted runner
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test real disposable PostgreSQL ledger
+        env:
+          FUSIONPANEL_BILLING_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: cargo test --manifest-path crates/billing-postgres/Cargo.toml -- --ignored

@@ -20,6 +20,7 @@ fn state(store: Arc<Mutex<dyn identity::IdentityBackend>>) -> AppState {
         metrics_store: metrics::shared_store(),
         alerts_store: alerts::test_store(),
         frontend_dir: None,
+        billing_backend: crate::billing_backend::BillingBackend::Sqlite,
     }
 }
 

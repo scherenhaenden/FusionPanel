@@ -213,3 +213,8 @@ See [Sprint 49 qualification evidence](SPRINT_49_QUALIFICATION.md) for the signe
 
 See [Sprint 44 qualification](SPRINT_44_QUALIFICATION.md) for the integrated
 browser and bundle-size results and remaining acceptance limits.
+
+### Sprint 47 qualification checkpoint
+
+See [Sprint 47 qualification](SPRINT_47_QUALIFICATION.md) for the SQLite and
+PostgreSQL billing HTTP cycle evidence and remaining dependencies.

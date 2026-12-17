@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# The source changes after the real dump to prove the restored data is a snapshot.
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+test "${@: -1}" = wpdb
+docker exec -i -e MYSQL_PWD "${FP_S47_DB_CONTAINER:?}" mariadb-dump "$@"
+changed=$(MYSQL_PWD="${FP_S47_ROOT_PASSWORD:?}" docker exec -e MYSQL_PWD "$FP_S47_DB_CONTAINER" \
+  mariadb --batch --skip-column-names -u root -e \
+  "UPDATE wpdb.wp_posts SET post_content='after-update' WHERE post_title='Preserved S47 content'; SELECT ROW_COUNT();")
+test "$changed" = 1
