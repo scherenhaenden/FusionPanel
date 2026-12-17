@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod active_active;
 mod admin;
 mod admin_ext;
 mod agent_sandbox;
@@ -428,6 +429,7 @@ fn app(state: AppState) -> Router {
         .merge(billing_v2::routes())
         .merge(mesh_50k::routes())
         .merge(slsa_l4::routes())
+        .merge(active_active::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
