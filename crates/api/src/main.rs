@@ -12,6 +12,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod carbon_aware;
 mod cellular;
 mod chaos_pentest;
 mod cicd_ext;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(carbon_aware::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
