@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/api", "crates/agent-protocol", "crates/jobs", "crates/cli", "modules/identity", "crates/control-store", "integration/identity"]
+members = ["crates/plugin-runtime", "crates/domain", "crates/api", "crates/agent-protocol", "crates/jobs", "crates/cli", "modules/identity", "crates/control-store", "integration/identity"]
 exclude = ["modules/observability", "modules/secrets"]
 
 [workspace.package]
