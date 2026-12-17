@@ -27,3 +27,14 @@ This lane proves candidate validation rejection before promotion. It does not cl
 ## Package Acceptance Blocker
 
 The API and upstream run as unprivileged users, the agent stays unprivileged, and only the isolated node's helper and Nginx master use container UID 0. The agent has RPC access to the helper but no write access to the Nginx configuration tree. This lane exercises the real HTTP job/worker/helper/config/reload path and covers the development-binary privilege boundary. Package acceptance remains blocked until the installed helper/systemd units, managed include, and `ProtectSystem=strict` policy are exercised under their actual packaged service identities.
+
+## TLS identity acceptance
+
+The Sprint 4 browser journey also connects to the actual Nginx listener with
+the generated Custom PEM certificate as an explicit trust anchor. It checks
+the response and certificate fingerprint, rejects a different expected
+hostname with the same SNI, and rejects the certificate without that trust
+anchor. The browser's existing TLS checks are separate from these verified
+connections. The scoped hosted workflow runs only this lane. Public CA
+issuance, wildcard coverage and production certificate renewal remain outside
+this check.
