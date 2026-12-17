@@ -3,6 +3,7 @@
 mod admin;
 mod admin_ext;
 mod aiops;
+mod airgap_sync;
 mod alerts;
 mod audit_mfa;
 mod backup_ext;
@@ -18,6 +19,7 @@ mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
 mod compliance_ext;
+mod confidential_tee;
 mod containers;
 mod containers_adv_ext;
 mod contracts_ext;
@@ -28,6 +30,7 @@ mod databases_backend;
 mod deployments;
 mod dev_portal;
 mod dns;
+mod ebpf_guard;
 mod edge_functions;
 mod federation;
 mod files;
@@ -58,6 +61,7 @@ mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod pq_crypto;
 mod realtime;
 mod resource_api;
 mod siem_forensics;
@@ -386,6 +390,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(airgap_sync::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
@@ -396,6 +401,9 @@ fn app(state: AppState) -> Router {
         .merge(siem_forensics::routes())
         .merge(sovereign_edge::routes())
         .merge(chaos_pentest::routes())
+        .merge(pq_crypto::routes())
+        .merge(confidential_tee::routes())
+        .merge(ebpf_guard::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
