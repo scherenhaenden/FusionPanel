@@ -896,20 +896,6 @@ pub(super) async fn authenticate_node(
     }
 }
 
-pub(super) async fn authorized_operator(state: &AppState, headers: &HeaderMap) -> bool {
-    if authorized_admin(state, headers) {
-        return true;
-    }
-    let bearer_session = bearer_token(headers);
-    let session_id = bearer_session
-        .map(str::to_owned)
-        .or_else(|| super::extract_session_from_cookies(headers));
-    match session_id {
-        Some(session_id) => validate_session_id(&state.identity_store, &session_id).await,
-        None => false,
-    }
-}
-
 // Node telemetry and observability records are global and have no tenant ownership.
 // Limit access to principals with system-wide administrative authority.
 pub(super) async fn require_global_observability_admin(
