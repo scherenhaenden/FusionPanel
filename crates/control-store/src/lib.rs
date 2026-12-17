@@ -42,6 +42,7 @@ mod php_ext;
 mod plugin_outbox;
 mod postgres_control;
 mod security;
+mod siem_forensics;
 mod telemetry;
 mod tls;
 mod websites;
@@ -192,6 +193,9 @@ pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
     OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
     UserMfaRecord, WebAuthnCredentialRecord,
+};
+pub use siem_forensics::{
+    ForensicsSnapshot, NewForensicsSnapshotSpec, NewSiemConnectorSpec, SiemConnector, SiemPlatform,
 };
 pub use zero_trust::{
     BastionSession, HardwareAuthPolicy, NewBastionSessionSpec, NewSpiffeIdentitySpec,
@@ -1562,6 +1566,43 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 32)?;
         }
 
+        if user_version < 40 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS siem_connectors (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    ocsf_version TEXT NOT NULL,
+                    token_sha256 TEXT NOT NULL,
+                    token_redacted TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS forensics_snapshots (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_id TEXT NOT NULL,
+                    incident_ref TEXT NOT NULL,
+                    memory_sha256 TEXT NOT NULL,
+                    disk_sha256 TEXT NOT NULL,
+                    bundle_sha256 TEXT NOT NULL,
+                    memory_bytes INTEGER NOT NULL,
+                    disk_bytes INTEGER NOT NULL,
+                    immutable_locked INTEGER NOT NULL DEFAULT 1,
+                    legal_hold_until TEXT NOT NULL,
+                    locked_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, workload_id, incident_ref)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 40)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2673,7 +2714,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 32);
+            assert_eq!(user_version, 40);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2733,7 +2774,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 32);
+        assert_eq!(user_version, 40);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
