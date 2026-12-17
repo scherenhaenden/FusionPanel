@@ -506,7 +506,9 @@ mod tests {
             control_store: Arc::new(Mutex::new(
                 fusionpanel_control_store::ControlStore::new_in_memory().unwrap(),
             )),
-            jobs_store: Arc::new(Mutex::new(fusionpanel_jobs::JobStore::in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(crate::jobs_backend::ApiJobs::Sqlite(
+                fusionpanel_jobs::JobStore::in_memory().unwrap(),
+            ))),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
@@ -582,7 +584,7 @@ mod tests {
             serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(body, json!({"nodes":[{"node_id":node_a,"name":"a"}]}));
-        let global = app
+        let tenant_nodes = app
             .clone()
             .oneshot(
                 Request::builder()
@@ -593,7 +595,19 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(global.status(), StatusCode::FORBIDDEN);
+        assert_eq!(tenant_nodes.status(), StatusCode::OK);
+        let tenant_nodes_body: Value =
+            serde_json::from_slice(&tenant_nodes.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let listed_ids: Vec<String> = tenant_nodes_body["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["node_id"].as_str().unwrap().to_string())
+            .collect();
+        assert!(listed_ids.contains(&node_a.to_string()));
+        assert!(!listed_ids.contains(&node_b.to_string()));
+        assert!(!listed_ids.contains(&unassigned.to_string()));
         let anonymous = app
             .oneshot(
                 Request::builder()

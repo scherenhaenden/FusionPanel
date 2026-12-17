@@ -1,0 +1,45 @@
+name: Sprint 46 PostgreSQL acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s46-postgres-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    if: (github.event.pull_request.head.ref == 'feat/s46-runtime' || github.event.pull_request.head.ref == 'fix/s46-live-test-opt-in' || github.event.pull_request.head.ref == 'fix/s46-strict-lints') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Confirm hosted runner and available space
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          root=$(docker info --format '{{.DockerRootDir}}')
+          df -h "$root"
+          docker system df
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 8388608
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run isolated TLS PostgreSQL acceptance
+        run: bash tests/e2e/sprint46/run-postgres.sh
+      - name: Report disk usage
+        if: always()
+        run: |
+          df -h / /tmp
+          docker system df
