@@ -31,8 +31,10 @@ fn fixture(version: &str) -> (Fixture, PathBuf) {
          INSERT INTO site VALUES (1, 'alpha.example.test', '8.2'), (2, 'beta.example.test', NULL);
          INSERT INTO database VALUES (10, 'alpha_db', 1), (11, 'beta_db', 2);
          INSERT INTO user VALUES (1, 'fixture_user', 'user');",
-    ).unwrap();
-    conn.execute("INSERT INTO setting VALUES ('version', ?1)", [version]).unwrap();
+    )
+    .unwrap();
+    conn.execute("INSERT INTO setting VALUES ('version', ?1)", [version])
+        .unwrap();
     drop(conn);
     (fixture, path)
 }
@@ -45,7 +47,11 @@ fn synthetic_schema_discovers_and_plans_without_writing() {
     assert_eq!(inventory.source_panel, "CloudPanel");
     assert_eq!(inventory.source_version, "2.4.1");
     assert_eq!(inventory.items.len(), 5);
-    let site = inventory.items.iter().find(|item| item.id == "site_1").unwrap();
+    let site = inventory
+        .items
+        .iter()
+        .find(|item| item.id == "site_1")
+        .unwrap();
     assert_eq!(site.name, "alpha.example.test");
     assert_eq!(site.associations, vec!["db_10"]);
     let plan = Planner::create_plan(&inventory, true);

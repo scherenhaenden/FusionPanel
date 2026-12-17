@@ -181,7 +181,7 @@ async fn run_admin_operations_sequentially() {
         .send()
         .await
         .expect("Failed to get health");
-    let text_before = health_before.text().await.unwrap_or_default();
+    let _text_before = health_before.text().await.unwrap_or_default();
 
     let update_response = client
         .post(format!("{}/admin/update/trigger", admin_url))
@@ -203,14 +203,9 @@ async fn run_admin_operations_sequentially() {
             .await
         {
             if res.status().is_success() {
-                let text_after = res.text().await.unwrap_or_default();
-                if text_before != text_after {
-                    restarted = true;
-                    break;
-                } else {
-                    restarted = true;
-                    break;
-                }
+                let _text_after = res.text().await.unwrap_or_default();
+                restarted = true;
+                break;
             }
         }
     }
