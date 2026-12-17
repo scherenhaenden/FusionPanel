@@ -391,6 +391,7 @@ enum TypedOperation {
     HostService(fusionpanel_agent_protocol::host_v3::HostServiceRequest),
     Host(fusionpanel_agent_protocol::host_v2::HostRequest),
     SystemInfo,
+    BuildHost(fusionpanel_agent_protocol::BuildHostPayload),
     SiteValidate {
         domain: String,
         document_root: String,
@@ -966,6 +967,79 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::BuildHost(payload)) => {
+                let node_id = Uuid::parse_str(&node.node_id).unwrap_or(Uuid::nil());
+                let traceparent = payload.traceparent.clone();
+                let started = std::time::SystemTime::now();
+                let (log_sender, mut log_receiver) = tokio::sync::mpsc::channel(64);
+                let future =
+                    crate::build_runtime::dispatch_with_logs(node_id, payload, Some(log_sender));
+                tokio::pin!(future);
+                let mut logs_open = true;
+                let mut renewal = tokio::time::interval_at(
+                    tokio::time::Instant::now() + Duration::from_secs(60),
+                    Duration::from_secs(60),
+                );
+                let result = loop {
+                    tokio::select! {
+                        result = &mut future => break result,
+                        log = log_receiver.recv(), if logs_open => {
+                            match log {
+                                Some(log) => {
+                                    // Logs are best effort. A failed append must not
+                                    // turn a completed build into a failed build.
+                                    let _ = self.api.append_log(node, &job.id, log.stream.as_str(), &log.text).await;
+                                }
+                                None => logs_open = false,
+                            }
+                        }
+                        _ = renewal.tick() => {
+                            if self.api.append_log(node, &job.id, "system", "Build operation lease renewed").await.is_err() {
+                                break Err("build lease renewal failed".to_owned());
+                            }
+                        }
+                    }
+                };
+                // Flush already queued frames within a bounded time before
+                // completing the job. The helper is finished at this point.
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Ok(log) = log_receiver.try_recv() {
+                        let _ = self
+                            .api
+                            .append_log(node, &job.id, log.stream.as_str(), &log.text)
+                            .await;
+                    }
+                })
+                .await;
+                if let (Some(parent), Ok(endpoint)) = (
+                    traceparent.as_deref(),
+                    std::env::var("FUSIONPANEL_OTLP_ENDPOINT"),
+                ) {
+                    // Telemetry must not change the result of the host operation.
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        crate::migration_telemetry_host::export_build_trace(
+                            &endpoint,
+                            parent,
+                            started,
+                            result.is_ok(),
+                        ),
+                    )
+                    .await;
+                }
+                match result {
+                    Ok(value) => OperationOutcome::success_with_result(
+                        "Host operation completed".into(),
+                        value,
+                    ),
+                    Err(error) => OperationOutcome {
+                        succeeded: false,
+                        log_text: error.clone(),
+                        error_text: Some(error),
+                        result: None,
+                    },
+                }
+            }
             Ok(TypedOperation::DeploymentPromote(payload)) => {
                 for val in payload.env.values().filter(|s| !s.is_empty()) {
                     extra_secrets.push(val.clone());
@@ -1366,6 +1440,7 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         .map_err(|_| OperationOutcome::failure("Agent operation input is invalid"))?;
     match request.operation {
         ProtocolOperation::SystemInfo(_) => Ok(TypedOperation::SystemInfo),
+        ProtocolOperation::BuildHost(payload) => Ok(TypedOperation::BuildHost(payload)),
         ProtocolOperation::SiteValidate(payload) => Ok(TypedOperation::SiteValidate {
             domain: payload.domain,
             document_root: payload.document_root,
@@ -1553,7 +1628,8 @@ fn execute_operation(
             Ok(()) => OperationOutcome::success(format!("tls.delete completed for {domain}")),
             Err(error) => OperationOutcome::failure(site_delete_failure_message(&error)),
         },
-        TypedOperation::DatabaseApply { .. }
+        TypedOperation::BuildHost(_)
+        | TypedOperation::DatabaseApply { .. }
         | TypedOperation::DatabaseDelete { .. }
         | TypedOperation::DatabaseUserCreate { .. }
         | TypedOperation::BackupCreate(_)
