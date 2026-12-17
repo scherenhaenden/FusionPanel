@@ -3,6 +3,7 @@
 mod admin;
 mod admin_ext;
 mod aiops;
+mod airgap_sync;
 mod alerts;
 mod audit_mfa;
 mod backup_ext;
@@ -385,6 +386,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(airgap_sync::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
