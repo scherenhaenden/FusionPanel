@@ -61,6 +61,7 @@ mod plugins;
 mod realtime;
 mod resource_api;
 mod siem_forensics;
+mod slsa_l4;
 mod telemetry;
 mod webhook_runtime;
 mod websites;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(slsa_l4::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
