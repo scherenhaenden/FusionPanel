@@ -13,6 +13,7 @@ mod backups;
 mod baremetal;
 pub mod billing;
 mod brokers;
+mod cellular;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -78,6 +79,9 @@ pub use baremetal::{
 };
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
+};
+pub use cellular::{
+    CellDirectoryEntry, CellScaleSimResult, ControlPlaneCell, NewControlPlaneCellSpec,
 };
 pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
@@ -1810,6 +1814,51 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 37)?;
         }
 
+        if user_version < 38 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS control_plane_cells (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    cell_name TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    max_node_capacity INTEGER NOT NULL,
+                    active_nodes INTEGER NOT NULL DEFAULT 0,
+                    blast_radius_pct INTEGER NOT NULL,
+                    healthy INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, cell_name)
+                );
+                CREATE TABLE IF NOT EXISTS cell_directory_entries (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    preferred_region TEXT NOT NULL,
+                    assigned_cell_id TEXT NOT NULL,
+                    assigned_region TEXT NOT NULL,
+                    sync_epoch INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, resource_key)
+                );
+                CREATE TABLE IF NOT EXISTS cell_scale_sims (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    total_nodes INTEGER NOT NULL,
+                    cell_count INTEGER NOT NULL,
+                    max_nodes_per_cell INTEGER NOT NULL,
+                    max_blast_radius_pct INTEGER NOT NULL,
+                    all_cells_within_capacity INTEGER NOT NULL,
+                    all_cells_within_blast_radius INTEGER NOT NULL,
+                    p99_routing_latency_ms INTEGER NOT NULL,
+                    simulated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 38)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2921,7 +2970,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 37);
+            assert_eq!(user_version, 38);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2981,7 +3030,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 37);
+        assert_eq!(user_version, 38);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

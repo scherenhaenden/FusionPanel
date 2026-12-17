@@ -12,6 +12,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod cellular;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -384,6 +385,7 @@ fn app(state: AppState) -> Router {
         .merge(aiops::routes())
         .merge(dev_portal::routes())
         .merge(federation::routes())
+        .merge(cellular::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
