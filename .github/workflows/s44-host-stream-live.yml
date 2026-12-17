@@ -1,0 +1,67 @@
+name: Sprint 44 host job browser stream
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/agent/src/build_logs.rs'
+      - 'tests/e2e/sprint44-host-stream/**'
+      - '.github/workflows/s44-host-stream-live.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s44-host-stream-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'feat/s44-host-stream-live')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm isolated hosted runner and space
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          test "$(df --output=avail -k . | tail -1)" -gt 10485760
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API, CLI and test-only agent adapter
+        run: |
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+          cargo test --locked --manifest-path crates/agent/Cargo.toml --lib --no-run
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Install browser
+        working-directory: tests/e2e/browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install chromium
+      - name: Run browser against actual API and compiler
+        run: node tests/e2e/sprint44-host-stream/run.mjs
+      - name: Remove build output
+        if: always()
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$CARGO_TARGET_DIR" = "$GITHUB_WORKSPACE/target"
+          rm -rf -- "$CARGO_TARGET_DIR"

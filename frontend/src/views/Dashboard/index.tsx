@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { PluginExtensions } from '../../components/PluginExtensions';
@@ -228,7 +229,7 @@ export const Dashboard: React.FC = () => {
     <main className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Dashboard</h1>
+          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">{t("Dashboard")}</h1>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Live node telemetry, job health, and alert delivery.
           </p>
@@ -246,9 +247,7 @@ export const Dashboard: React.FC = () => {
       {error && (
         <div role="alert" className="rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
           <p>{error}</p>
-          <button type="button" onClick={() => void loadData()} className="mt-2 underline">
-            Retry
-          </button>
+          <button type="button" onClick={() => void loadData()} className="mt-2 underline">{t("Retry")}</button>
         </div>
       )}
 
@@ -270,7 +269,7 @@ export const Dashboard: React.FC = () => {
           </p>
         ) : nodes.length === 0 ? (
           <div className="rounded border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
-            <p className="font-medium text-gray-900 dark:text-white">No nodes registered yet.</p>
+            <p className="font-medium text-gray-900 dark:text-white">{t("No nodes registered yet.")}</p>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
               A running FusionPanel agent will appear here after it registers with the API.
             </p>
@@ -281,7 +280,7 @@ export const Dashboard: React.FC = () => {
               <caption className="sr-only">Current telemetry for registered FusionPanel nodes</caption>
               <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-900 dark:text-gray-400">
                 <tr>
-                  <th scope="col" className="px-4 py-3">Node</th>
+                  <th scope="col" className="px-4 py-3">{t("Node")}</th>
                   <th scope="col" className="px-4 py-3">Node status</th>
                   <th scope="col" className="px-4 py-3">Telemetry</th>
                   <th scope="col" className="px-4 py-3">CPU</th>
@@ -390,7 +389,7 @@ export const Dashboard: React.FC = () => {
           <h2 className="font-semibold text-gray-900 dark:text-white">API status</h2>
           {health ? (
             <dl className="mt-4 grid grid-cols-2 gap-4 text-sm">
-              <div><dt className="text-gray-500 dark:text-gray-400">Status</dt><dd className="mt-1 font-medium text-gray-900 dark:text-white">{health.status}</dd></div>
+              <div><dt className="text-gray-500 dark:text-gray-400">{t("Status")}</dt><dd className="mt-1 font-medium text-gray-900 dark:text-white">{health.status}</dd></div>
               <div><dt className="text-gray-500 dark:text-gray-400">Version</dt><dd className="mt-1 font-medium text-gray-900 dark:text-white">{health.version}</dd></div>
               <div className="col-span-2"><dt className="text-gray-500 dark:text-gray-400">Capabilities</dt><dd className="mt-1 text-gray-700 dark:text-gray-200">{capabilities?.capabilities.join(', ') || 'None reported'}</dd></div>
             </dl>
@@ -413,7 +412,7 @@ export const Dashboard: React.FC = () => {
           <div className="overflow-x-auto rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950">
             <table className="min-w-full divide-y divide-amber-200 text-left dark:divide-amber-900">
               <caption className="px-4 py-3 text-left font-medium text-amber-900 dark:text-amber-100">Active alerts</caption>
-              <thead className="text-xs uppercase tracking-wide text-amber-800 dark:text-amber-200"><tr><th className="px-4 py-2">Rule</th><th className="px-4 py-2">Node</th><th className="px-4 py-2">Current value</th><th className="px-4 py-2">Since</th></tr></thead>
+              <thead className="text-xs uppercase tracking-wide text-amber-800 dark:text-amber-200"><tr><th className="px-4 py-2">Rule</th><th className="px-4 py-2">{t("Node")}</th><th className="px-4 py-2">Current value</th><th className="px-4 py-2">Since</th></tr></thead>
               <tbody className="divide-y divide-amber-200 text-sm text-amber-950 dark:divide-amber-900 dark:text-amber-100">
                 {activeAlerts.map((alert) => {
                   const rule = ruleById.get(alert.rule_id);
@@ -454,7 +453,7 @@ export const Dashboard: React.FC = () => {
             ) : (
               <div className="mt-3 overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="text-xs uppercase text-gray-500 dark:text-gray-400"><tr><th className="py-2 pr-3">Event</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Attempts</th><th className="py-2">Updated</th></tr></thead>
+                  <thead className="text-xs uppercase text-gray-500 dark:text-gray-400"><tr><th className="py-2 pr-3">Event</th><th className="py-2 pr-3">{t("Status")}</th><th className="py-2 pr-3">Attempts</th><th className="py-2">{t("Updated")}</th></tr></thead>
                   <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                     {deliveries.map((delivery) => (
                       <tr key={delivery.id}><td className="py-2 pr-3 text-gray-800 dark:text-gray-200">{ruleById.get(delivery.rule_id)?.name || delivery.rule_id} · {delivery.event}</td><td className="py-2 pr-3 capitalize text-gray-800 dark:text-gray-200">{delivery.status}{delivery.last_error ? ` (${delivery.last_error})` : ''}</td><td className="py-2 pr-3 text-gray-800 dark:text-gray-200">{delivery.attempt_count}</td><td className="py-2 text-gray-600 dark:text-gray-300">{formatDate(delivery.updated_at)}</td></tr>
@@ -467,9 +466,7 @@ export const Dashboard: React.FC = () => {
 
           <form onSubmit={(event) => void submitRule(event)} className="space-y-3 rounded-lg border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800">
             <h3 className="font-medium text-gray-900 dark:text-white">Create alert rule</h3>
-            <label className="block text-sm text-gray-700 dark:text-gray-200">
-              Name
-              <input required maxLength={128} value={ruleForm.name} onChange={(event) => setRuleForm({ ...ruleForm, name: event.target.value })} className="mt-1 w-full rounded border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
+            <label className="block text-sm text-gray-700 dark:text-gray-200">{t("Name")}<input required maxLength={128} value={ruleForm.name} onChange={(event) => setRuleForm({ ...ruleForm, name: event.target.value })} className="mt-1 w-full rounded border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm text-gray-700 dark:text-gray-200">Metric
@@ -502,7 +499,7 @@ export const Dashboard: React.FC = () => {
             </label>
             {ruleError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{ruleError}</p>}
             {ruleSuccess && <p role="status" className="text-sm text-green-700 dark:text-green-300">{ruleSuccess}</p>}
-            <button type="submit" disabled={isSavingRule} className="w-full rounded bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="submit" disabled={isSavingRule} className="w-full rounded brand-button px-4 py-2 font-medium text-white  disabled:cursor-not-allowed disabled:opacity-50">
               {isSavingRule ? 'Creating…' : 'Create alert rule'}
             </button>
           </form>

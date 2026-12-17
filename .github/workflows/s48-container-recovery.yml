@@ -1,0 +1,67 @@
+name: Sprint 48 targeted container recovery
+on:
+  pull_request:
+    branches: [sprint-48]
+    paths:
+      - 'crates/api/src/containers.rs'
+      - 'crates/api/src/telemetry.rs'
+      - 'tests/qualification/s48-container-recovery/**'
+      - '.github/workflows/s48-container-recovery.yml'
+permissions:
+  contents: read
+concurrency:
+  group: s48-container-recovery-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  recovery:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s48-recovery-target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s48-recovery-cargo-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Require hosted runner, Docker and free space
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          docker info --format '{{.ServerVersion}}'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API and agent
+        run: |
+          set -euo pipefail
+          cargo test --locked -p fusionpanel-api telemetry::tests::e2e_check_down_connector_recovery_and_status_page -- --exact
+          cargo build --locked -p fusionpanel-api
+          cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+      - name: Exercise one disposable container and recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=alpine:3.21
+          owned=false
+          if ! docker image inspect "$tag" >/dev/null 2>&1; then owned=true; fi
+          cleanup() {
+            if test "$owned" = true; then docker image rm "$tag" >/dev/null 2>&1 || true; fi
+          }
+          trap cleanup EXIT
+          docker pull "$tag"
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")
+          test -n "$image"
+          echo "Fixture image: $image"
+          timeout 6m python3 tests/qualification/s48-container-recovery/live.py \
+            "$CARGO_TARGET_DIR/debug/fusionpanel-api" "$CARGO_TARGET_DIR/debug/fusionpanel-agent" "$image"
+      - name: Remove task-owned build output
+        if: always()
+        run: |
+          rm -rf -- "$CARGO_TARGET_DIR"
+          df -h /tmp

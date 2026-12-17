@@ -168,6 +168,9 @@ impl ApiJobs {
     pub(super) fn list_logs(&self, id: &JobId) -> Result<Vec<JobLogEntry>> {
         dispatch!(self, list_logs(id))
     }
+    pub(super) fn get_target_node(&self, id: &JobId) -> Result<Option<String>> {
+        dispatch!(self, get_target_node(id))
+    }
     pub(super) fn reconcile_and_retry(
         &mut self,
         id: &JobId,

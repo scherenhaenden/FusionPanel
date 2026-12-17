@@ -1,0 +1,59 @@
+name: Sprint 48 hosted Kubernetes UI acceptance
+on:
+  pull_request:
+    branches: [sprint-48]
+    paths:
+      - 'frontend/**'
+      - 'crates/api/**'
+      - 'crates/cli/**'
+      - 'tests/e2e/sprint48-user/**'
+      - 'tests/e2e/browser/tests/s48-kubernetes.spec.js'
+      - '.github/workflows/s48-ui-kubernetes.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s48-ui-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'feat/s48-ui-kubernetes')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      FP_S48_BROWSER: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" != 0
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/fp-s48-ui-browsers" >> "$GITHUB_ENV"
+          df -h . /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 6291456
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build API and CLI with hosted fixture support
+        run: cargo build --locked -p fusionpanel-api -p fusionpanel-cli --features fusionpanel-api/s48-user-acceptance
+      - name: Build frontend and install browser
+        run: |
+          npm ci --prefix frontend --no-audit --no-fund
+          npm run build --prefix frontend
+          npm ci --prefix tests/e2e/browser --no-audit --no-fund
+          node tests/e2e/browser/node_modules/@playwright/test/cli.js install chromium
+      - name: Exercise browser against real FusionPanel and Kubernetes APIs
+        run: bash tests/e2e/sprint48-user/run.sh
+      - name: Clean browser scratch
+        if: always()
+        run: rm -rf -- "$PLAYWRIGHT_BROWSERS_PATH" tests/e2e/browser/test-results tests/e2e/browser/playwright-report

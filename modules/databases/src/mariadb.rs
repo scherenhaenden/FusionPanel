@@ -253,9 +253,11 @@ impl DatabaseAdapter for MariaDbAdapter {
         } else {
             plan.privileges.join(", ")
         };
+        // Database names in MariaDB GRANT patterns treat underscores as wildcards.
+        let grant_name = plan.db_name.0.replace('_', "\\_");
         let sql = format!(
             "GRANT {} ON `{}`.* TO '{}'@'%';",
-            privs, plan.db_name.0, plan.username.0
+            privs, grant_name, plan.username.0
         );
 
         let mut cmd = self.build_cmd("mysql");
