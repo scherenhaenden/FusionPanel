@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod admin_ext;
 mod aiops;
+mod airgap_sync;
 mod backup_destinations;
 mod backups;
 mod baremetal;
@@ -71,6 +72,7 @@ pub use aiops::{
     AiopsAnomalyRecord, CapacityForecast, NewAiopsAnomalySpec, NewCapacityForecastSpec,
     SelfHealingExecution, SelfHealingRequest,
 };
+pub use airgap_sync::{AirgapBundle, NewAirgapBundleSpec, OfflineSyncReceipt};
 pub use backup_destinations::{
     BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination, ResticSnapshotRecord,
     RestoreVerificationRecord,
@@ -2084,6 +2086,38 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 44)?;
         }
 
+        if user_version < 45 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS airgap_bundles (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    bundle_name TEXT NOT NULL,
+                    source_cluster TEXT NOT NULL,
+                    target_cluster TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    signing_key_id TEXT NOT NULL,
+                    signature_sha256 TEXT NOT NULL,
+                    imported INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS offline_sync_receipts (
+                    id TEXT PRIMARY KEY,
+                    bundle_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    verified_payload_sha256 TEXT NOT NULL,
+                    verified_signature_sha256 TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    imported_by_node TEXT NOT NULL,
+                    imported_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 45)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3195,7 +3229,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 44);
+            assert_eq!(user_version, 45);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3255,7 +3289,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 44);
+        assert_eq!(user_version, 45);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
