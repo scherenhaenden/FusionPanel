@@ -28,6 +28,7 @@ mod databases_backend;
 mod deployments;
 mod dev_portal;
 mod dns;
+mod ebpf_guard;
 mod edge_functions;
 mod federation;
 mod files;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(ebpf_guard::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
