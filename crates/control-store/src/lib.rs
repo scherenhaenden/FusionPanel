@@ -35,6 +35,7 @@ mod migrations;
 mod mobility_ext;
 mod net_db_ext;
 mod object_storage;
+mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugin_outbox;
@@ -161,6 +162,10 @@ pub use net_db_ext::{
 };
 pub use object_storage::{
     NewObjectBucketSpec, ObjectBucket, ObjectBucketKey, ObjectDriver, ObjectKeyPermission,
+};
+pub use oci_registry::{
+    NewOciArtifactSpec, NewOciRepositorySpec, OciAdmissionDecision, OciArtifactManifest,
+    OciRepository,
 };
 pub use otel_ext::{
     format_traceparent, is_valid_network_scope_kind, is_valid_otel_protocol,
@@ -1490,6 +1495,37 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 30)?;
         }
 
+        if user_version < 31 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS oci_repositories (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    pull_through_upstream TEXT,
+                    require_cosign INTEGER NOT NULL DEFAULT 1,
+                    block_critical_cves INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS oci_artifact_manifests (
+                    id TEXT PRIMARY KEY,
+                    repository_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    tag TEXT NOT NULL,
+                    digest_sha256 TEXT NOT NULL,
+                    cosign_signed INTEGER NOT NULL DEFAULT 0,
+                    cosign_key_id TEXT,
+                    critical_cves INTEGER NOT NULL DEFAULT 0,
+                    high_cves INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 31)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2601,7 +2637,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 30);
+            assert_eq!(user_version, 31);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2661,7 +2697,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 30);
+        assert_eq!(user_version, 31);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

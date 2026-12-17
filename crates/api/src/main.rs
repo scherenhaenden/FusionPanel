@@ -44,6 +44,7 @@ mod mobility_ext;
 mod net_db_ext;
 mod node_jobs;
 mod object_storage;
+mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugins;
@@ -370,6 +371,7 @@ fn app(state: AppState) -> Router {
         .merge(ha_db_clusters::routes())
         .merge(brokers::routes())
         .merge(edge_functions::routes())
+        .merge(oci_registry::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
