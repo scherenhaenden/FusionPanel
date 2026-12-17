@@ -23,6 +23,7 @@ mod contracts_ext;
 mod cron;
 mod databases;
 mod deployments;
+mod dev_portal;
 mod dns;
 mod edge_functions;
 mod ga_ext;
@@ -114,6 +115,10 @@ pub use contracts_ext::{
     SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
+pub use dev_portal::{
+    NewPortalMarketplaceItemSpec, NewPushSubscriptionSpec, PortalMarketplaceItem,
+    PushNotificationSub, PwaManifestConfig, UpsertPwaManifestSpec,
+};
 pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
     NewEdgeFunctionSpec,
@@ -1562,6 +1567,51 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 32)?;
         }
 
+        if user_version < 36 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS portal_marketplace_items (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    manifest_url TEXT NOT NULL,
+                    published INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, slug)
+                );
+                CREATE TABLE IF NOT EXISTS pwa_manifests (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    app_name TEXT NOT NULL,
+                    short_name TEXT NOT NULL,
+                    theme_color TEXT NOT NULL,
+                    background_color TEXT NOT NULL,
+                    offline_cache_enabled INTEGER NOT NULL DEFAULT 1,
+                    service_worker_scope TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, domain)
+                );
+                CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    p256dh_key TEXT NOT NULL,
+                    auth_secret TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, endpoint)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 36)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2673,7 +2723,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 32);
+            assert_eq!(user_version, 36);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2733,7 +2783,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 32);
+        assert_eq!(user_version, 36);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
