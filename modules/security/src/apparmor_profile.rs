@@ -52,21 +52,21 @@ impl AppArmorProfile {
         let mut out = String::new();
 
         let _ = writeln!(out, "abi <abi/3.0>,");
-        let _ = writeln!(out, "");
+        let _ = writeln!(out);
         let _ = writeln!(out, "include <tunables/global>");
-        let _ = writeln!(out, "");
+        let _ = writeln!(out);
         let _ = writeln!(out, "profile {} {} {{", self.name, self.executable_path);
         let _ = writeln!(out, "  include <abstractions/base>");
 
         if !self.network_families.is_empty() {
-            let _ = writeln!(out, "");
+            let _ = writeln!(out);
             for family in &self.network_families {
                 let _ = writeln!(out, "  network {},", family);
             }
         }
 
         if !self.paths.is_empty() {
-            let _ = writeln!(out, "");
+            let _ = writeln!(out);
             for (path, perms) in &self.paths {
                 let _ = writeln!(out, "  {} {},", path, perms);
             }

@@ -31,7 +31,8 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     }
     buf.extend_from_slice(&ml.to_be_bytes());
 
-    for chunk in buf.chunks_exact(64) {
+    let (chunks, _) = buf.as_chunks::<64>();
+    for chunk in chunks {
         let mut w = [0u32; 80];
         for i in 0..16 {
             w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
@@ -46,7 +47,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         let mut d = h[3];
         let mut e = h[4];
 
-        for i in 0..80 {
+        for (i, &w_i) in w.iter().enumerate() {
             let (f, k) = match i {
                 0..=19 => ((b & c) | (!b & d), 0x5A827999),
                 20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
@@ -60,7 +61,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
                 .wrapping_add(f)
                 .wrapping_add(e)
                 .wrapping_add(k)
-                .wrapping_add(w[i]);
+                .wrapping_add(w_i);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -157,6 +158,12 @@ pub fn generate_totp(secret: &[u8], timestep: u64) -> String {
 pub struct TotpAuthenticator {
     used_codes: VecDeque<(String, u64)>, // user_secret, timestep
     used_set: HashSet<(String, u64)>,
+}
+
+impl Default for TotpAuthenticator {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TotpAuthenticator {

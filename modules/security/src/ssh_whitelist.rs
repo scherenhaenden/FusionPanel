@@ -110,6 +110,12 @@ pub struct SshWhitelistEngine {
     cidrs: Vec<IpCidr>,
 }
 
+impl Default for SshWhitelistEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SshWhitelistEngine {
     pub fn new() -> Self {
         Self {

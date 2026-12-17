@@ -93,7 +93,7 @@ fn test_permission_checks() {
         .iter()
         .filter(|f| f.rule_id == "WORLD_WRITABLE")
         .collect();
-    assert!(writable_findings.len() >= 1);
+    assert!(!writable_findings.is_empty());
 
     let finding = writable_findings
         .iter()

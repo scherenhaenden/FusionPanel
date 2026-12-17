@@ -68,10 +68,8 @@ impl WebrootScanner {
 
         if path.is_dir() {
             if let Ok(entries) = fs::read_dir(path) {
-                for entry in entries {
-                    if let Ok(entry) = entry {
-                        self.scan_path(&entry.path(), report)?;
-                    }
+                for entry in entries.flatten() {
+                    self.scan_path(&entry.path(), report)?;
                 }
             }
         } else if path.is_file() {

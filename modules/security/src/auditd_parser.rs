@@ -266,7 +266,7 @@ impl AuditdParser {
     }
 
     fn decode_hex(hex_str: &str) -> Result<Vec<u8>, ()> {
-        if hex_str.len() % 2 != 0 {
+        if !hex_str.len().is_multiple_of(2) {
             return Err(());
         }
 
@@ -288,7 +288,7 @@ impl AuditdParser {
 
         // If it looks like hex (only 0-9a-fA-F) and even length
         // Must contain at least one letter so we don't treat plain numbers like "1000" as hex string
-        if val.len() % 2 == 0
+        if val.len().is_multiple_of(2)
             && val.chars().all(|c| c.is_ascii_hexdigit())
             && val.chars().any(|c| c.is_ascii_alphabetic())
         {

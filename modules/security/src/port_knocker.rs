@@ -140,7 +140,7 @@ impl PortKnocker {
     pub fn is_granted(&self, ip: &str, now: Instant) -> bool {
         self.granted_access
             .get(ip)
-            .map_or(false, |&expiry| now < expiry)
+            .is_some_and(|&expiry| now < expiry)
     }
 
     /// Generates iptables commands to allow port 22 for all currently granted IPs.

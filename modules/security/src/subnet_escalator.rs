@@ -182,7 +182,7 @@ impl SubnetEscalator {
         }
 
         // Add to history and prune
-        let events = self.history.entry(subnet).or_insert_with(VecDeque::new);
+        let events = self.history.entry(subnet).or_default();
         events.push_back(BanEvent { ip, timestamp });
 
         let window_start = timestamp.saturating_sub(self.time_window_sec);

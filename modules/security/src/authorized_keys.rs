@@ -45,6 +45,12 @@ pub struct SshKeyManager {
     keys: HashSet<SshKey>,
 }
 
+impl Default for SshKeyManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SshKeyManager {
     pub fn new() -> Self {
         Self {

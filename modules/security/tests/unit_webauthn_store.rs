@@ -99,7 +99,7 @@ fn test_update_signature_counter() {
 
     // Unknown credential
     assert_eq!(
-        store.update_signature_counter(&vec![9, 9, 9], 15),
+        store.update_signature_counter(&[9, 9, 9], 15),
         Err(WebAuthnError::CredentialNotFound)
     );
 }

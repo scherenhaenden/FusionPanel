@@ -79,6 +79,12 @@ pub struct ComplianceReport {
 
 pub struct PciDssAuditor;
 
+impl Default for PciDssAuditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PciDssAuditor {
     pub fn new() -> Self {
         Self

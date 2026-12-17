@@ -25,7 +25,7 @@ fn encode_base64(data: &[u8]) -> String {
         result.push(charset[index as usize] as char);
     }
 
-    while result.len() % 4 != 0 {
+    while !result.len().is_multiple_of(4) {
         result.push('=');
     }
 
@@ -46,7 +46,7 @@ fn create_rsa_key_data(key_type: &str, bit_len: usize) -> Vec<u8> {
     data.extend_from_slice(&e_bytes);
 
     // 'n' string
-    let byte_len = (bit_len + 7) / 8;
+    let byte_len = bit_len.div_ceil(8);
     let mut n_bytes = vec![0u8; byte_len];
     if byte_len > 0 {
         n_bytes[0] = 0x80; // Set highest bit so size doesn't truncate
