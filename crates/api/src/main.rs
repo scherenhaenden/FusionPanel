@@ -29,6 +29,7 @@ mod databases;
 mod databases_backend;
 mod deployments;
 mod dev_portal;
+mod distributed_gpu;
 mod dns;
 mod ebpf_guard;
 mod edge_functions;
@@ -392,6 +393,7 @@ fn app(state: AppState) -> Router {
         .merge(gitops::routes())
         .merge(airgap_sync::routes())
         .merge(gpu_inference::routes())
+        .merge(distributed_gpu::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
         .merge(dev_portal::routes())

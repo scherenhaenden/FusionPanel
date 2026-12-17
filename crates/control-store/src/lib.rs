@@ -29,6 +29,7 @@ mod cron;
 mod databases;
 mod deployments;
 mod dev_portal;
+mod distributed_gpu;
 mod dns;
 mod ebpf_guard;
 mod edge_functions;
@@ -148,6 +149,7 @@ pub use dev_portal::{
     NewPortalMarketplaceItemSpec, NewPushSubscriptionSpec, PortalMarketplaceItem,
     PushNotificationSub, PwaManifestConfig, UpsertPwaManifestSpec,
 };
+pub use distributed_gpu::{DistributedTrainJob, InterconnectFabric, NewDistributedTrainJobSpec};
 pub use ebpf_guard::{
     EbpfBlockedEvent, EbpfPolicyMode, EbpfRuntimePolicy, EbpfSyscallEventSpec,
     NewEbpfRuntimePolicySpec,
@@ -2193,6 +2195,31 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 47)?;
         }
 
+        if user_version < 48 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS distributed_train_jobs (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    nodes_required INTEGER NOT NULL,
+                    gpus_per_node INTEGER NOT NULL,
+                    total_gpus INTEGER NOT NULL,
+                    fabric TEXT NOT NULL,
+                    nccl_topology TEXT NOT NULL,
+                    gang_scheduled INTEGER NOT NULL,
+                    s3_checkpoint_uri TEXT,
+                    checkpoint_step INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, name)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 48)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3304,7 +3331,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 47);
+            assert_eq!(user_version, 48);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3364,7 +3391,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 47);
+        assert_eq!(user_version, 48);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
