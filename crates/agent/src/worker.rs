@@ -988,13 +988,13 @@ impl AgentWorker {
                                 Some(log) => {
                                     // Logs are best effort. A failed append must not
                                     // turn a completed build into a failed build.
-                                    let _ = self.api.append_log(node, &job.id, log.stream.as_str(), &log.text).await;
+                                    let _ = self.api.append_log(node, &job.id, log.stream.as_str(), &log.text, job.claim_epoch).await;
                                 }
                                 None => logs_open = false,
                             }
                         }
                         _ = renewal.tick() => {
-                            if self.api.append_log(node, &job.id, "system", "Build operation lease renewed").await.is_err() {
+                            if self.api.append_log(node, &job.id, "system", "Build operation lease renewed", job.claim_epoch).await.is_err() {
                                 break Err("build lease renewal failed".to_owned());
                             }
                         }
@@ -1006,7 +1006,13 @@ impl AgentWorker {
                     while let Ok(log) = log_receiver.try_recv() {
                         let _ = self
                             .api
-                            .append_log(node, &job.id, log.stream.as_str(), &log.text)
+                            .append_log(
+                                node,
+                                &job.id,
+                                log.stream.as_str(),
+                                &log.text,
+                                job.claim_epoch,
+                            )
                             .await;
                     }
                 })
