@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api';
+import { BuildLogStream } from './BuildLogStream';
 import type {
   CicdArtifactRecord,
   CicdBuildLanguage,
@@ -32,6 +33,8 @@ function extractErr(err: unknown, fallback: string): string {
 
 export const Sprint31CicdPanels: React.FC = () => {
   const [targets, setTargets] = useState<CicdGitTargetRecord[]>([]);
+  const [streamBuildId, setStreamBuildId] = useState<string | null>(null);
+  const [streamJobId, setStreamJobId] = useState<string | null>(null);
   const [builds, setBuilds] = useState<CicdBuildRecord[]>([]);
   const [previews, setPreviews] = useState<CicdPreviewRecord[]>([]);
   const [windows, setWindows] = useState<CicdDeployWindowRecord[]>([]);
@@ -55,6 +58,9 @@ export const Sprint31CicdPanels: React.FC = () => {
   const [buildTargetId, setBuildTargetId] = useState('');
   const [commitSha, setCommitSha] = useState('');
   const [failPhase, setFailPhase] = useState('');
+  const [buildNodes, setBuildNodes] = useState<{ node_id: string; name: string }[]>([]);
+  const [bindingNodeId, setBindingNodeId] = useState('');
+  const [nodesLoading, setNodesLoading] = useState(false);
 
   // Preview & Promotion form
   const [previewBuildId, setPreviewBuildId] = useState('');
@@ -132,6 +138,7 @@ export const Sprint31CicdPanels: React.FC = () => {
       });
       setTargets((prev) => [created, ...prev]);
       setBuildTargetId(created.id);
+      setBindingNodeId('');
       setPromoTargetId(created.id);
       setTargetName('');
       setRepoUrl('');
@@ -143,16 +150,56 @@ export const Sprint31CicdPanels: React.FC = () => {
     }
   };
 
+  const isHostBuild = targets.find((target) => target.id === buildTargetId)?.build_system === 'podman-dockerfile';
+
+  useEffect(() => {
+    if (!isHostBuild) return;
+    let cancelled = false;
+    setNodesLoading(true);
+    setBuildNodes([]);
+    api.listCicdEligibleNodes().then((nodes) => {
+      if (!cancelled) setBuildNodes(nodes);
+    }).catch((err) => {
+      if (!cancelled) setErrorMsg(extractErr(err, 'Failed to load eligible build nodes.'));
+    }).finally(() => {
+      if (!cancelled) setNodesLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [isHostBuild]);
+
+  const handleBindNode = async () => {
+    if (!buildTargetId || !bindingNodeId) return;
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      await api.bindCicdWebhookNode(buildTargetId, bindingNodeId);
+      setNotice(`Build node ${bindingNodeId} bound to target ${buildTargetId}.`);
+    } catch (err) {
+      setErrorMsg(extractErr(err, 'Failed to bind build node.'));
+    }
+  };
+
   const handleTriggerBuild = async (e: FormEvent) => {
     e.preventDefault();
     if (!buildTargetId) return;
     setErrorMsg(null);
     setNotice(null);
+    if (isHostBuild && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commitSha.trim())) {
+      setErrorMsg('Host builds require a full 40- or 64-character commit SHA.');
+      return;
+    }
     try {
       const build = await api.triggerCicdBuild(buildTargetId, {
         commit_sha: commitSha.trim(),
-        fail_phase: failPhase.trim() || undefined,
+        fail_phase: isHostBuild ? undefined : failPhase.trim() || undefined,
       });
+      if ('job_id' in build) {
+        setStreamBuildId(null);
+        setStreamJobId(build.job_id);
+        setCommitSha('');
+        setNotice(`Host build queued as job ${build.job_id}.`);
+        return;
+      }
       setBuilds((prev) => [build, ...prev]);
       if (build.status === 'succeeded') {
         setPreviewBuildId(build.id);
@@ -390,6 +437,7 @@ export const Sprint31CicdPanels: React.FC = () => {
           >
             <option value="nixpacks">Nixpacks</option>
             <option value="buildpacks">Buildpacks</option>
+            <option value="podman-dockerfile">Podman Dockerfile</option>
           </select>
           <div className="flex gap-2">
             <select
@@ -443,13 +491,13 @@ export const Sprint31CicdPanels: React.FC = () => {
       <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4">
         <h4 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
           <Hammer className="w-4 h-4 text-amber-400" />
-          Nixpacks / Buildpacks Builds & Failure Diagnostics
+          Builds & Failure Diagnostics
         </h4>
         <form onSubmit={handleTriggerBuild} className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <select
             aria-label="Build Target"
             value={buildTargetId}
-            onChange={(e) => setBuildTargetId(e.target.value)}
+            onChange={(e) => { setBuildTargetId(e.target.value); setBindingNodeId(''); }}
             className="px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm"
           >
             <option value="">Select target…</option>
@@ -461,7 +509,7 @@ export const Sprint31CicdPanels: React.FC = () => {
           </select>
           <input
             aria-label="Build Commit SHA"
-            placeholder="Commit SHA (min 7 chars)"
+            placeholder={isHostBuild ? 'Full commit SHA' : 'Commit SHA (min 7 chars)'}
             value={commitSha}
             onChange={(e) => setCommitSha(e.target.value)}
             required
@@ -469,7 +517,8 @@ export const Sprint31CicdPanels: React.FC = () => {
           />
           <select
             aria-label="Simulate Failure Phase"
-            value={failPhase}
+            disabled={isHostBuild}
+            value={isHostBuild ? '' : failPhase}
             onChange={(e) => setFailPhase(e.target.value)}
             className="px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm"
           >
@@ -488,6 +537,36 @@ export const Sprint31CicdPanels: React.FC = () => {
           </button>
         </form>
 
+        {isHostBuild && (
+          <div className="space-y-2">
+            <p className="text-sm">Bind an eligible tenant node before running a host build.</p>
+            <div className="flex gap-2">
+              <select
+                aria-label="Build node binding"
+                value={bindingNodeId}
+                disabled={nodesLoading}
+                onChange={(e) => setBindingNodeId(e.target.value)}
+                className="px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm"
+              >
+                <option value="">{nodesLoading ? 'Loading nodes…' : 'Select eligible node…'}</option>
+                {buildNodes.map((node) => <option key={node.node_id} value={node.node_id}>{node.name}</option>)}
+              </select>
+              <button type="button" disabled={!bindingNodeId || nodesLoading} onClick={() => { void handleBindNode(); }}
+                className="px-3 py-2 rounded bg-indigo-600 disabled:opacity-50 text-sm">Save node binding</button>
+            </div>
+            {!nodesLoading && buildNodes.length === 0 && <p className="text-sm">No eligible nodes available for this tenant.</p>}
+          </div>
+        )}
+
+        {streamJobId && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs">Build job {streamJobId}</span>
+              <button type="button" className="underline" onClick={() => setStreamJobId(null)}>Close live logs</button>
+            </div>
+            <BuildLogStream jobId={streamJobId} onDone={() => { void loadAll(); }} />
+          </div>
+        )}
         <div className="space-y-2">
           {builds.map((b) => (
             <div key={b.id} className="p-3 rounded bg-slate-950 border border-slate-800 text-xs space-y-1.5">
@@ -505,6 +584,10 @@ export const Sprint31CicdPanels: React.FC = () => {
                   {b.status}
                 </span>
               </div>
+              <button type="button" className="underline" onClick={() => setStreamBuildId(streamBuildId === b.id ? null : b.id)}>
+                {streamBuildId === b.id ? 'Close live logs' : 'View live logs'}
+              </button>
+              {streamBuildId === b.id && <BuildLogStream id={b.id} />}
               {b.image_digest && (
                 <div className="font-mono text-slate-400 truncate">Digest: {b.image_digest}</div>
               )}

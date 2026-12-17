@@ -33,6 +33,7 @@ mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod realtime;
 mod telemetry;
 mod webhook_runtime;
 mod websites;
@@ -343,6 +344,7 @@ fn app(state: AppState) -> Router {
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(telemetry::routes())
+        .merge(realtime::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
@@ -399,6 +401,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frontend_dir,
     };
 
+    backups::spawn_backup_scheduler(state.clone());
     alerts::spawn_uptime_monitor(state.clone());
     plugins::spawn_dispatcher(state.clone());
     let app = app(state);

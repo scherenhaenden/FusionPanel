@@ -179,7 +179,7 @@ export const MultiPanelMigrationPanel: React.FC<{ onPlanCreated?: () => void }> 
 
         <button
           type="submit"
-          className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+          className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
         >
           Import Panel Manifest
         </button>
@@ -370,7 +370,7 @@ export const HaControlPlanePanel: React.FC = () => {
         </select>
         <button
           type="submit"
-          className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+          className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
         >
           Add HA Peer
         </button>
@@ -570,7 +570,7 @@ export const ContainerAutoscalingPanel: React.FC<{ containers: ContainerRecord[]
         <div className="flex items-end">
           <button
             type="submit"
-            className="w-full px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700"
+            className="w-full px-3 py-1.5 rounded brand-button text-white font-medium "
           >
             Save Autoscale Policy
           </button>

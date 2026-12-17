@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { NodeRecord } from '../../types';
@@ -39,7 +40,7 @@ export const NodesView: React.FC = () => {
     <main className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Nodes</h1>
+          <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">{t("Nodes")}</h1>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Registered agents and their most recent heartbeat.
           </p>
@@ -57,9 +58,7 @@ export const NodesView: React.FC = () => {
       {error && (
         <div role="alert" className="rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
           <p>{error}</p>
-          <button type="button" onClick={() => void loadNodes()} className="mt-2 underline">
-            Retry
-          </button>
+          <button type="button" onClick={() => void loadNodes()} className="mt-2 underline">{t("Retry")}</button>
         </div>
       )}
 
@@ -69,7 +68,7 @@ export const NodesView: React.FC = () => {
           <p role="status" className="p-6 text-gray-600 dark:text-gray-300">Loading nodes…</p>
         ) : error && nodes.length === 0 ? null : nodes.length === 0 ? (
           <div className="p-6">
-            <p className="font-medium text-gray-900 dark:text-white">No nodes registered yet.</p>
+            <p className="font-medium text-gray-900 dark:text-white">{t("No nodes registered yet.")}</p>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
               A running FusionPanel agent will appear here after it registers with the API.
             </p>
@@ -79,12 +78,12 @@ export const NodesView: React.FC = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left dark:divide-gray-700">
               <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-900 dark:text-gray-400">
                 <tr>
-                  <th scope="col" className="px-5 py-3">Node</th>
-                  <th scope="col" className="px-5 py-3">Status</th>
+                  <th scope="col" className="px-5 py-3">{t("Node")}</th>
+                  <th scope="col" className="px-5 py-3">{t("Status")}</th>
                   <th scope="col" className="px-5 py-3">Scope &amp; Eligibility</th>
-                  <th scope="col" className="px-5 py-3">Last heartbeat</th>
-                  <th scope="col" className="px-5 py-3">Registered</th>
-                  <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>
+                  <th scope="col" className="px-5 py-3">{t("Last heartbeat")}</th>
+                  <th scope="col" className="px-5 py-3">{t("Registered")}</th>
+                  <th scope="col" className="px-5 py-3"><span className="sr-only">{t("Actions")}</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -126,9 +125,7 @@ export const NodesView: React.FC = () => {
                             type="button"
                             onClick={() => void api.revokeNode(node.node_id).then(loadNodes)}
                             className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950"
-                          >
-                            Revoke
-                          </button>
+                          >{t("Revoke")}</button>
                         </>
                       )}
                     </td>

@@ -1,0 +1,66 @@
+name: Sprint 44 integrated browser qualification
+on:
+  pull_request:
+    branches: [sprint-44]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s44-integrated-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s44-release-sync-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FP_S44_IMAGE: fp-s44-fixture:${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check hosted resources
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          root=$(docker info --format '{{.DockerRootDir}}')
+          test -n "$root"
+          df -h / /tmp "$root"
+          docker system df
+          test "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 10485760
+          docker volume ls -q | sort > "$RUNNER_TEMP/s44-volumes-before"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build frontend and check bundle size
+        run: |
+          npm ci --no-audit --no-fund --prefix frontend
+          npm run build --prefix frontend 2>&1 | tee "$RUNNER_TEMP/s44-vite.log"
+          ! grep -F 'Some chunks are larger than' "$RUNNER_TEMP/s44-vite.log"
+          test -z "$(find frontend/dist -type f -name '*.js' -size +307200c -print)"
+          npm ci --no-audit --no-fund --prefix tests/e2e/browser
+          npx --prefix tests/e2e/browser playwright install chromium
+      - name: Exercise browser with unprivileged SSH
+        run: |
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli --features fusionpanel-api/s44-user-acceptance
+          node tests/e2e/sprint44-user/run.mjs
+      - name: Exercise browser with real agent job stream
+        run: |
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo build --locked --manifest-path crates/agent/Cargo.toml --bin fusionpanel-agent
+          docker build --label "fp.s44.owner=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -t "$FP_S44_IMAGE" tests/e2e/sprint44
+          node tests/e2e/sprint44/run.mjs
+      - name: Remove only this run's image and compare volumes
+        if: always()
+        run: |
+          owner=$(docker image inspect -f '{{ index .Config.Labels "fp.s44.owner" }}' "$FP_S44_IMAGE" 2>/dev/null || true)
+          if [ "$owner" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then docker image rm "$FP_S44_IMAGE"; fi
+          if [ -f "$RUNNER_TEMP/s44-volumes-before" ]; then
+            docker volume ls -q | sort > "$RUNNER_TEMP/s44-volumes-after"
+            diff -u "$RUNNER_TEMP/s44-volumes-before" "$RUNNER_TEMP/s44-volumes-after"
+          fi

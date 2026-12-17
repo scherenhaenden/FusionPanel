@@ -1,0 +1,70 @@
+name: Sprint 44 build job stream
+on:
+  pull_request:
+    branches: [sprint-44]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s44-build-job-stream-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  api:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.pull_request.head.ref == 'feat/s44-build-log-stream' ||
+        github.event.pull_request.head.ref == 'feat/s44-sync-s43-1743f06'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/s44-build-stream-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test build stream authorization and revocation
+        run: |
+          cargo test --locked -p fusionpanel-api --bin fusionpanel-api realtime::build_job_tests -- --test-threads=2
+          cargo test --locked -p fusionpanel-api --bin fusionpanel-api webhook_runtime::tests::eligible_nodes_are_tenant_scoped_and_global_listing_requires_admin -- --test-threads=2
+      - name: Remove task-owned build output
+        if: always()
+        run: |
+          if [[ "$CARGO_TARGET_DIR" == "/tmp/s44-build-stream-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi
+  frontend:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.pull_request.head.ref == 'feat/s44-build-log-stream' ||
+        github.event.pull_request.head.ref == 'feat/s44-sync-s43-1743f06'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install locked dependencies without audit
+        run: npm ci --no-audit --no-fund
+      - name: Test build log UI
+        run: npm test -- --runInBand src/__tests__/BuildLogStream.test.tsx src/__tests__/Sprint31Ext.test.tsx

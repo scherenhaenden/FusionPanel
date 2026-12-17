@@ -1,3 +1,6 @@
+import { LanguageSelect } from '../../localization/LanguageSelect';
+import { applyBrand, resetBrand, useBrand } from '../../branding';
+import { t } from '../../localization';
 import React, { useState, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import { Menu, Sun, Moon, LayoutDashboard, Globe, Database, Network, Mail, Archive, FolderOpen, Clock, Shield, LogOut, Settings, Server, ListChecks, Box, Activity } from 'lucide-react';
@@ -21,6 +24,12 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     return false;
   });
   const navigate = useNavigate();
+  const brand = useBrand();
+  useEffect(() => {
+    let current = true;
+    api.getWhiteLabelProfile().then(profile => { if (current) applyBrand(profile); }).catch(() => {});
+    return () => { current = false; };
+  }, []);
 
   useEffect(() => {
     if (darkMode) {
@@ -39,13 +48,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       // Ignore errors on logout
     }
     SessionManager.clear();
+    resetBrand();
     navigate('/login');
   };
 
   return (
     <div className="min-h-screen bg-gray-100 dark:bg-gray-900 transition-colors duration-200">
       {/* Navbar */}
-      <nav className="fixed top-0 z-50 w-full bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700 transition-colors duration-200">
+      <nav style={{ borderTop: "3px solid var(--brand-primary)" }} className="fixed top-0 z-50 w-full bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700 transition-colors duration-200">
         <div className="px-3 py-3 lg:px-5 lg:pl-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center justify-start rtl:justify-end">
@@ -53,16 +63,18 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                 onClick={() => setSidebarOpen(!sidebarOpen)}
                 className="inline-flex items-center p-2 text-sm text-gray-500 rounded-lg sm:hidden hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600"
               >
-                <span className="sr-only">Open sidebar</span>
+                <span className="sr-only">{t("Open sidebar")}</span>
                 <Menu className="w-6 h-6" />
               </button>
               <Link to="/" className="flex ms-2 md:me-24">
+                {brand.logo_url && <img src={brand.logo_url} alt="" className="mr-2 h-8 w-8 object-contain" />}
                 <span className="self-center text-xl font-semibold sm:text-2xl whitespace-nowrap dark:text-white">
-                  Admin Panel
+                  {brand.brand_name}
                 </span>
               </Link>
             </div>
             <div className="flex items-center space-x-2">
+              <LanguageSelect />
               <button
                 onClick={() => setDarkMode(!darkMode)}
                 className="p-2 text-gray-500 rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600"
@@ -72,7 +84,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
               <button
                 onClick={handleLogout}
                 className="p-2 text-gray-500 rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600"
-                title="Logout"
+                title={t('Logout')} aria-label={t('Logout')}
               >
                 <LogOut className="w-5 h-5" />
               </button>
@@ -93,103 +105,103 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             <li>
               <NavLink to="/" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <LayoutDashboard className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="ms-3">Dashboard</span>
+                <span className="ms-3">{t("Dashboard")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/websites" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Globe className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Websites</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Websites")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/databases" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Database className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Databases</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Databases")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/dns" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Network className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">DNS</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("DNS")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/mail" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Mail className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Mail</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Mail")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/backups" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Archive className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Backups</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Backups")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/files" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <FolderOpen className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Files</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Files")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/cron" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Clock className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Cron Jobs</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Cron Jobs")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/security" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Shield className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Security</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Security")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/administration" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Settings className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Administration</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Administration")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/nodes" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Server className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Nodes</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Nodes")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/jobs" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <ListChecks className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Jobs</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Jobs")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/containers" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Box className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Containers</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Containers")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/deployments" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Box className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Deployments</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Deployments")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/wordpress" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Globe className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">WordPress</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("WordPress")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/migrations" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Box className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Migrations</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Migrations")}</span>
               </NavLink>
             </li>
             <li>
               <NavLink to="/observability" className={({ isActive }) => `flex items-center p-2 rounded-lg group ${isActive ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
                 <Activity className="w-5 h-5 text-gray-500 transition duration-75 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white" />
-                <span className="flex-1 ms-3 whitespace-nowrap">Observability</span>
+                <span className="flex-1 ms-3 whitespace-nowrap">{t("Observability")}</span>
               </NavLink>
             </li>
           </ul>
@@ -200,6 +212,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       <div className="p-4 sm:ml-64 pt-20">
         <div className="p-4 border-2 border-gray-200 border-dashed rounded-lg dark:border-gray-700">
           {children}
+          {brand.footer_text && <footer className="mt-4 text-sm">{brand.footer_text}</footer>}
         </div>
       </div>
     </div>

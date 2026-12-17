@@ -1,3 +1,4 @@
+import { t } from '../localization';
 import React, { FormEvent, useEffect, useState } from 'react';
 import { api, WebsiteRecord } from '../api';
 import {
@@ -206,9 +207,9 @@ export const SecurityCompliancePanel: React.FC = () => {
       <section style={{ padding: '16px', border: '1px solid #ddd', borderRadius: '6px' }}>
         <h3 style={{ marginTop: 0 }}>Tamper-Evident Audit Hash Chain &amp; WORM/Syslog Export (SEC-13)</h3>
         <form onSubmit={handleAppendAudit} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-          <input aria-label="Audit Actor" placeholder="Actor" value={actor} onChange={(e) => setActor(e.target.value)} required />
-          <input aria-label="Audit Action" placeholder="Action" value={action} onChange={(e) => setAction(e.target.value)} required />
-          <input aria-label="Audit Resource" placeholder="Resource" value={resource} onChange={(e) => setResource(e.target.value)} required />
+          <input aria-label="Audit Actor" placeholder={t("Actor")} value={actor} onChange={(e) => setActor(e.target.value)} required />
+          <input aria-label="Audit Action" placeholder={t("Action")} value={action} onChange={(e) => setAction(e.target.value)} required />
+          <input aria-label="Audit Resource" placeholder={t("Resource")} value={resource} onChange={(e) => setResource(e.target.value)} required />
           <button type="submit">Append Audit Entry</button>
           <button type="button" onClick={handleVerifyChain}>Verify Hash Chain</button>
           <button type="button" onClick={handleExportChain}>Export Unexported to WORM</button>
@@ -232,9 +233,7 @@ export const SecurityCompliancePanel: React.FC = () => {
           </select>
           <input aria-label="Syslog Auth Token" type="password" placeholder="Syslog auth token" value={syslogAuthToken} onChange={(e) => setSyslogAuthToken(e.target.value)} />
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-            <input type="checkbox" checked={exportEnabled} onChange={(e) => setExportEnabled(e.target.checked)} />
-            Enabled
-          </label>
+            <input type="checkbox" checked={exportEnabled} onChange={(e) => setExportEnabled(e.target.checked)} />{t("Enabled")}</label>
           <button type="submit">Save WORM/Syslog Config</button>
         </form>
 

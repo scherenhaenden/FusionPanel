@@ -11,3 +11,8 @@
     @apply bg-gray-900 text-gray-100;
   }
 }
+
+:root { --brand-primary: #2563eb; }
+.brand-button { background-color: var(--brand-primary); }
+.brand-button:hover { filter: brightness(0.9); }
+.brand-button:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }

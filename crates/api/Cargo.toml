@@ -5,11 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+# Hosted, unprivileged acceptance fixture only. Never enable in release builds.
+s44-user-acceptance = []
 # Hosted, unprivileged Kubernetes fixture only.
 s48-user-acceptance = []
 
 [dependencies]
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["ws"] }
+futures-util = "0.3"
 chrono = "0.4"
 fusionpanel-control-store = { path = "../control-store" }
 fusionpanel-plugin-runtime = { path = "../plugin-runtime" }
