@@ -512,6 +512,7 @@ mod tests {
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
         };
         let tenant_a = Uuid::new_v4();
         let tenant_b = Uuid::new_v4();

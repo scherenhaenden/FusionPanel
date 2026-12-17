@@ -610,6 +610,7 @@ mod tests {
         let jobs_store = crate::jobs_backend::ApiJobs::in_memory().unwrap();
         let alerts_store = observability::alert_store::AlertStore::in_memory(None).unwrap();
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(identity_store)),
             control_store: Arc::new(Mutex::new(control_store)),

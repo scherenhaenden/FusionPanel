@@ -610,6 +610,7 @@ mod tests {
         }
 
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(id_store)),
             control_store: Arc::new(Mutex::new(ctrl_store)),
