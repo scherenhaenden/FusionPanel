@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use fusionpanel_billing_postgres::migration::{legacy_is_fenced, migrate_offline};
 use fusionpanel_billing_postgres::{BillingPostgres, Error};
 use fusionpanel_control_store::billing::{BillingPlan, Meter, UsageEvent};
