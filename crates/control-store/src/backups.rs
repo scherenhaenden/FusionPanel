@@ -631,6 +631,8 @@ pub struct BackupScheduleRecord {
     pub destination_kind: String,
     pub destination_summary: String,
     pub retention_count: u32,
+    /// Retention is recorded for planning. No archive deletion is performed by this scheduler.
+    pub retention_enforced: bool,
     pub overlap_policy: BackupOverlapPolicy,
     pub enabled: bool,
     pub last_run_at: Option<String>,
@@ -638,6 +640,7 @@ pub struct BackupScheduleRecord {
     pub last_status: BackupScheduleRunStatus,
     pub last_error: Option<String>,
     pub active_job_id: Option<Uuid>,
+    pub bound_node_id: Option<Uuid>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -708,6 +711,7 @@ fn schedule_from_row(row: &Row<'_>) -> rusqlite::Result<BackupScheduleRecord> {
         destination_summary: row.get("destination_summary")?,
         retention_count: u32::try_from(retention_i64)
             .map_err(|_| to_err("invalid retention_count".into()))?,
+        retention_enforced: false,
         overlap_policy: BackupOverlapPolicy::parse(&overlap_raw)
             .map_err(|e| to_err(e.to_string()))?,
         enabled: enabled_i64 != 0,
@@ -718,6 +722,11 @@ fn schedule_from_row(row: &Row<'_>) -> rusqlite::Result<BackupScheduleRecord> {
         last_error: row.get("last_error")?,
         active_job_id: active_job_raw
             .map(|j| Uuid::parse_str(&j))
+            .transpose()
+            .map_err(|e| to_err(e.to_string()))?,
+        bound_node_id: row
+            .get::<_, Option<String>>("bound_node_id")?
+            .map(|id| Uuid::parse_str(&id))
             .transpose()
             .map_err(|e| to_err(e.to_string()))?,
         created_at: row.get("created_at")?,
@@ -812,6 +821,15 @@ impl ControlStore {
         spec: NewBackupScheduleSpec,
         now: &str,
     ) -> Result<BackupScheduleRecord, StoreError> {
+        self.create_bound_backup_schedule(spec, now, None)
+    }
+
+    pub fn create_bound_backup_schedule(
+        &mut self,
+        spec: NewBackupScheduleSpec,
+        now: &str,
+        node: Option<Uuid>,
+    ) -> Result<BackupScheduleRecord, StoreError> {
         let target_json = serde_json::to_string(&spec.target)?;
         self.conn.execute(
             "INSERT INTO backup_schedules (
@@ -819,13 +837,13 @@ impl ControlStore {
                 target_json, destination_kind, destination_summary,
                 retention_count, overlap_policy, enabled,
                 last_run_at, next_run_at, last_status, last_error, active_job_id,
-                created_at, updated_at
+                created_at, updated_at, bound_node_id
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5,
                 ?6, ?7, ?8,
                 ?9, ?10, 1,
                 NULL, ?11, 'idle', NULL, NULL,
-                ?12, ?12
+                ?12, ?12, ?13
              )",
             params![
                 spec.schedule_id.to_string(),
@@ -840,10 +858,220 @@ impl ControlStore {
                 spec.overlap_policy.as_str(),
                 spec.next_run_at,
                 now,
+                node.map(|id| id.to_string()),
             ],
         )?;
         self.get_backup_schedule_for_tenant(spec.schedule_id, spec.tenant_id)?
             .ok_or(StoreError::NotFound(spec.schedule_id))
+    }
+
+    pub fn due_bound_backup_schedules(
+        &self,
+        now: &str,
+    ) -> Result<Vec<BackupScheduleRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM backup_schedules WHERE enabled = 1 AND bound_node_id IS NOT NULL
+             AND next_run_at <= ?1 ORDER BY next_run_at LIMIT 32",
+        )?;
+        let rows = stmt.query_map([now], schedule_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    pub fn pending_bound_backup_slots(
+        &self,
+    ) -> Result<Vec<(BackupScheduleRecord, String)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.*, r.slot_key FROM backup_schedules s JOIN backup_schedule_runs r
+             ON s.schedule_id = r.schedule_id AND s.tenant_id = r.tenant_id
+             WHERE s.bound_node_id IS NOT NULL AND s.enabled = 1
+             AND r.status = 'running' AND r.job_id IS NULL ORDER BY r.started_at LIMIT 32",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((schedule_from_row(row)?, row.get("slot_key")?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    pub fn active_bound_backup_jobs(&self) -> Result<Vec<Uuid>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.active_job_id FROM backup_schedules s JOIN jobs j ON j.id = s.active_job_id
+             WHERE s.bound_node_id IS NOT NULL AND s.last_status = 'running'
+             AND j.state IN ('succeeded','failed','cancelled') LIMIT 32",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(Uuid::parse_str(&row?).map_err(|e| StoreError::Parse(e.to_string()))?);
+        }
+        Ok(result)
+    }
+
+    /// Reserve a slot before enqueueing. Replaying a slot recovers the same reservation.
+    pub fn reserve_bound_backup_slot(
+        &mut self,
+        schedule: Uuid,
+        tenant: Uuid,
+        slot: &str,
+        now: &str,
+    ) -> Result<TriggerScheduleSlotResult, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let sched = tx
+            .query_row(
+                "SELECT * FROM backup_schedules WHERE schedule_id = ?1 AND tenant_id = ?2",
+                params![schedule.to_string(), tenant.to_string()],
+                schedule_from_row,
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound(schedule))?;
+        if !sched.enabled
+            || sched.bound_node_id.is_none()
+            || sched.overlap_policy != BackupOverlapPolicy::Skip
+        {
+            return Err(StoreError::DatabaseConflict(
+                "Schedule is not executable".into(),
+            ));
+        }
+        if let Some(run) = tx
+            .query_row(
+                "SELECT * FROM backup_schedule_runs WHERE schedule_id = ?1 AND slot_key = ?2",
+                params![schedule.to_string(), slot],
+                schedule_run_from_row,
+            )
+            .optional()?
+        {
+            tx.commit()?;
+            return Ok(TriggerScheduleSlotResult {
+                schedule: sched,
+                run,
+                duplicate_slot: true,
+                skipped_overlap: false,
+            });
+        }
+        let skipped = sched.last_status == BackupScheduleRunStatus::Running;
+        let run_id = Uuid::new_v4();
+        tx.execute(
+            "INSERT INTO backup_schedule_runs
+             (run_id,schedule_id,tenant_id,slot_key,status,started_at,finished_at,error_text)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                run_id.to_string(),
+                schedule.to_string(),
+                tenant.to_string(),
+                slot,
+                if skipped { "skipped" } else { "running" },
+                now,
+                if skipped { Some(now) } else { None },
+                if skipped {
+                    Some("previous run still active")
+                } else {
+                    None
+                }
+            ],
+        )?;
+        if !skipped {
+            tx.execute(
+                "UPDATE backup_schedules SET last_run_at = ?1, last_status = 'running',
+                 active_job_id = NULL, last_error = NULL, updated_at = ?1 WHERE schedule_id = ?2",
+                params![now, schedule.to_string()],
+            )?;
+        }
+        let sched = tx.query_row(
+            "SELECT * FROM backup_schedules WHERE schedule_id = ?1",
+            [schedule.to_string()],
+            schedule_from_row,
+        )?;
+        let run = tx.query_row(
+            "SELECT * FROM backup_schedule_runs WHERE run_id = ?1",
+            [run_id.to_string()],
+            schedule_run_from_row,
+        )?;
+        tx.commit()?;
+        Ok(TriggerScheduleSlotResult {
+            schedule: sched,
+            run,
+            duplicate_slot: false,
+            skipped_overlap: skipped,
+        })
+    }
+
+    pub fn attach_bound_backup_slot(
+        &mut self,
+        run: Uuid,
+        tenant: Uuid,
+        backup: Uuid,
+        job: Uuid,
+        next: Option<&str>,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let schedule: String = tx.query_row(
+            "SELECT schedule_id FROM backup_schedule_runs WHERE run_id = ?1 AND tenant_id = ?2
+             AND status = 'running' AND (job_id IS NULL OR job_id = ?3)
+             AND (backup_id IS NULL OR backup_id = ?4)",
+            params![
+                run.to_string(),
+                tenant.to_string(),
+                job.to_string(),
+                backup.to_string()
+            ],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "UPDATE backup_schedule_runs SET backup_id = ?1, job_id = ?2 WHERE run_id = ?3",
+            params![backup.to_string(), job.to_string(), run.to_string()],
+        )?;
+        tx.execute(
+            "UPDATE backup_schedules SET active_job_id = ?1, next_run_at = COALESCE(?2, next_run_at),
+             updated_at = ?3 WHERE schedule_id = ?4 AND tenant_id = ?5 AND last_status = 'running'",
+            params![job.to_string(), next, now, schedule, tenant.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn advance_bound_backup_schedule(
+        &mut self,
+        schedule: Uuid,
+        tenant: Uuid,
+        expected: &str,
+        next: &str,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE backup_schedules SET next_run_at = ?1 WHERE schedule_id = ?2 AND tenant_id = ?3 AND next_run_at = ?4",
+            params![next, schedule.to_string(), tenant.to_string(), expected],
+        )?;
+        Ok(())
+    }
+
+    pub fn complete_bound_backup_slot(
+        &mut self,
+        job: Uuid,
+        succeeded: bool,
+        error: Option<&str>,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let status = if succeeded { "succeeded" } else { "failed" };
+        tx.execute(
+            "UPDATE backup_schedules SET last_status = ?1, last_error = ?2, active_job_id = NULL, updated_at = ?3
+             WHERE active_job_id = ?4 AND last_status = 'running'",
+            params![status, error, now, job.to_string()],
+        )?;
+        tx.execute(
+            "UPDATE backup_schedule_runs SET status = ?1, error_text = ?2, finished_at = ?3
+             WHERE job_id = ?4 AND status = 'running'",
+            params![status, error, now, job.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete_backup_schedule_for_tenant(
@@ -852,6 +1080,17 @@ impl ControlStore {
         tenant_id: Uuid,
     ) -> Result<bool, StoreError> {
         let tx = self.conn.transaction()?;
+        let running: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM backup_schedules WHERE schedule_id = ?1
+             AND tenant_id = ?2 AND bound_node_id IS NOT NULL AND last_status = 'running')",
+            params![schedule_id.to_string(), tenant_id.to_string()],
+            |row| row.get(0),
+        )?;
+        if running {
+            return Err(StoreError::DatabaseConflict(
+                "Schedule has an active run".into(),
+            ));
+        }
         tx.execute(
             "DELETE FROM backup_schedule_runs WHERE schedule_id = ?1 AND tenant_id = ?2",
             params![schedule_id.to_string(), tenant_id.to_string()],

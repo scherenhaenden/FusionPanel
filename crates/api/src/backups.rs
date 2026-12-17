@@ -11,14 +11,15 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use chrono::Utc;
+use chrono::{DateTime, Timelike, Utc};
 use fusionpanel_agent_protocol::{
     BackupCreatePayload, BackupDestination, BackupRestorePayload, BackupTarget, DatabaseEngineKind,
     Operation, Request,
 };
 use fusionpanel_control_store::{
-    BackupOperation, BackupOverlapPolicy, DatabaseEngine, DatabaseState, NewBackupScheduleSpec,
-    StoreError, WebsiteSpec,
+    BackupOperation, BackupOverlapPolicy, BackupScheduleRecord, BackupScheduleRunStatus,
+    DatabaseEngine, DatabaseState, NewBackupScheduleSpec, StoreError, TriggerScheduleSlotResult,
+    WebsiteSpec,
 };
 use fusionpanel_jobs::{Job, JobState};
 use identity::Permission;
@@ -718,6 +719,17 @@ pub(super) async fn record_completion(state: &AppState, job: &Job) -> Result<(),
                     &now,
                 )
                 .map_err(|_| node_jobs::internal_error())?;
+            if let Ok(job_id) = Uuid::parse_str(&job.id) {
+                let verified = succeeded && manifest_sha256.is_some();
+                let schedule_error = if verified {
+                    None
+                } else {
+                    Some(error_text.unwrap_or("Backup did not produce a verified checksum"))
+                };
+                store
+                    .complete_bound_backup_slot(job_id, verified, schedule_error, &now)
+                    .map_err(|_| node_jobs::internal_error())?;
+            }
         }
         Operation::BackupRestore(payload) => {
             store
@@ -813,13 +825,116 @@ fn map_store_error(error: StoreError) -> ErrorResponse {
     }
 }
 
-fn valid_cron_fields(expr: &str) -> bool {
+// The executable subset is deliberately explicit. Legacy schedules remain readable.
+fn next_schedule_time(expr: &str, timezone: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    if timezone != "UTC" {
+        return None;
+    }
     let fields: Vec<&str> = expr.split_whitespace().collect();
-    (fields.len() == 5 || fields.len() == 6)
-        && fields.iter().all(|f| {
-            f.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'/' | b'-' | b','))
+    if fields.len() != 5 || fields[2..] != ["*", "*", "*"] {
+        return None;
+    }
+    let minute = if fields[0] == "*" {
+        (0, 1, true)
+    } else if let Some(step) = fields[0].strip_prefix("*/") {
+        let step = step.parse::<u32>().ok()?;
+        if !(1..=59).contains(&step) || fields[1] != "*" {
+            return None;
+        }
+        (0, step, true)
+    } else {
+        let minute = fields[0].parse::<u32>().ok()?;
+        if minute > 59 {
+            return None;
+        }
+        (minute, 1, false)
+    };
+    let hour = if fields[1] == "*" {
+        None
+    } else {
+        let hour = fields[1].parse::<u32>().ok()?;
+        if hour > 23 || minute.2 {
+            return None;
+        }
+        Some(hour)
+    };
+    let mut candidate = after.with_second(0)?.with_nanosecond(0)? + chrono::Duration::minutes(1);
+    for _ in 0..=1440 {
+        let matches_minute = if minute.2 {
+            candidate.minute() % minute.1 == 0
+        } else {
+            candidate.minute() == minute.0
+        };
+        if matches_minute && hour.map_or(true, |h| h == candidate.hour()) {
+            return Some(candidate);
+        }
+        candidate += chrono::Duration::minutes(1);
+    }
+    None
+}
+
+fn schedule_local_destination(kind: &str, path: &str) -> Result<BackupDestination, ErrorResponse> {
+    let roots = [
+        "/var/backups/fusionpanel",
+        "/srv/fusionpanel/backups",
+        "/tmp/fusionpanel-backups",
+    ];
+    let valid_root = roots.iter().any(|root| {
+        path == *root
+            || path
+                .strip_prefix(*root)
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    if kind != "local"
+        || !valid_root
+        || path.contains('\0')
+        || std::path::Path::new(path).components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
         })
+    {
+        return Err(bad_request(
+            "Scheduled backups require a supported local destination",
+        ));
+    }
+    let destination = BackupDestination::Local {
+        base_dir: path.to_string(),
+    };
+    destination
+        .validate()
+        .map_err(|_| bad_request("Invalid backup destination"))?;
+    Ok(destination)
+}
+
+async fn bound_schedule_target(
+    state: &AppState,
+    tenant: Uuid,
+    value: &serde_json::Value,
+) -> Result<(BackupTarget, Uuid), ErrorResponse> {
+    let input: CreateBackupTargetRequest = serde_json::from_value(value.clone())
+        .map_err(|_| bad_request("Scheduled backups require a database ID"))?;
+    let target = resolve_backup_target(state, tenant, input).await?;
+    let BackupTarget::Database { database_id, .. } = &target else {
+        return Err(bad_request(
+            "Scheduled backups support node-bound databases only",
+        ));
+    };
+    let store = state.control_store.lock().await;
+    let db = store
+        .get_database_for_tenant(*database_id, tenant)
+        .map_err(map_store_error)?
+        .ok_or_else(not_found)?;
+    if db.state != DatabaseState::Ready {
+        return Err(bad_request("Bound database must be ready"));
+    }
+    let node = store
+        .database_node_binding(*database_id, tenant)
+        .map_err(map_store_error)?
+        .ok_or_else(|| bad_request("Database has no authorized node binding"))?;
+    ensure_node_available(&store, node, tenant)?;
+    Ok((target, node))
 }
 
 async fn list_backup_schedules(
@@ -865,49 +980,44 @@ async fn create_backup_schedule(
     if body.name.trim().is_empty() || body.name.len() > 80 {
         return Err(bad_request("Schedule name must be 1..80 characters"));
     }
-    if !valid_cron_fields(&body.cron_expr) {
-        return Err(bad_request("Invalid cron expression"));
-    }
-    if body.timezone.trim().is_empty() || !body.timezone.is_ascii() || body.timezone.contains(' ') {
-        return Err(bad_request("Invalid timezone"));
-    }
+    let now = Utc::now();
+    let next = next_schedule_time(&body.cron_expr, &body.timezone, now).ok_or_else(|| {
+        bad_request("Unsupported schedule: use UTC with a daily, hourly, or minute interval")
+    })?;
     if body.retention_count == 0 || body.retention_count > 90 {
         return Err(bad_request("retention_count must be between 1 and 90"));
     }
-    let (dest_kind, dest_summary) = match &body.destination {
-        BackupDestination::Local { base_dir } => ("local".to_string(), base_dir.clone()),
-        BackupDestination::S3 {
-            bucket,
-            prefix,
-            endpoint,
-            ..
-        } => (
-            "s3".to_string(),
-            format!("{endpoint}/{bucket}/{}", prefix.as_deref().unwrap_or("")),
-        ),
-    };
-    let now = Utc::now().to_rfc3339();
+    if body.overlap_policy != BackupOverlapPolicy::Skip {
+        return Err(bad_request(
+            "Only skip overlap is supported for node-bound schedules",
+        ));
+    }
+    let (kind, summary) = summarize_destination(&body.destination);
+    schedule_local_destination(kind, &summary)?;
+    let tenant = context.tenant_id.to_uuid();
+    let (_, node) = bound_schedule_target(&state, tenant, &body.target).await?;
     let schedule = state
         .control_store
         .lock()
         .await
-        .create_backup_schedule(
+        .create_bound_backup_schedule(
             NewBackupScheduleSpec {
                 schedule_id: Uuid::new_v4(),
-                tenant_id: context.tenant_id.to_uuid(),
+                tenant_id: tenant,
                 name: body.name.trim().to_string(),
                 cron_expr: body.cron_expr.trim().to_string(),
-                timezone: body.timezone.trim().to_string(),
+                timezone: body.timezone,
                 target: body.target,
-                destination_kind: dest_kind,
-                destination_summary: dest_summary,
+                destination_kind: kind.to_string(),
+                destination_summary: summary,
                 retention_count: body.retention_count,
                 overlap_policy: body.overlap_policy,
-                next_run_at: Some((Utc::now() + chrono::Duration::hours(24)).to_rfc3339()),
+                next_run_at: Some(next.to_rfc3339()),
             },
-            &now,
+            &now.to_rfc3339(),
+            Some(node),
         )
-        .map_err(|_| node_jobs::internal_error())?;
+        .map_err(map_store_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "schedule": schedule }))))
 }
 
@@ -924,7 +1034,7 @@ async fn delete_backup_schedule(
         .lock()
         .await
         .delete_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
-        .map_err(|_| node_jobs::internal_error())?;
+        .map_err(map_store_error)?;
     if deleted {
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -941,28 +1051,25 @@ async fn trigger_backup_schedule(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::BackupCreate, None)?;
     let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
-    let now = Utc::now();
-    let slot_key = body
-        .and_then(|b| b.0.slot_key)
-        .unwrap_or_else(|| now.format("%Y-%m-%dT%H:%MZ").to_string());
-    let job_id = Uuid::new_v4();
-    let next_run = (now + chrono::Duration::hours(24)).to_rfc3339();
-    let res = state
+    let schedule = state
         .control_store
         .lock()
         .await
-        .trigger_backup_schedule_slot(
-            schedule_id,
-            context.tenant_id.to_uuid(),
-            &slot_key,
-            Some(job_id),
-            Some(&next_run),
-            &now.to_rfc3339(),
-        )
-        .map_err(|err| match err {
-            StoreError::NotFound(_) => not_found(),
-            _ => node_jobs::internal_error(),
-        })?;
+        .get_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .ok_or_else(not_found)?;
+    let slot = body
+        .and_then(|b| b.0.slot_key)
+        .unwrap_or_else(|| Utc::now().format("%Y-%m-%dT%H:%MZ").to_string());
+    if slot.is_empty()
+        || slot.len() > 128
+        || !slot
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b':' | b'.' | b'_' | b'+'))
+    {
+        return Err(bad_request("Invalid schedule slot key"));
+    }
+    let res = execute_bound_schedule(&state, &schedule, &format!("manual:{slot}"), None).await?;
     let status = if res.duplicate_slot || res.skipped_overlap {
         StatusCode::OK
     } else {
@@ -971,12 +1078,222 @@ async fn trigger_backup_schedule(
     Ok((
         status,
         Json(json!({
-            "schedule": res.schedule,
-            "run": res.run,
-            "duplicate_slot": res.duplicate_slot,
+            "schedule": res.schedule, "run": res.run, "duplicate_slot": res.duplicate_slot,
             "skipped_overlap": res.skipped_overlap,
         })),
     ))
+}
+
+async fn execute_bound_schedule(
+    state: &AppState,
+    schedule: &BackupScheduleRecord,
+    slot: &str,
+    next: Option<&str>,
+) -> Result<TriggerScheduleSlotResult, ErrorResponse> {
+    let expected_node = schedule
+        .bound_node_id
+        .ok_or_else(|| bad_request("Legacy schedule has no executable node binding"))?;
+    let destination =
+        schedule_local_destination(&schedule.destination_kind, &schedule.destination_summary)?;
+    let (target, node) = bound_schedule_target(state, schedule.tenant_id, &schedule.target).await?;
+    if node != expected_node {
+        return Err(bad_request("Database node binding changed"));
+    }
+    let now = Utc::now().to_rfc3339();
+    let mut result = state
+        .control_store
+        .lock()
+        .await
+        .reserve_bound_backup_slot(schedule.id, schedule.tenant_id, slot, &now)
+        .map_err(map_store_error)?;
+    if result.skipped_overlap || result.run.status != BackupScheduleRunStatus::Running {
+        return Ok(result);
+    }
+    if result.run.job_id.is_some() {
+        return Ok(result);
+    }
+    let key = format!("schedule:{}:{}", schedule.tenant_id, result.run.run_id);
+    let backup_id = Uuid::new_v4();
+    let archive_key = format!("tenant-{}/backup-{backup_id}.tar.gz", schedule.tenant_id);
+    let target_json = serde_json::to_value(&target).map_err(|_| node_jobs::internal_error())?;
+    let fingerprint = format!(
+        "{key}:{target_json}:{}:{node}",
+        schedule.destination_summary
+    );
+    let reservation = state
+        .control_store
+        .lock()
+        .await
+        .reserve_backup_create(
+            schedule.tenant_id,
+            backup_id,
+            &archive_key,
+            target_json,
+            "local",
+            &schedule.destination_summary,
+            &key,
+            &fingerprint,
+            &now,
+        )
+        .map_err(map_store_error)?;
+    state
+        .control_store
+        .lock()
+        .await
+        .bind_backup_node(reservation.backup.id, schedule.tenant_id, node)
+        .map_err(map_store_error)?;
+    let request = Request {
+        version: 1,
+        request_id: reservation.request_id,
+        operation: Operation::BackupCreate(BackupCreatePayload {
+            backup_id: reservation.backup.id,
+            tenant_id: schedule.tenant_id,
+            archive_key: reservation.backup.archive_key,
+            target,
+            destination,
+        }),
+    };
+    let job = enqueue_backup_job(
+        state,
+        &key,
+        &request,
+        reservation.existing_job_id,
+        Some(node),
+    )
+    .await?;
+    let job_id = Uuid::parse_str(&job.id).map_err(|_| node_jobs::internal_error())?;
+    state
+        .control_store
+        .lock()
+        .await
+        .attach_bound_backup_slot(
+            result.run.run_id,
+            schedule.tenant_id,
+            reservation.backup.id,
+            job_id,
+            next,
+            &now,
+        )
+        .map_err(map_store_error)?;
+    // A fast worker may finish between enqueue and attachment.
+    if matches!(
+        job.state,
+        JobState::Succeeded | JobState::Failed | JobState::Cancelled
+    ) {
+        record_completion(state, &job).await?;
+    } else {
+        let latest = state
+            .jobs_store
+            .lock()
+            .await
+            .get(&job.id)
+            .map_err(node_jobs::map_job_error)?;
+        if matches!(
+            latest.state,
+            JobState::Succeeded | JobState::Failed | JobState::Cancelled
+        ) {
+            record_completion(state, &latest).await?;
+        }
+    }
+    result.schedule = state
+        .control_store
+        .lock()
+        .await
+        .get_backup_schedule_for_tenant(schedule.id, schedule.tenant_id)
+        .map_err(map_store_error)?
+        .ok_or_else(not_found)?;
+    result.run = state
+        .control_store
+        .lock()
+        .await
+        .list_backup_schedule_runs(schedule.id, schedule.tenant_id)
+        .map_err(map_store_error)?
+        .into_iter()
+        .find(|r| r.run_id == result.run.run_id)
+        .ok_or_else(node_jobs::internal_error)?;
+    Ok(result)
+}
+
+/// Run only explicitly bound schedules. Missed intervals are coalesced into one run.
+pub(super) fn spawn_backup_scheduler(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            // Recover reservations interrupted before job attachment, then reconcile
+            // jobs whose completion was persisted before the API restarted.
+            let pending = state
+                .control_store
+                .lock()
+                .await
+                .pending_bound_backup_slots();
+            if let Ok(pending) = pending {
+                for (schedule, slot) in pending {
+                    let _ = execute_bound_schedule(&state, &schedule, &slot, None).await;
+                }
+            }
+            let active = state.control_store.lock().await.active_bound_backup_jobs();
+            if let Ok(active) = active {
+                for id in active {
+                    let job = state.jobs_store.lock().await.get(&id.to_string());
+                    if let Ok(job) = job {
+                        let _ = record_completion(&state, &job).await;
+                    }
+                }
+            }
+            let now = Utc::now();
+            let schedules = match state
+                .control_store
+                .lock()
+                .await
+                .due_bound_backup_schedules(&now.to_rfc3339())
+            {
+                Ok(schedules) => schedules,
+                Err(_) => continue,
+            };
+            for schedule in schedules {
+                let Some(due) = schedule.next_run_at.as_deref() else {
+                    continue;
+                };
+                let Some(next) = next_schedule_time(&schedule.cron_expr, &schedule.timezone, now)
+                else {
+                    continue;
+                };
+                let next = next.to_rfc3339();
+                let slot = format!("auto:{due}");
+                match execute_bound_schedule(&state, &schedule, &slot, Some(&next)).await {
+                    Ok(result)
+                        if result.skipped_overlap
+                            || result.run.status != BackupScheduleRunStatus::Running =>
+                    {
+                        let _ = state
+                            .control_store
+                            .lock()
+                            .await
+                            .advance_bound_backup_schedule(
+                                schedule.id,
+                                schedule.tenant_id,
+                                due,
+                                &next,
+                            );
+                    }
+                    Ok(result) if result.duplicate_slot && result.run.job_id.is_some() => {
+                        let _ = state
+                            .control_store
+                            .lock()
+                            .await
+                            .advance_bound_backup_schedule(
+                                schedule.id,
+                                schedule.tenant_id,
+                                due,
+                                &next,
+                            );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
 }
 
 async fn cancel_backup_schedule(
@@ -987,6 +1304,18 @@ async fn cancel_backup_schedule(
     let context = website_authorization_context(&state, &headers).await?;
     require_website_permission(&context, Permission::BackupCreate, None)?;
     let schedule_id = Uuid::parse_str(&id).map_err(|_| bad_request("Invalid schedule UUID"))?;
+    let existing = state
+        .control_store
+        .lock()
+        .await
+        .get_backup_schedule_for_tenant(schedule_id, context.tenant_id.to_uuid())
+        .map_err(map_store_error)?
+        .ok_or_else(not_found)?;
+    if existing.bound_node_id.is_some() {
+        return Err(bad_request(
+            "Cancellation of node-bound backup jobs is not supported",
+        ));
+    }
     let schedule = state
         .control_store
         .lock()
@@ -1064,6 +1393,32 @@ mod tests {
             .unwrap();
         store.save_session(&session).unwrap();
         token
+    }
+
+    #[test]
+    fn scheduled_backup_times_and_destinations_are_bounded() {
+        let now = DateTime::parse_from_rfc3339("2026-12-06T01:58:37Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(
+            next_schedule_time("0 2 * * *", "UTC", now)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-06T02:00:00+00:00"
+        );
+        assert_eq!(
+            next_schedule_time("*/5 * * * *", "UTC", now)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-06T02:00:00+00:00"
+        );
+        assert!(next_schedule_time("0 2 * * *", "Europe/Berlin", now).is_none());
+        assert!(next_schedule_time("60 * * * *", "UTC", now).is_none());
+        assert!(next_schedule_time("0 2 * * 1", "UTC", now).is_none());
+        assert!(schedule_local_destination("local", "/tmp/fusionpanel-backups-other").is_err());
+        assert!(schedule_local_destination("local", "/tmp/fusionpanel-backups/../other").is_err());
+        assert!(schedule_local_destination("s3", "/tmp/fusionpanel-backups").is_err());
+        assert!(schedule_local_destination("local", "/tmp/fusionpanel-backups/test").is_ok());
     }
 
     #[tokio::test]
@@ -1147,6 +1502,39 @@ mod tests {
         let state = test_state();
         let tenant_a = Uuid::new_v4();
         let tenant_b = Uuid::new_v4();
+        let database_id = {
+            use fusionpanel_control_store::DatabaseOperation;
+            let mut store = state.control_store.lock().await;
+            let node = store
+                .register_node(Uuid::new_v4(), "schedule-node", "hash", "now")
+                .unwrap();
+            assert!(store.assign_unowned_node_tenant(node, tenant_a).unwrap());
+            assert!(store.set_node_eligibility(node, true, None).unwrap());
+            let db = store
+                .reserve_database_create(
+                    tenant_a,
+                    "app",
+                    DatabaseEngine::Postgresql,
+                    "schedule-db",
+                    "schedule-db",
+                    "now",
+                )
+                .unwrap();
+            store
+                .complete_database_operation(
+                    DatabaseOperation::Apply,
+                    db.database.id,
+                    db.request_id,
+                    true,
+                    None,
+                    "now",
+                )
+                .unwrap();
+            store
+                .bind_database_node(db.database.id, tenant_a, node)
+                .unwrap();
+            db.database.id
+        };
         let session_a = create_session(&state, tenant_a, Role::tenant_admin()).await;
         let session_b = create_session(&state, tenant_b, Role::tenant_admin()).await;
         let router = app(state.clone());
@@ -1190,9 +1578,9 @@ mod tests {
                         json!({
                             "name": "nightly-pg",
                             "cron_expr": "0 2 * * *",
-                            "timezone": "Europe/Berlin",
-                            "target": { "kind": "database", "database_name": "appdb" },
-                            "destination": { "kind": "local", "base_dir": "/var/backups/fp" },
+                            "timezone": "UTC",
+                            "target": { "kind": "database", "database_id": database_id },
+                            "destination": { "kind": "local", "base_dir": "/var/backups/fusionpanel" },
                             "retention_count": 3,
                             "overlap_policy": "skip"
                         })
@@ -1259,7 +1647,7 @@ mod tests {
                 .unwrap();
         assert_eq!(trig_2_json["skipped_overlap"], true);
 
-        // Cancel active run
+        // Cancellation cannot stop an already submitted agent operation.
         let cancel_resp = router
             .oneshot(
                 HttpRequest::builder()
@@ -1271,6 +1659,6 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(cancel_resp.status(), StatusCode::OK);
+        assert_eq!(cancel_resp.status(), StatusCode::BAD_REQUEST);
     }
 }
