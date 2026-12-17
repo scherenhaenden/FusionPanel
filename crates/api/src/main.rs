@@ -66,6 +66,7 @@ mod oci_registry;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod policy_engine;
 mod pq_crypto;
 mod realtime;
 mod resource_api;
@@ -416,6 +417,7 @@ fn app(state: AppState) -> Router {
         .merge(agent_sandbox::routes())
         .merge(carbon_aware::routes())
         .merge(iac_parity::routes())
+        .merge(policy_engine::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
