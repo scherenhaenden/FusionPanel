@@ -8,7 +8,7 @@ use super::{
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use chrono::Utc;
@@ -22,6 +22,12 @@ use identity::Permission;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindDatabaseNodeRequest {
+    node_id: Uuid,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +60,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/databases/{id}",
             get(get_database).delete(delete_database),
         )
+        .route("/v1/databases/{id}/node-binding", put(bind_database_node))
         .route("/v1/databases/{id}/users", post(create_database_user))
         .route("/api/v1/databases/{id}/users", post(create_database_user))
 }
@@ -91,6 +98,35 @@ async fn get_database(
         .list_database_users_for_tenant(database_id, tenant_id)
         .map_err(|_| node_jobs::internal_error())?;
     Ok(Json(json!({ "database": database, "users": users })))
+}
+
+/// Only a system administrator may assert which physical node owns a database.
+async fn bind_database_node(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(database_id): Path<Uuid>,
+    Json(body): Json<BindDatabaseNodeRequest>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    if !node_jobs::authorized_admin(&state, &headers) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "forbidden",
+                message: "Database node binding requires system administration",
+            },
+        });
+    }
+    let context = website_authorization_context(&state, &headers).await?;
+    let store = state.control_store.lock().await;
+    store
+        .get_database_for_tenant(database_id, context.tenant_id.to_uuid())
+        .map_err(|_| node_jobs::internal_error())?
+        .ok_or_else(not_found)?;
+    store
+        .bind_database_node(database_id, context.tenant_id.to_uuid(), body.node_id)
+        .map_err(map_store_error)?;
+    Ok(Json(
+        json!({"database_id": database_id, "node_id": body.node_id}),
+    ))
 }
 
 async fn create_database(
@@ -138,7 +174,8 @@ async fn create_database(
             engine: body.engine,
         }),
     };
-    let job = enqueue_database_job(&state, key, &request, reservation.existing_job_id).await?;
+    let job =
+        enqueue_database_job(&state, key, &request, reservation.existing_job_id, None).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
@@ -158,6 +195,7 @@ async fn delete_database(
     let key = idempotency_key(&headers)?;
     let database_id = parse_uuid(&id)?;
     let tenant_id = context.tenant_id.to_uuid();
+    let node = bound_node(&state, database_id, tenant_id).await?;
     let fingerprint = format!("delete:{tenant_id}:{database_id}");
     let now = Utc::now().to_rfc3339();
 
@@ -182,7 +220,8 @@ async fn delete_database(
             engine,
         }),
     };
-    let job = enqueue_database_job(&state, key, &request, reservation.existing_job_id).await?;
+    let job =
+        enqueue_database_job(&state, key, &request, reservation.existing_job_id, node).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
@@ -203,6 +242,7 @@ async fn create_database_user(
     let key = idempotency_key(&headers)?;
     let database_id = parse_uuid(&id)?;
     let tenant_id = context.tenant_id.to_uuid();
+    let node = bound_node(&state, database_id, tenant_id).await?;
     let req = body.map(|b| b.0).unwrap_or_default();
 
     let username = match req.username {
@@ -256,7 +296,8 @@ async fn create_database_user(
         .validate()
         .map_err(|_| bad_request("Invalid database user payload"))?;
 
-    let job = enqueue_database_job(&state, key, &request, reservation.existing_job_id).await?;
+    let job =
+        enqueue_database_job(&state, key, &request, reservation.existing_job_id, node).await?;
     let (host, port) = default_connection_endpoint(reservation.database.engine);
 
     Ok((
@@ -295,11 +336,35 @@ fn default_connection_endpoint(engine: DatabaseEngine) -> (String, u16) {
     }
 }
 
+async fn bound_node(
+    state: &AppState,
+    database_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<Option<Uuid>, ErrorResponse> {
+    let store = state.control_store.lock().await;
+    let node = store
+        .database_node_binding(database_id, tenant_id)
+        .map_err(map_store_error)?;
+    if let Some(node) = node {
+        if store.get_node_tenant(node).map_err(map_store_error)? != Some(Some(tenant_id))
+            || !store
+                .list_nodes()
+                .map_err(map_store_error)?
+                .iter()
+                .any(|n| n.node_id == node && n.eligible && !n.revoked)
+        {
+            return Err(bad_request("Bound node is unavailable"));
+        }
+    }
+    Ok(node)
+}
+
 async fn enqueue_database_job(
     state: &AppState,
     idempotency_key: &str,
     request: &Request,
     existing_job_id: Option<Uuid>,
+    node_id: Option<Uuid>,
 ) -> Result<Job, ErrorResponse> {
     if let Some(job_id) = existing_job_id {
         return state
@@ -314,12 +379,20 @@ async fn enqueue_database_job(
         .map_err(|_| bad_request("Invalid database operation"))?;
     let payload = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
     let job_key = format!("database:{idempotency_key}");
-    let (job_id, _) = state
-        .jobs_store
-        .lock()
-        .await
-        .create_idempotent("agent_operation", &payload, &job_key, &payload)
-        .map_err(node_jobs::map_job_error)?;
+    let (job_id, _) = {
+        let mut jobs = state.jobs_store.lock().await;
+        match node_id {
+            Some(node) => jobs.create_targeted_idempotent(
+                "agent_operation",
+                &payload,
+                &job_key,
+                &payload,
+                &node.to_string(),
+            ),
+            None => jobs.create_idempotent("agent_operation", &payload, &job_key, &payload),
+        }
+        .map_err(node_jobs::map_job_error)?
+    };
     let job_uuid = Uuid::parse_str(&job_id).map_err(|_| node_jobs::internal_error())?;
     state
         .control_store

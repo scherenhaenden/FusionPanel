@@ -1,0 +1,38 @@
+name: Sprint 43 real hosting journeys
+on:
+  pull_request:
+    branches: [sprint-43]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: s43-hosting-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s43-hosting-e2e-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      npm_config_maxsockets: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch locked dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path crates/agent/Cargo.toml
+          npm ci --prefix frontend
+          npm ci --prefix tests/e2e/browser
+          tests/e2e/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise static, proxy, TLS, files and cron against real services
+        run: bash tests/e2e/hosting/qualify-s43.sh

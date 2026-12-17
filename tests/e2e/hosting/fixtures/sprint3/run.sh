@@ -205,12 +205,13 @@ trap 'exit 143' TERM
 
 sprint3_stage_build_context \
   "$api_build_context" \
-  "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" \
+  "$repo_root/tests/e2e/hosting/fixtures/sprint3/Dockerfile.api" \
   "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh"
 sprint3_stage_build_context \
   "$node_build_context" \
   "$fixture_dir/Dockerfile" \
   "$fixture_dir/start-node.sh"
+bash "$repo_root/tests/e2e/hosting/fixtures/sprint3/prepare-node-base.sh" "$node_build_context/Dockerfile"
 export FUSIONPANEL_S3_API_BUILD_CONTEXT="$api_build_context"
 export FUSIONPANEL_S3_NODE_BUILD_CONTEXT="$node_build_context"
 
@@ -271,11 +272,15 @@ docker buildx build \
   --file "$api_build_context/Dockerfile" \
   --tag "$FUSIONPANEL_S3_API_IMAGE" \
   --load "$api_build_context"
-docker buildx build \
+if [ -n "${FUSIONPANEL_S43_NODE_BASE:-}" ]; then
+  DOCKER_BUILDKIT=0 docker build --file "$node_build_context/Dockerfile" --tag "$FUSIONPANEL_S3_NODE_IMAGE" "$node_build_context"
+else
+  docker buildx build \
   --builder "$builder_name" \
   --file "$node_build_context/Dockerfile" \
   --tag "$FUSIONPANEL_S3_NODE_IMAGE" \
   --load "$node_build_context"
+fi
 compose up --detach --wait --wait-timeout 120
 
 if compose exec -T node nginx -t -q -c /etc/nginx/fixture-invalid-upstream.conf \
@@ -299,7 +304,7 @@ export FUSIONPANEL_S3_NGINX_URL="http://127.0.0.1:${nginx_port}"
 export FUSIONPANEL_S3_NGINX_CONFIG="$fixture_dir/nginx.conf"
 
 "$browser_dir/node_modules/.bin/playwright" test \
-  --config "$hosting_dir/playwright.sprint3.config.mjs"
+  --config "$hosting_dir/playwright.sprint3.config.mjs" --output "${RUNNER_TEMP:-/tmp}/fp-s43-playwright-3"
 
 if compose exec -T node sh -c \
   'test -d /etc/nginx/fusionpanel/sites-enabled \

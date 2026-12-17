@@ -8,6 +8,7 @@ mod backup_ext;
 mod backups;
 mod billing;
 mod billing_backend;
+mod build_runtime;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_ext;
@@ -23,6 +24,7 @@ mod ga_ext;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
+mod kubernetes;
 mod limits_ext;
 mod mail;
 mod metrics;
@@ -33,7 +35,9 @@ mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod realtime;
 mod telemetry;
+mod webhook_runtime;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
@@ -91,12 +95,12 @@ struct CapabilitiesResponse {
     unavailable: Vec<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorResponse {
     error: ErrorDetail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ErrorDetail {
     code: &'static str,
     message: &'static str,
@@ -308,6 +312,7 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/capabilities", get(capabilities_handler))
         .merge(node_jobs::routes())
         .merge(host_services_api::routes())
+        .merge(kubernetes::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
@@ -335,12 +340,15 @@ fn app(state: AppState) -> Router {
         .merge(php_ext::routes())
         .merge(plugins::routes())
         .merge(cicd_ext::routes())
+        .merge(build_runtime::routes())
+        .merge(webhook_runtime::routes())
         .merge(limits_ext::routes())
         .merge(host_security_api::routes())
         .merge(compliance_ext::routes())
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(telemetry::routes())
+        .merge(realtime::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
@@ -435,6 +443,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frontend_dir,
     };
 
+    backups::spawn_backup_scheduler(state.clone());
     alerts::spawn_uptime_monitor(state.clone());
     billing::spawn_reconciliation(state.clone());
     plugins::spawn_dispatcher(state.clone());
@@ -660,6 +669,23 @@ mod tests {
             )
             .unwrap();
             store.create_user(&user).unwrap();
+            let tenant_id = "00000000-0000-0000-0000-000000000001"
+                .parse::<identity::TenantId>()
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::super_admin(),
+                    scope: identity::Scope::Global,
+                })
+                .unwrap();
+            store
+                .save_role_binding(&identity::RoleBinding {
+                    user_id: user.id(),
+                    role: identity::Role::tenant_admin(),
+                    scope: identity::Scope::Tenant { tenant_id },
+                })
+                .unwrap();
         }
 
         let make_app = || {

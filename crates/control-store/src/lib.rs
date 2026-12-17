@@ -56,7 +56,7 @@ pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
     BuildFailureDiagnostic, CicdArtifactRecord, CicdBuildRecord, CicdDeployWindowRecord,
     CicdGitTargetRecord, CicdOidcBindingRecord, CicdPreviewRecord, CicdPromotionRecord,
-    NewCicdGitTargetSpec, SimulatedBuildOutcome, SUPPORTED_BUILD_LANGUAGES,
+    NewCicdGitTargetSpec, SimulatedBuildOutcome, WebhookBuildIntent, SUPPORTED_BUILD_LANGUAGES,
     SUPPORTED_BUILD_SYSTEMS,
 };
 pub use cloudpanel_ext::{
@@ -1083,6 +1083,15 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 20)?;
         }
 
+        if user_version < 21 {
+            tx.execute_batch(
+                "ALTER TABLE backup_schedules ADD COLUMN bound_node_id TEXT;
+                 CREATE INDEX IF NOT EXISTS idx_backup_schedules_due
+                 ON backup_schedules (enabled, next_run_at) WHERE bound_node_id IS NOT NULL;",
+            )?;
+            tx.pragma_update(None, "user_version", 21)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS plugin_events (
@@ -1258,6 +1267,15 @@ impl ControlStore {
                 Ok(Some(Some(parsed)))
             }
         }
+    }
+
+    /// Assign once, with the ownership check enforced in the update itself.
+    pub fn assign_unowned_node_tenant(&self, node: Uuid, tenant: Uuid) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE nodes SET tenant_id = ?1 WHERE node_id = ?2 AND revoked = 0 AND (tenant_id IS NULL OR tenant_id = ?1)",
+            params![tenant.to_string(), node.to_string()],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn set_node_tenant(
@@ -1814,7 +1832,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 20);
+            assert_eq!(user_version, 21);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -1874,7 +1892,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 20);
+        assert_eq!(user_version, 21);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

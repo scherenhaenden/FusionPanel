@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useState, useMemo, useEffect } from 'react';
 import { api, DatabaseCredentials, DatabaseEngine, DatabaseRecord } from '../../api';
 import { DatabaseExplorerPanel } from '../../components/Sprint27Panels';
@@ -148,7 +149,7 @@ const DatabasesView: React.FC = () => {
   return (
     <div className="p-5">
       <header className="flex justify-between items-center mb-4">
-        <h1 className="text-2xl font-bold">Databases</h1>
+        <h1 className="text-2xl font-bold">{t("Databases")}</h1>
         <button
           onClick={() => setShowCreateModal(true)}
           className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded"
@@ -157,10 +158,10 @@ const DatabasesView: React.FC = () => {
         </button>
       </header>
 
-      {error && <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">{error} <button onClick={() => void loadData(true)} className="underline ml-2">Retry</button></div>}
+      {error && <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">{error} <button onClick={() => void loadData(true)} className="underline ml-2">{t("Retry")}</button></div>}
 
       {isLoading ? (
-        <div>Loading...</div>
+        <div>{t("Loading...")}</div>
       ) : (
         <section>
           <ul className="space-y-4">
@@ -214,9 +215,7 @@ const DatabasesView: React.FC = () => {
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
                         className="border border-gray-300 text-gray-700 py-1 px-3 rounded text-sm"
-                      >
-                        Cancel
-                      </button>
+                      >{t("Cancel")}</button>
                     </>
                   ) : (
                     <button
@@ -224,9 +223,7 @@ const DatabasesView: React.FC = () => {
                       disabled={isBusy}
                       aria-label={`Delete ${db.name}`}
                       className="bg-red-600 hover:bg-red-700 text-white py-1 px-3 rounded text-sm disabled:opacity-50"
-                    >
-                      Delete
-                    </button>
+                    >{t("Delete")}</button>
                   )}
                 </div>
               </li>
@@ -265,8 +262,8 @@ const DatabasesView: React.FC = () => {
                 {errors.nameError && <span className="text-red-500 text-xs mt-1 block">{errors.nameError}</span>}
               </div>
               <div className="flex gap-2 justify-end mt-4">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2 border rounded">Cancel</button>
-                <button type="submit" disabled={!isFormValid} className="px-4 py-2 bg-blue-600 text-white rounded disabled:opacity-50">Create</button>
+                <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2 border rounded">{t("Cancel")}</button>
+                <button type="submit" disabled={!isFormValid} className="px-4 py-2 brand-button text-white rounded disabled:opacity-50">{t("Create")}</button>
               </div>
             </form>
           </div>
@@ -297,7 +294,7 @@ const DatabasesView: React.FC = () => {
             </div>
 
             <div className="flex justify-end">
-              <button onClick={closeCredsModal} className="px-4 py-2 bg-blue-600 text-white rounded">Close</button>
+              <button onClick={closeCredsModal} className="px-4 py-2 brand-button text-white rounded">{t("Close")}</button>
             </div>
           </div>
         </div>

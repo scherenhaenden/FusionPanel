@@ -140,7 +140,7 @@ impl DatabaseDriver for RealDatabaseDriver {
         }
 
         let grant_plan = adapter
-            .plan_grant(db_name, db_user, vec!["ALL".to_string()])
+            .plan_grant(db_name, db_user, vec!["ALL PRIVILEGES".to_string()])
             .await
             .map_err(|e| e.to_string())?;
         adapter

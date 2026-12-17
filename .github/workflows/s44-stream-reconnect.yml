@@ -1,0 +1,33 @@
+name: S44 stream reconnect
+on:
+  pull_request:
+    branches: [sprint-44]
+    paths:
+      - frontend/src/components/BuildLogStream.tsx
+      - frontend/src/__tests__/BuildLogStream.test.tsx
+      - .github/workflows/s44-stream-reconnect.yml
+permissions:
+  contents: read
+concurrency:
+  group: s44-stream-reconnect-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  frontend:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/s44-stream-reconnect-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - name: Test build stream
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test -- --runInBand src/__tests__/BuildLogStream.test.tsx

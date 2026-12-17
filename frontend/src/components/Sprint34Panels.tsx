@@ -1,3 +1,4 @@
+import { t } from '../localization';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, ContainerRecord } from '../api';
 import {
@@ -322,7 +323,7 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
           </div>
           <button
             type="submit"
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+            className="rounded brand-button px-3 py-1.5 text-xs font-medium text-white "
           >
             Create Compose Stack
           </button>
@@ -337,8 +338,8 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
                   <th className="py-2 pr-3">Network</th>
                   <th className="py-2 pr-3">Services</th>
                   <th className="py-2 pr-3">Volumes</th>
-                  <th className="py-2 pr-3">State</th>
-                  <th className="py-2">Actions</th>
+                  <th className="py-2 pr-3">{t("State")}</th>
+                  <th className="py-2">{t("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
@@ -373,16 +374,12 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
                         type="button"
                         onClick={() => void handleStackAction(s.id, 'stop')}
                         className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-700"
-                      >
-                        Stop
-                      </button>
+                      >{t("Stop")}</button>
                       <button
                         type="button"
                         onClick={() => void handleStackAction(s.id, 'delete')}
                         className="rounded bg-red-600 px-2 py-1 text-white hover:bg-red-700"
-                      >
-                        Delete
-                      </button>
+                      >{t("Delete")}</button>
                     </td>
                   </tr>
                 ))}
@@ -503,7 +500,7 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
             <button
               type="submit"
               disabled={!gpuTargetContainerId}
-              className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded brand-button px-3 py-1 text-xs font-medium text-white  disabled:opacity-50"
             >
               Attach GPU
             </button>
@@ -568,9 +565,7 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
             <label
               htmlFor="sleep-container-select"
               className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1"
-            >
-              Container
-            </label>
+            >{t("Container")}</label>
             <select
               id="sleep-container-select"
               value={sleepContainerId}
@@ -624,13 +619,11 @@ export const ContainerAdvancedExtPanel: React.FC<{ containers: ContainerRecord[]
                 type="checkbox"
                 checked={sleepEnabled}
                 onChange={(e) => setSleepEnabled(e.target.checked)}
-              />
-              Enabled
-            </label>
+              />{t("Enabled")}</label>
             <button
               type="submit"
               disabled={!sleepContainerId}
-              className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded brand-button px-3 py-1.5 text-xs font-medium text-white  disabled:opacity-50"
             >
               Save Sleep Policy
             </button>
