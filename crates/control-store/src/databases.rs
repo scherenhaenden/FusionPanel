@@ -150,6 +150,10 @@ impl ControlStore {
         &self,
         tenant_id: Uuid,
     ) -> Result<Vec<DatabaseRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_list(tenant_id));
+        }
+        self.require_sqlite_databases()?;
         let mut stmt = self.conn.prepare(
             "SELECT database_id, tenant_id, name, engine, state, last_error, created_at, updated_at
              FROM databases
@@ -169,6 +173,10 @@ impl ControlStore {
         database_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Option<DatabaseRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_get(database_id, tenant_id));
+        }
+        self.require_sqlite_databases()?;
         self.conn
             .query_row(
                 "SELECT database_id, tenant_id, name, engine, state, last_error, created_at, updated_at
@@ -186,6 +194,10 @@ impl ControlStore {
         database_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Vec<DatabaseUserRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_users(database_id, tenant_id));
+        }
+        self.require_sqlite_databases()?;
         let mut stmt = self.conn.prepare(
             "SELECT user_id, database_id, tenant_id, username, state, last_error, created_at, updated_at
              FROM database_users
@@ -212,6 +224,12 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<DatabaseOperationReservation, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_create(tenant_id, name, engine, idempotency_key, fingerprint, now)
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -294,6 +312,12 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<Option<DatabaseOperationReservation>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_delete(database_id, tenant_id, idempotency_key, fingerprint, now)
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -367,6 +391,19 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<Option<DatabaseOperationReservation>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_user_create(
+                    database_id,
+                    tenant_id,
+                    username,
+                    idempotency_key,
+                    fingerprint,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -466,6 +503,10 @@ impl ControlStore {
         idempotency_key: &str,
         job_id: Uuid,
     ) -> Result<(), StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_link(idempotency_key, job_id));
+        }
+        self.require_sqlite_databases()?;
         self.conn.execute(
             "UPDATE database_operations SET job_id = COALESCE(job_id, ?1) WHERE idempotency_key = ?2",
             params![job_id.to_string(), idempotency_key],
@@ -482,6 +523,19 @@ impl ControlStore {
         error_text: Option<&str>,
         now: &str,
     ) -> Result<(), StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_complete(
+                    operation,
+                    database_id,
+                    request_id,
+                    succeeded,
+                    error_text,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -600,7 +654,7 @@ fn load_database_operation(
     }))
 }
 
-fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
+pub(crate) fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
     let id_raw: String = row.get(0)?;
     let tenant_raw: String = row.get(1)?;
     let engine_raw: String = row.get(3)?;
@@ -631,7 +685,7 @@ fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
     })
 }
 
-fn database_user_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseUserRecord> {
+pub(crate) fn database_user_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseUserRecord> {
     let id_raw: String = row.get(0)?;
     let database_id_raw: String = row.get(1)?;
     let tenant_raw: String = row.get(2)?;

@@ -258,6 +258,8 @@ pub enum StoreError {
     NodeBackend,
     #[error("Cron backend unavailable or not safely activated")]
     CronBackend,
+    #[error("Database backend unavailable or not safely activated")]
+    DatabaseBackend,
     #[error("Website backend unavailable or not safely activated")]
     WebsiteBackend,
 }
@@ -267,6 +269,7 @@ pub struct ControlStore {
     node_backend: Option<std::sync::Mutex<PostgresControlStore>>,
     cron_backend: Option<std::sync::Mutex<PostgresControlStore>>,
     website_backend: Option<std::sync::Mutex<PostgresControlStore>>,
+    database_backend: Option<std::sync::Mutex<PostgresControlStore>>,
 }
 
 impl ControlStore {
@@ -281,6 +284,7 @@ impl ControlStore {
             node_backend: None,
             cron_backend: None,
             website_backend: None,
+            database_backend: None,
         })
     }
 
@@ -292,6 +296,7 @@ impl ControlStore {
             node_backend: None,
             cron_backend: None,
             website_backend: None,
+            database_backend: None,
         })
     }
 
@@ -1167,6 +1172,59 @@ impl ControlStore {
                 tokio::task::block_in_place(run)
             }
             Ok(_) => Err(StoreError::WebsiteBackend),
+            Err(_) => run(),
+        }
+    }
+
+    /// Enable only for the matching, fenced SQLite database repository.
+    pub fn enable_postgres_databases(
+        &mut self,
+        mut pg: PostgresControlStore,
+    ) -> Result<(), StoreError> {
+        pg.verify_database_source(&self.conn)
+            .map_err(|_| StoreError::DatabaseBackend)?;
+        self.database_backend = Some(std::sync::Mutex::new(pg));
+        Ok(())
+    }
+
+    pub fn databases_fenced(&self) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_fp_database_fence' OR substr(name,1,19)='_fp_database_fence_')",
+            [], |r| r.get(0),
+        )?)
+    }
+
+    fn require_sqlite_databases(&self) -> Result<(), StoreError> {
+        if self.databases_fenced()? {
+            Err(StoreError::DatabaseBackend)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn with_pg_databases<T>(
+        &self,
+        f: impl FnOnce(&mut PostgresControlStore) -> Result<T, PgControlError>,
+    ) -> Result<T, StoreError> {
+        let run = || {
+            let mut pg = self
+                .database_backend
+                .as_ref()
+                .ok_or(StoreError::DatabaseBackend)?
+                .lock()
+                .map_err(|_| StoreError::DatabaseBackend)?;
+            pg.verify_database_source(&self.conn)
+                .map_err(|_| StoreError::DatabaseBackend)?;
+            f(&mut pg).map_err(|error| match error {
+                PgControlError::Store(error) => error,
+                _ => StoreError::DatabaseBackend,
+            })
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            Ok(_) => Err(StoreError::DatabaseBackend),
             Err(_) => run(),
         }
     }

@@ -15,6 +15,7 @@ mod contracts_ext;
 mod cron;
 mod cron_backend;
 mod databases;
+mod databases_backend;
 mod deployments;
 mod dns;
 mod files;
@@ -383,6 +384,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut store = control_store;
         node_jobs::configure_nodes(&mut store)?;
         cron_backend::configure(&mut store)?;
+        databases_backend::configure(&mut store)?;
         websites_backend::configure(&mut store)?;
         Ok::<_, &'static str>(store)
     })

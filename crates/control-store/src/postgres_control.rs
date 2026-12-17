@@ -902,6 +902,7 @@ mod tests {
 }
 
 mod cron;
+mod databases;
 mod nodes;
 mod restore;
 mod websites;
