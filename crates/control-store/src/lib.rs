@@ -25,6 +25,7 @@ mod deployments;
 mod dns;
 mod ga_ext;
 mod geo_dns;
+mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
 mod mail;
@@ -115,6 +116,9 @@ pub use ga_ext::{
 pub use geo_dns::{
     GeoDnsFailoverMode, GeoDnsPolicy, GeoDnsTarget, GeoResolveCandidate, GeoResolveDecision,
     NewGeoDnsPolicySpec, PopHealthProbe,
+};
+pub use ha_db_clusters::{
+    HaDbCluster, HaDbEngine, HaDbPitrRestore, HaDbReplica, HaDbReplicationMode, NewHaDbClusterSpec,
 };
 pub use ha_mig_ext::{
     is_valid_domain, parse_panel_manifest, ContainerAutoscaleEvent, ContainerAutoscalePolicy,
@@ -1342,6 +1346,50 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 27)?;
         }
 
+        if user_version < 28 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS ha_db_clusters (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    primary_node_id TEXT NOT NULL,
+                    wal_archiving_enabled INTEGER NOT NULL DEFAULT 1,
+                    failover_epoch INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_ha_db_clusters_tenant
+                ON ha_db_clusters (tenant_id, name);
+                CREATE TABLE IF NOT EXISTS ha_db_replicas (
+                    id TEXT PRIMARY KEY,
+                    cluster_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    replication_mode TEXT NOT NULL,
+                    lag_bytes INTEGER NOT NULL DEFAULT 0,
+                    promoted INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_ha_db_replicas_cluster
+                ON ha_db_replicas (tenant_id, cluster_id);
+                CREATE TABLE IF NOT EXISTS ha_db_pitr_restores (
+                    id TEXT PRIMARY KEY,
+                    cluster_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    target_timestamp TEXT NOT NULL,
+                    restored_cluster_name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 28)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2453,7 +2501,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 27);
+            assert_eq!(user_version, 28);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2513,7 +2561,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 27);
+        assert_eq!(user_version, 28);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
