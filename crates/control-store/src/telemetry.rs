@@ -884,7 +884,7 @@ impl ControlStore {
         let any_unknown = components.iter().any(|c| c["status"] == "unknown");
         let overall = if any_down {
             "major_outage"
-        } else if any_unknown {
+        } else if components.is_empty() || any_unknown {
             "unknown"
         } else {
             "operational"
@@ -994,6 +994,13 @@ mod tests {
     fn public_status_hides_internals_and_respects_enabled_flag() {
         let store = ControlStore::new_in_memory().unwrap();
         let tenant = Uuid::new_v4();
+        store
+            .upsert_status_page(tenant, "acme", "Acme", true, "t")
+            .unwrap();
+        assert_eq!(
+            store.public_status("acme").unwrap().unwrap()["overall"],
+            "unknown"
+        );
         store
             .create_network_check(tenant, &new_check("api", 1), "t0")
             .unwrap();

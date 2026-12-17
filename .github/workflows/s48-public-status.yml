@@ -1,0 +1,33 @@
+name: Sprint 48 public status live
+on:
+  pull_request:
+    branches: [sprint-48]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s48-status-live-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Verify real public status transitions
+        run: |
+          cargo build --locked -p fusionpanel-api -p fusionpanel-cli
+          export FUSIONPANEL_API_BINARY="$PWD/target/debug/fusionpanel-api"
+          export FUSIONPANEL_CLI_BINARY="$PWD/target/debug/fusionpanel-cli"
+          cargo test --manifest-path tests/e2e/observability/Cargo.toml --test live_api_alerts public_status_tracks_real_tcp_outage_without_false_healthy -- --ignored --exact
