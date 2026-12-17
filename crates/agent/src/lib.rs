@@ -24,6 +24,7 @@ pub mod nginx_helper_rpc;
 pub mod podman_host;
 pub mod protocol;
 pub mod security_driver;
+pub mod wordpress_database;
 pub mod wordpress_driver;
 pub mod worker;
 

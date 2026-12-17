@@ -1706,6 +1706,7 @@ mod tests {
                 .unwrap();
         }
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new(ADMIN_TOKEN.to_string()),
             identity_store,
             control_store: Arc::new(Mutex::new(control_store)),

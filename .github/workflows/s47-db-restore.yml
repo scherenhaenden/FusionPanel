@@ -1,0 +1,45 @@
+name: WordPress isolated database restore
+on:
+  pull_request:
+    branches: [sprint-47]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: s47-wp-db-restore-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  restore:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'feat/s47-wp-independent-restore')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: /tmp/fp-s47-wp-restore-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check resources and run isolated WordPress restore
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge 10485760
+          rustfmt --edition 2021 --config skip_children=true --check crates/agent/src/lib.rs crates/agent/src/wordpress_database.rs crates/agent/src/wordpress_driver.rs
+          timeout 25m bash tests/e2e/wordpress/s47/run.sh
+      - name: Remove scoped build output
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "$CARGO_TARGET_DIR" = "/tmp/fp-s47-wp-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            rm -rf -- "$CARGO_TARGET_DIR"
+          fi

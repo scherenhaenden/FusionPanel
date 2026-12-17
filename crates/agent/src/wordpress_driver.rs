@@ -81,8 +81,25 @@ impl WordPressRuntimeRunner for DockerWordPressRunner {
             "-v",
             &format!("{}:/var/www/html", document_root.display()),
         ]);
+        if std::env::var_os("FUSIONPANEL_WORDPRESS_DB_RESTORE_CONFIG").is_some()
+            && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+        {
+            cmd.args(["--memory=768m", "--cpus=1"]);
+            if let (Ok(run), Ok(attempt)) = (
+                std::env::var("GITHUB_RUN_ID"),
+                std::env::var("GITHUB_RUN_ATTEMPT"),
+            ) {
+                if run.bytes().all(|b| b.is_ascii_digit())
+                    && attempt.bytes().all(|b| b.is_ascii_digit())
+                {
+                    cmd.arg("--label")
+                        .arg(format!("fp.s47.wp-runtime={run}-{attempt}"));
+                }
+            }
+        }
         for (k, v) in env_vars {
-            cmd.arg("-e").arg(format!("{k}={v}"));
+            cmd.arg("-e").arg(k).env(k, v);
         }
         cmd.arg(image);
 
@@ -114,7 +131,7 @@ impl WordPressRuntimeRunner for DockerWordPressRunner {
 
     fn check_health(&self, host_port: u16, _expected_version: &str) -> Result<(), String> {
         let url = format!("http://127.0.0.1:{host_port}/");
-        for _ in 0..15 {
+        for _ in 0..120 {
             if let Ok(out) = std::process::Command::new("curl")
                 .args(["-fsS", "-m", "2", &url])
                 .output()
@@ -142,7 +159,7 @@ fn generate_wp_config(
     db_password: &str,
     runtime_version: &str,
 ) -> String {
-    let esc = |s: &str| s.replace('\'', "\\'");
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('\'', "\\'");
     format!(
         "<?php\n\
          // Managed by FusionPanel (WordPress {runtime_version})\n\
@@ -168,20 +185,42 @@ fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
-    let tmp = path.with_extension("tmp");
+    // A unique, exclusively created sibling prevents following a pre-existing
+    // temporary-file symlink when the agent writes credentials.
+    let tmp = path.with_file_name(format!(".wp-config-{}.tmp", Uuid::new_v4()));
     let mut file = OpenOptions::new()
-        .create(true)
+        .create_new(true)
         .write(true)
-        .truncate(true)
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("open {}: {e}", tmp.display()))?;
-    file.write_all(content.as_bytes())
-        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    file.sync_all()
-        .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))?;
-    Ok(())
+    let result = (|| {
+        if let Some(raw_gid) = std::env::var_os("FUSIONPANEL_WORDPRESS_RUNTIME_GID") {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let gid: u32 = raw_gid
+                .to_string_lossy()
+                .parse()
+                .map_err(|_| "invalid WordPress runtime group".to_string())?;
+            let actual_gid = file.metadata().map_err(|e| e.to_string())?.gid();
+            if actual_gid != gid {
+                return Err(
+                    "WordPress config group does not match the configured runtime group".into(),
+                );
+            }
+            file.set_permissions(fs::Permissions::from_mode(0o640))
+                .map_err(|e| format!("set config group permissions: {e}"))?;
+        }
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", tmp.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 fn save_manifest(root: &Path, manifest: &WordPressManifest) -> Result<(), String> {
@@ -290,20 +329,68 @@ pub fn update_wordpress_with_runner(
         )
     })?;
 
-    // Save explicit restore point before mutating runtime
-    let restore_dir = root
-        .parent()
-        .unwrap_or(&root)
-        .join(format!(".restore-points/{}", payload.restore_point_id));
-    let _ = fs::create_dir_all(&restore_dir);
+    // A restore point must be complete before changing configuration or runtime.
+    // Never reuse an existing directory, including a symlink.
+    let restore_parent = root.parent().unwrap_or(&root).join(".restore-points");
+    let restore_dir = restore_parent.join(payload.restore_point_id.to_string());
     let prev_cfg_path = root.join("wp-config.php");
-    if prev_cfg_path.exists() {
-        let _ = fs::copy(&prev_cfg_path, restore_dir.join("wp-config.php"));
+    let mut database_recovery = None;
+    let backup = (|| -> Result<(), String> {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::create_dir_all(&restore_parent).map_err(|e| e.to_string())?;
+        let metadata = fs::symlink_metadata(&restore_parent).map_err(|e| e.to_string())?;
+        if !metadata.file_type().is_dir() {
+            return Err("restore point parent is not a directory".into());
+        }
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&restore_dir)
+            .map_err(|e| format!("create restore point: {e}"))?;
+        let config = fs::read_to_string(&prev_cfg_path)
+            .map_err(|e| format!("read current configuration: {e}"))?;
+        database_recovery = crate::wordpress_database::configured(payload)?;
+        if database_recovery.is_some()
+            && config
+                != generate_wp_config(
+                    &payload.db_host,
+                    payload.db_port,
+                    &payload.db_name,
+                    &payload.db_user,
+                    &payload.db_password,
+                    &prev_manifest.runtime_version,
+                )
+        {
+            return Err("database recovery requires a managed WordPress configuration".into());
+        }
+        write_secret_file(&restore_dir.join("wp-config.php"), &config)?;
+        if let Some(recovery) = database_recovery.as_ref() {
+            recovery.snapshot(payload, &restore_dir)?;
+        }
+        let manifest = restore_dir.join(".fusionpanel-wp-manifest.json");
+        fs::copy(root.join(".fusionpanel-wp-manifest.json"), &manifest)
+            .map_err(|e| format!("copy current manifest: {e}"))?;
+        fs::File::open(&manifest)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| format!("sync restore manifest: {e}"))?;
+        fs::File::open(&restore_dir)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| format!("sync restore point: {e}"))?;
+        Ok(())
+    })();
+    if let Err(error) = backup {
+        return Err((
+            WordPressDriverError::new("wordpress_restore_point_failed", error),
+            Box::new(WordPressOperationResult {
+                instance_id: payload.instance_id,
+                runtime_version: prev_manifest.runtime_version,
+                container_name: payload.container_name.clone(),
+                host_port: payload.host_port,
+                restore_point_id: Some(payload.restore_point_id),
+                wp_admin_url: None,
+                rolled_back: false,
+            }),
+        ));
     }
-    let _ = fs::copy(
-        root.join(".fusionpanel-wp-manifest.json"),
-        restore_dir.join(".fusionpanel-wp-manifest.json"),
-    );
 
     let new_cfg = generate_wp_config(
         &payload.db_host,
@@ -348,26 +435,62 @@ pub fn update_wordpress_with_runner(
 
     if let Err(err) = health_res {
         // Roll back to previous manifest & restore point
-        if restore_dir.join("wp-config.php").exists() {
-            let _ = fs::copy(restore_dir.join("wp-config.php"), &prev_cfg_path);
-        }
         let mut rolled_manifest = prev_manifest.clone();
         rolled_manifest.last_restore_point_id = Some(payload.restore_point_id);
-        let _ = save_manifest(&root, &rolled_manifest);
-        let _ = runner.start_runtime(
-            &payload.container_name,
-            &prev_manifest.container_image,
-            payload.host_port,
-            &root,
-            &env_vars,
-        );
+        let restored = (|| -> Result<(), String> {
+            let (db_name, db_user, db_password) = if let Some(recovery) = database_recovery.as_ref()
+            {
+                recovery.restore(&restore_dir)?;
+                recovery.target()
+            } else {
+                (&*payload.db_name, &*payload.db_user, &*payload.db_password)
+            };
+            let config = if database_recovery.is_some() {
+                generate_wp_config(
+                    &payload.db_host,
+                    payload.db_port,
+                    db_name,
+                    db_user,
+                    db_password,
+                    &prev_manifest.runtime_version,
+                )
+            } else {
+                fs::read_to_string(restore_dir.join("wp-config.php"))
+                    .map_err(|_| "cannot read restore configuration")?
+            };
+            write_secret_file(&prev_cfg_path, &config)?;
+            save_manifest(&root, &rolled_manifest)?;
+            let rollback_env = [
+                ("WORDPRESS_DB_HOST", db_host_port.as_str()),
+                ("WORDPRESS_DB_NAME", db_name),
+                ("WORDPRESS_DB_USER", db_user),
+                ("WORDPRESS_DB_PASSWORD", db_password),
+            ];
+            runner.start_runtime(
+                &payload.container_name,
+                &prev_manifest.container_image,
+                payload.host_port,
+                &root,
+                &rollback_env,
+            )
+        })()
+        .and_then(|_| runner.check_health(payload.host_port, &prev_manifest.runtime_version));
+        let rollback_ok = restored.is_ok();
         return Err((
             WordPressDriverError::new(
-                "wordpress_update_rolled_back",
-                format!(
-                    "update failed and rolled back to {}: {err}",
-                    prev_manifest.runtime_version
-                ),
+                if rollback_ok {
+                    "wordpress_update_rolled_back"
+                } else {
+                    "wordpress_rollback_failed"
+                },
+                if rollback_ok {
+                    format!(
+                        "update failed and rolled back to {}: {err}",
+                        prev_manifest.runtime_version
+                    )
+                } else {
+                    format!("update failed and previous runtime could not be restored: {err}")
+                },
             ),
             Box::new(WordPressOperationResult {
                 instance_id: payload.instance_id,
@@ -376,7 +499,7 @@ pub fn update_wordpress_with_runner(
                 host_port: payload.host_port,
                 restore_point_id: Some(payload.restore_point_id),
                 wp_admin_url: Some(format!("https://{}/wp-admin/", payload.domain)),
-                rolled_back: true,
+                rolled_back: rollback_ok,
             }),
         ));
     }
@@ -510,6 +633,21 @@ mod tests {
     }
 
     #[test]
+    fn config_write_does_not_follow_legacy_temporary_symlink() {
+        let tmp = TempDir::new().unwrap();
+        let config = tmp.path().join("wp-config.php");
+        let target = tmp.path().join("unrelated");
+        fs::write(&target, "preserve").unwrap();
+        std::os::unix::fs::symlink(&target, config.with_extension("tmp")).unwrap();
+        write_secret_file(&config, "fixture configuration").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "preserve");
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "fixture configuration"
+        );
+    }
+
+    #[test]
     fn wordpress_install_stages_0600_config_and_failed_update_rolls_back() {
         let tmp = TempDir::new().unwrap();
         let runner = FakeRunner {
@@ -567,6 +705,28 @@ mod tests {
             db_user: "wpuser1".to_string(),
             db_password: "SecretDbPassword1!".to_string(),
         };
+
+        // An existing restore point must never be overwritten or treated as a backup.
+        let restore_dir = cfg_path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".restore-points")
+            .join(rp_id.to_string());
+        fs::create_dir_all(&restore_dir).unwrap();
+        fs::write(restore_dir.join("sentinel"), "preserve").unwrap();
+        let original_config = fs::read(&cfg_path).unwrap();
+        let (error, result) =
+            update_wordpress_with_runner(tmp.path(), &runner, &upd_payload).unwrap_err();
+        assert_eq!(error.code, "wordpress_restore_point_failed");
+        assert!(!result.rolled_back);
+        assert_eq!(fs::read(&cfg_path).unwrap(), original_config);
+        assert_eq!(
+            fs::read_to_string(restore_dir.join("sentinel")).unwrap(),
+            "preserve"
+        );
+        fs::remove_dir_all(&restore_dir).unwrap();
 
         let (_err, rolled) =
             update_wordpress_with_runner(tmp.path(), &runner, &upd_payload).unwrap_err();
