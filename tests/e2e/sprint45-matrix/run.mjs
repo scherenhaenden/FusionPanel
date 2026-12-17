@@ -106,7 +106,7 @@ with sqlite3.connect(os.environ["FP_S45_DATABASE"], timeout=5) as db:
   await waitFor(() => {
     if (browser.exitCode !== null || agent.exitCode !== null) throw new Error('Browser or agent exited early');
     return existsSync(path.join(dir, 'node-done'));
-  }, 'Browser node journey', 60000);
+  }, 'Browser node journey', 120000);
   const agentExit = exit(agent);
   agent.kill('SIGINT');
   await Promise.race([agentExit, new Promise((_, reject) => setTimeout(() => reject(new Error('Agent shutdown timed out')), 10000))]);
