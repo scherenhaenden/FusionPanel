@@ -24,6 +24,7 @@ mod cron;
 mod databases;
 mod deployments;
 mod dns;
+mod edge_functions;
 mod ga_ext;
 mod geo_dns;
 mod ha_db_clusters;
@@ -111,6 +112,10 @@ pub use contracts_ext::{
     SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
+pub use edge_functions::{
+    EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
+    NewEdgeFunctionSpec,
+};
 pub use ga_ext::{
     evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
     GaReadinessAuditRecord, GaSecuritySweepRecord, GaSignoffRecord, GaSignoffSpec,
@@ -1437,6 +1442,54 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 29)?;
         }
 
+        if user_version < 30 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS edge_kv_namespaces (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS edge_kv_entries (
+                    namespace_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    key_name TEXT NOT NULL,
+                    value_text TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (namespace_id, key_name)
+                );
+                CREATE TABLE IF NOT EXISTS edge_functions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    runtime TEXT NOT NULL,
+                    module_sha256 TEXT NOT NULL,
+                    http_route TEXT,
+                    cron_schedule TEXT,
+                    kv_namespace_id TEXT,
+                    memory_limit_mb INTEGER NOT NULL,
+                    invocation_count INTEGER NOT NULL DEFAULT 0,
+                    last_cold_start_ms INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS edge_invocations (
+                    id TEXT PRIMARY KEY,
+                    function_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    cold_start_ms INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL,
+                    status_code INTEGER NOT NULL,
+                    invoked_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 30)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2548,7 +2601,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 29);
+            assert_eq!(user_version, 30);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2608,7 +2661,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 29);
+        assert_eq!(user_version, 30);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
