@@ -1,0 +1,26 @@
+name: Sprint 45 Debian and Ubuntu package compatibility
+
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s45-deb-compat-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    if: github.event.pull_request.head.ref == 'feat/s45-deb-compat' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build once on Bookworm and run the same package sequentially
+        run: timeout 85m bash tests/qualification/sprint45/deb-compat.sh

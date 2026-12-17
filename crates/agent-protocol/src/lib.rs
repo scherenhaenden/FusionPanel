@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod compose_v1;
 pub mod host_v3;
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ pub enum Operation {
     CronDelete(CronDeletePayload),
     #[serde(rename = "cron.run_now")]
     CronRunNow(CronRunNowPayload),
+    #[serde(rename = "compose.apply")]
+    ComposeApply(compose_v1::ComposePayload),
     #[serde(rename = "container.apply")]
     ContainerApply(ContainerApplyPayload),
     #[serde(rename = "container.start")]
@@ -1312,6 +1315,7 @@ impl Request {
             Operation::CronApply(payload) => payload.validate(),
             Operation::CronDelete(payload) => payload.validate(),
             Operation::CronRunNow(payload) => payload.validate(),
+            Operation::ComposeApply(payload) => payload.validate(),
             Operation::ContainerApply(payload) => payload.validate(),
             Operation::ContainerStart(payload)
             | Operation::ContainerStop(payload)

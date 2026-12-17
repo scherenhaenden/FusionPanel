@@ -1,0 +1,46 @@
+name: Sprint 45 unprivileged systemd user runtime
+on:
+  pull_request:
+    branches: [sprint-45]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: s45-user-runtime-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  user-runtime:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s45-user-runtime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check hosted runner and space
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          df -h / /tmp "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 12582912
+          command -v systemctl
+          command -v systemd-run
+          command -v dpkg-deb
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Qualify real user manager and extracted package
+        run: |
+          set -euo pipefail
+          export FP_S45_SCRATCH="$RUNNER_TEMP/fp-s45-user-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 700 "$FP_S45_SCRATCH"
+          timeout 38m python3 -B tests/qualification/sprint45/user-runtime.py
+      - name: Remove task-owned scratch and report space
+        if: always()
+        run: |
+          base="$RUNNER_TEMP/fp-s45-user-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "$base" == "$RUNNER_TEMP"/fp-s45-user-* ]]; then rm -rf -- "$base"; fi
+          df -h / /tmp "$RUNNER_TEMP"

@@ -13,8 +13,8 @@ api_ctx="$state_dir/api-ctx"
 agent_ctx="$state_dir/agent-ctx"
 api_state_dir="$state_dir/api-state"
 agent_state_dir="$state_dir/agent-state"
-log_file="/tmp/fusionpanel-sprint13-e2e-${suffix}.log"
-evidence_file="/tmp/fusionpanel-sprint13-e2e-${suffix}-evidence.json"
+log_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint13-e2e-${suffix}.log"
+evidence_file="${RUNNER_TEMP:-/tmp}/fusionpanel-sprint13-e2e-${suffix}-evidence.json"
 compose_invoked=0
 
 export FUSIONPANEL_S13_REPO_ROOT="$repo_root"
@@ -55,6 +55,21 @@ cleanup() {
   trap - EXIT INT TERM
   if [ "$compose_invoked" -eq 1 ]; then
     compose logs --no-color >"$log_file" 2>&1 || true
+    if [ "$rc" -ne 0 ]; then
+      # Emit fixed diagnostic categories only. Never print container log lines.
+      if grep -q 'Read-only file system' "$log_file"; then echo "Diagnostic: read-only filesystem"; fi
+      if grep -q 'Permission denied' "$log_file"; then echo "Diagnostic: permission denied"; fi
+      if grep -q 'error while loading shared libraries' "$log_file"; then echo "Diagnostic: missing shared library"; fi
+      if grep -q 'No such file or directory' "$log_file"; then echo "Diagnostic: missing file"; fi
+      if grep -q 'Agent stopped:' "$log_file"; then echo "Diagnostic: agent worker stopped"; fi
+      if grep -q 'Agent authentication was rejected' "$log_file"; then echo "Diagnostic: agent authentication rejected"; fi
+      if grep -q 'Agent configuration is invalid' "$log_file"; then echo "Diagnostic: agent configuration invalid"; fi
+      if grep -q 'API returned an invalid response' "$log_file"; then echo "Diagnostic: invalid API response"; fi
+      if grep -q 'API transport failed' "$log_file"; then echo "Diagnostic: API transport failed"; fi
+      if grep -q 'API returned HTTP status 4' "$log_file"; then echo "Diagnostic: API client error"; fi
+      if grep -q 'API returned HTTP status 5' "$log_file"; then echo "Diagnostic: API server error"; fi
+      if grep -q 'Timed out waiting for API' "$log_file"; then echo "Diagnostic: API readiness timeout"; fi
+    fi
   fi
 
   # Remove only task-owned managed workload containers, never the sentinel or unrelated workloads.
@@ -94,13 +109,13 @@ docker system df
 
 mkdir -p "$api_ctx" "$agent_ctx" "$api_state_dir" "$agent_state_dir"
 chmod 0700 "$api_state_dir" "$agent_state_dir"
-cp "$repo_root/tests/e2e/browser/fixtures/sprint2/Dockerfile" "$api_ctx/Dockerfile"
+cp "$script_dir/Dockerfile.api" "$api_ctx/Dockerfile"
 cp "$repo_root/tests/e2e/browser/fixtures/sprint2/seed-admin.sh" "$api_ctx/seed-admin.sh"
 cp "$script_dir/Dockerfile.agent" "$agent_ctx/Dockerfile"
 cp "$script_dir/start-agent.sh" "$agent_ctx/start-agent.sh"
 
 RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/Cargo.toml" -p fusionpanel-api -p fusionpanel-cli
-RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --bin fusionpanel-agent
+RUST_MIN_STACK=33554432 cargo build --locked --offline --manifest-path "$repo_root/crates/agent/Cargo.toml" --target-dir "$repo_root/target" --bin fusionpanel-agent
 npm --prefix "$repo_root/frontend" run build
 
 DOCKER_BUILDKIT=0 docker build --file "$api_ctx/Dockerfile" --tag "$FUSIONPANEL_S13_API_IMAGE" "$api_ctx"
