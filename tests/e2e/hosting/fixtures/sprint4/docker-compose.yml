@@ -109,8 +109,8 @@ services:
       FUSIONPANEL_ACME_CA_CERT: /etc/fusionpanel/pebble.minica.pem
       FUSIONPANEL_ACME_CHALLENGE_ROOT: /run/fusionpanel-acme
     volumes:
-      - "${FUSIONPANEL_S3_REPO_ROOT}/crates/agent/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
-      - "${FUSIONPANEL_S3_REPO_ROOT}/crates/agent/target/debug/fusionpanel-nginx-helper:/usr/local/bin/fusionpanel-nginx-helper:ro"
+      - "${FUSIONPANEL_S3_REPO_ROOT}/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
+      - "${FUSIONPANEL_S3_REPO_ROOT}/target/debug/fusionpanel-nginx-helper:/usr/local/bin/fusionpanel-nginx-helper:ro"
       - "${FUSIONPANEL_S3_STATE_DIR}/sites:/srv/fusionpanel/sites:ro"
       - "${FUSIONPANEL_S4_PEBBLE_CA:?set extracted Pebble CA path}:/etc/fusionpanel/pebble.minica.pem:ro"
       - ./nginx.conf:/etc/nginx/nginx.conf:ro

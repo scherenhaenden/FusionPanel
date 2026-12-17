@@ -93,8 +93,8 @@ services:
       FUSIONPANEL_S8_AGENT_UID: "2001"
       FUSIONPANEL_S8_AGENT_GID: "2001"
     volumes:
-      - "${FUSIONPANEL_S8_REPO_ROOT}/crates/agent/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
-      - "${FUSIONPANEL_S8_REPO_ROOT}/crates/agent/target/debug/fusionpanel-nginx-helper:/usr/local/bin/fusionpanel-nginx-helper:ro"
+      - "${FUSIONPANEL_S8_REPO_ROOT}/target/debug/fusionpanel-agent:/usr/local/bin/fusionpanel-agent:ro"
+      - "${FUSIONPANEL_S8_REPO_ROOT}/target/debug/fusionpanel-nginx-helper:/usr/local/bin/fusionpanel-nginx-helper:ro"
       - "${FUSIONPANEL_S8_SITES_DIR:?set sites dir}:/srv/fusionpanel/sites:rw"
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     logging: *sprint8-logging
