@@ -11,6 +11,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod cellular;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -374,6 +375,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(cellular::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
