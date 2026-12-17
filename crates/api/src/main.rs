@@ -28,6 +28,7 @@ mod edge_functions;
 mod files;
 mod ga_ext;
 mod geo_dns;
+mod gitops;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
@@ -372,6 +373,7 @@ fn app(state: AppState) -> Router {
         .merge(brokers::routes())
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
+        .merge(gitops::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
