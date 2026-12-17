@@ -29,6 +29,7 @@ mod mail;
 mod migrations;
 mod mobility_ext;
 mod net_db_ext;
+mod object_storage;
 mod otel_ext;
 mod php_ext;
 mod plugin_outbox;
@@ -135,6 +136,9 @@ pub use mobility_ext::{
 pub use net_db_ext::{
     is_safe_readonly_sql, DbColumnInfo, DbTableSchema, DnsTemplateRecordSpec, DnsZoneTemplate,
     DnssecKeyRecord, MailDeliveryLog, MailSecurityPolicy,
+};
+pub use object_storage::{
+    NewObjectBucketSpec, ObjectBucket, ObjectBucketKey, ObjectDriver, ObjectKeyPermission,
 };
 pub use otel_ext::{
     format_traceparent, is_valid_network_scope_kind, is_valid_otel_protocol,
@@ -1218,6 +1222,43 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 24)?;
+        }
+
+        if user_version < 25 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS object_buckets (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    driver TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    worm_retention_days INTEGER NOT NULL DEFAULT 0,
+                    lifecycle_expire_days INTEGER,
+                    replication_target_region TEXT,
+                    versioning_enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_object_buckets_tenant
+                ON object_buckets (tenant_id, name);
+                CREATE TABLE IF NOT EXISTS object_bucket_keys (
+                    id TEXT PRIMARY KEY,
+                    bucket_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    access_key TEXT NOT NULL UNIQUE,
+                    secret_hash TEXT NOT NULL,
+                    permission TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_object_bucket_keys_bucket
+                ON object_bucket_keys (tenant_id, bucket_id);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 25)?;
         }
 
         tx.execute_batch(
@@ -2331,7 +2372,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 24);
+            assert_eq!(user_version, 25);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2391,7 +2432,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 24);
+        assert_eq!(user_version, 25);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
