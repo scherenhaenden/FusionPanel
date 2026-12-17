@@ -44,6 +44,7 @@ mod files;
 mod finops;
 mod ga_ext;
 mod ga_v3;
+mod ga_v4;
 mod gameday_redteam;
 mod geo_dns;
 mod gitops;
@@ -432,6 +433,7 @@ fn app(state: AppState) -> Router {
         .merge(mesh_50k::routes())
         .merge(slsa_l4::routes())
         .merge(active_active::routes())
+        .merge(ga_v4::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
