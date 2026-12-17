@@ -4,6 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 #[tokio::test]
+#[ignore = "requires running mariadb and postgres fixture containers"]
 async fn test_mariadb_and_postgres_dumps() {
     let docker_check = Command::new("docker").arg("info").output();
     if docker_check.is_err() || !docker_check.unwrap().status.success() {
