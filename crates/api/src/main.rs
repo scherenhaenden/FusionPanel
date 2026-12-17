@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod active_active;
 mod admin;
 mod admin_ext;
 mod aiops;
@@ -394,6 +395,7 @@ fn app(state: AppState) -> Router {
         .merge(livepatch::routes())
         .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
+        .merge(active_active::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
