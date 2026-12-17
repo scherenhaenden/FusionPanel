@@ -48,6 +48,7 @@ mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
+mod iac_parity;
 mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
@@ -414,6 +415,7 @@ fn app(state: AppState) -> Router {
         .merge(vector_store::routes())
         .merge(agent_sandbox::routes())
         .merge(carbon_aware::routes())
+        .merge(iac_parity::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
