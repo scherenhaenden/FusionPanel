@@ -328,7 +328,7 @@ export const SiteQuotasLimitsEdgePanel: React.FC<{ sites: WebsiteRecord[] }> = (
               </label>
               <button
                 type="submit"
-                className="rounded bg-blue-600 px-3 py-1 text-white hover:bg-blue-700"
+                className="rounded brand-button px-3 py-1 text-white "
               >
                 Save Disk Quota
               </button>
@@ -430,7 +430,7 @@ export const SiteQuotasLimitsEdgePanel: React.FC<{ sites: WebsiteRecord[] }> = (
               </label>
               <button
                 type="submit"
-                className="rounded bg-blue-600 px-3 py-1 text-white hover:bg-blue-700"
+                className="rounded brand-button px-3 py-1 text-white "
               >
                 Save Bandwidth Limit
               </button>
@@ -521,7 +521,7 @@ export const SiteQuotasLimitsEdgePanel: React.FC<{ sites: WebsiteRecord[] }> = (
               </label>
               <button
                 type="submit"
-                className="rounded bg-blue-600 px-3 py-1 text-white hover:bg-blue-700"
+                className="rounded brand-button px-3 py-1 text-white "
               >
                 Save Edge Optimization
               </button>

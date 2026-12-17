@@ -26,6 +26,7 @@ mod host_security_api;
 mod host_services_api;
 mod identity_backend;
 mod jobs_backend;
+mod kubernetes;
 mod limits_ext;
 mod mail;
 mod mesh_tls;
@@ -37,6 +38,7 @@ mod node_jobs;
 mod otel_ext;
 mod php_ext;
 mod plugins;
+mod realtime;
 mod resource_api;
 mod telemetry;
 mod webhook_runtime;
@@ -311,6 +313,7 @@ fn app(state: AppState) -> Router {
         .merge(node_jobs::routes())
         .merge(host_services_api::routes())
         .merge(resource_api::routes())
+        .merge(kubernetes::routes())
         .merge(websites::routes())
         .merge(databases::routes())
         .merge(backups::routes())
@@ -345,6 +348,7 @@ fn app(state: AppState) -> Router {
         .merge(contracts_ext::routes())
         .merge(ga_ext::routes())
         .merge(telemetry::routes())
+        .merge(realtime::routes())
         .merge(otel_ext::routes())
         .fallback(fallback_handler)
         .with_state(state)
@@ -419,6 +423,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frontend_dir,
     };
 
+    backups::spawn_backup_scheduler(state.clone());
     alerts::spawn_uptime_monitor(state.clone());
     let backend = tokio::task::spawn_blocking(resource_api::PostgresResources::from_env)
         .await

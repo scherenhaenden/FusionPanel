@@ -220,3 +220,93 @@ mod tests {
         assert!(log.text.len() <= MAX_TEXT);
     }
 }
+
+// This adapter exists only in the hosted browser acceptance binary. It does not
+// exercise the production worker's protected inventory or Podman dispatch.
+#[cfg(test)]
+mod hosted_browser {
+    use super::*;
+    use fusionpanel_agent_protocol::{BuildHostAction, Operation, Request};
+    use serde_json::{json, Value};
+    use std::{env, path::PathBuf};
+    use uuid::Uuid;
+
+    fn required(name: &str) -> String {
+        env::var(name).expect("missing hosted fixture configuration")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable GitHub-hosted browser fixture"]
+    async fn stream_claimed_compiler() {
+        assert_eq!(required("GITHUB_ACTIONS"), "true");
+        assert_eq!(required("RUNNER_ENVIRONMENT"), "github-hosted");
+        let api = required("FP_S44_API");
+        let url = reqwest::Url::parse(&api).unwrap();
+        assert_eq!(url.scheme(), "http");
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert!(url.port().is_some() && url.path() == "/" && url.query().is_none());
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let claim: Value =
+            serde_json::from_slice(&std::fs::read(required("FP_S44_CLAIM_FILE")).unwrap()).unwrap();
+        let id = Uuid::parse_str(claim["id"].as_str().unwrap()).unwrap();
+        assert_eq!(claim["state"], "running");
+        let node = Uuid::parse_str(&required("FP_S44_NODE")).unwrap();
+        assert_eq!(claim["worker_id"], node.to_string());
+        let request: Request = serde_json::from_value(claim["payload"].clone()).unwrap();
+        request.validate().unwrap();
+        let Operation::BuildHost(payload) = request.operation else {
+            panic!("unexpected operation")
+        };
+        assert_eq!(payload.node_id, node);
+        assert_eq!(
+            payload.tenant_id,
+            Uuid::parse_str(&required("FP_S44_TENANT")).unwrap()
+        );
+        assert_eq!(
+            payload.project_id,
+            Uuid::parse_str(&required("FP_S44_PROJECT")).unwrap()
+        );
+        assert!(matches!(payload.action, BuildHostAction::Build { .. }));
+
+        let script = PathBuf::from(required("FP_S44_COMPILER_SCRIPT"));
+        assert!(script.is_absolute() && script.is_file());
+        let mut command = Command::new("/usr/bin/python3");
+        command.arg(script);
+        let (sender, mut receiver) = mpsc::channel::<BuildLog>(32);
+        let forward = async {
+            let mut stdout = false;
+            let mut stderr = false;
+            while let Some(log) = receiver.recv().await {
+                stdout |=
+                    matches!(log.stream, BuildLogStream::Stdout) && log.text == "FP_STREAM_UPDATE";
+                stderr |=
+                    matches!(log.stream, BuildLogStream::Stderr) && log.text.contains("error:");
+                let response = client.post(format!("{}/v1/jobs/{id}/logs", api.trim_end_matches('/')))
+                    .bearer_auth(required("FP_S44_NODE_TOKEN"))
+                    .json(&json!({"node_id":node, "stream":log.stream.as_str(), "text":format!("{}\n", log.text)}))
+                    .send().await.expect("cannot send fixture log");
+                assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+            }
+            (stdout, stderr)
+        };
+        let (result, (stdout, stderr)) = tokio::join!(
+            run_streamed(
+                command,
+                "fixture compiler",
+                Duration::from_secs(60),
+                Some(sender)
+            ),
+            forward
+        );
+        assert!(result.is_err(), "compiler must actually fail");
+        assert!(
+            stdout && stderr,
+            "expected live output and compiler diagnostics"
+        );
+    }
+}

@@ -1,3 +1,5 @@
+import { applyBrand } from '../branding';
+import { t } from '../localization';
 import React, { FormEvent, useEffect, useState } from 'react';
 import { api } from '../api';
 import {
@@ -91,6 +93,7 @@ export const ResellersWhiteLabelPanel: React.FC = () => {
         custom_domain: customDomain.trim() || null,
       });
       setProfile(updated);
+      applyBrand(updated);
       setNotice('White-label branding saved.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to update white-label branding.');
@@ -141,7 +144,7 @@ export const ResellersWhiteLabelPanel: React.FC = () => {
           />
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Add Reseller
           </button>
@@ -163,9 +166,7 @@ export const ResellersWhiteLabelPanel: React.FC = () => {
                 type="button"
                 onClick={() => void handleDeleteReseller(r.id)}
                 className="px-2.5 py-1 text-xs rounded border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
-              >
-                Delete
-              </button>
+              >{t("Delete")}</button>
             </div>
           ))}
         </div>
@@ -202,7 +203,7 @@ export const ResellersWhiteLabelPanel: React.FC = () => {
           />
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Save Branding
           </button>
@@ -319,7 +320,7 @@ export const WebSshSystemdPanel: React.FC = () => {
           />
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Open SSH Session
           </button>
@@ -565,7 +566,7 @@ export const IacCareReportsPanel: React.FC = () => {
           />
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Create Care Plan
           </button>

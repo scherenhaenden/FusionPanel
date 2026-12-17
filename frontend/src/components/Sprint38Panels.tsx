@@ -1,3 +1,4 @@
+import { t } from '../localization';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import {
@@ -285,7 +286,7 @@ export const Sprint38ObservabilityPanels: React.FC = () => {
           </div>
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Ingest Sample
           </button>
@@ -392,7 +393,7 @@ export const Sprint38ObservabilityPanels: React.FC = () => {
           </label>
           <button
             type="submit"
-            className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
           >
             Save Federation Config
           </button>
@@ -462,12 +463,10 @@ export const Sprint38ObservabilityPanels: React.FC = () => {
                 type="checkbox"
                 checked={otelEnabled}
                 onChange={(e) => setOtelEnabled(e.target.checked)}
-              />
-              Enabled
-            </label>
+              />{t("Enabled")}</label>
             <button
               type="submit"
-              className="px-3 py-1.5 text-sm font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
+              className="px-3 py-1.5 text-sm font-medium rounded brand-button text-white "
             >
               Save OTLP Config
             </button>

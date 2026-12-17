@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React, { useEffect, useRef, useState } from 'react';
 import { CreateWebsiteRequest } from '../../api';
 import { isValidFQDN, validateDocumentRoot, validateUpstreamUrl } from './utils';
@@ -162,7 +163,7 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
         tabIndex={-1}
         className="w-full max-w-xl rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
       >
-        <h2 id="create-site-heading" className="mb-5 text-xl font-semibold text-gray-900 dark:text-white">Create website</h2>
+        <h2 id="create-site-heading" className="mb-5 text-xl font-semibold text-gray-900 dark:text-white">{t("Create website")}</h2>
         {(validationError || submitError) && (
           <div role="alert" className="mb-4 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
             {validationError || submitError}
@@ -310,7 +311,7 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label htmlFor="website-runtime-port" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">Port</label>
+                  <label htmlFor="website-runtime-port" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">{t("Port")}</label>
                   <input
                     id="website-runtime-port"
                     type="number"
@@ -360,13 +361,11 @@ export const CreateSiteModal: React.FC<CreateSiteModalProps> = ({
               onClick={onClose}
               disabled={isSubmitting}
               className="rounded border border-gray-300 px-4 py-2 text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-100 dark:hover:bg-gray-700"
-            >
-              Cancel
-            </button>
+            >{t("Cancel")}</button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="rounded bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded brand-button px-4 py-2 font-medium text-white  disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting ? 'Submitting…' : 'Create website'}
             </button>

@@ -1,3 +1,4 @@
+import { t } from '../../localization';
 import React from 'react';
 import { DatabaseRecord, WebsiteRecord } from '../../api';
 import { BackupRecord, BackupState } from './types';
@@ -66,10 +67,10 @@ export const ArchiveList: React.FC<ArchiveListProps> = ({
             <th className="py-3 px-4">Archive</th>
             <th className="py-3 px-4">Target</th>
             <th className="py-3 px-4">Destination</th>
-            <th className="py-3 px-4">State</th>
+            <th className="py-3 px-4">{t("State")}</th>
             <th className="py-3 px-4">Manifest SHA-256</th>
-            <th className="py-3 px-4">Created</th>
-            <th className="py-3 px-4 text-right">Actions</th>
+            <th className="py-3 px-4">{t("Created")}</th>
+            <th className="py-3 px-4 text-right">{t("Actions")}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-800/60 text-sm">
