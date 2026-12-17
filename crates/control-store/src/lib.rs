@@ -25,6 +25,7 @@ mod databases;
 mod deployments;
 mod dns;
 mod edge_functions;
+mod federation;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
@@ -117,6 +118,10 @@ pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservat
 pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
     NewEdgeFunctionSpec,
+};
+pub use federation::{
+    ConsolidatedOrgInvoice, CrossOrgResourceLink, NewConsolidatedOrgInvoiceSpec,
+    NewCrossOrgResourceLinkSpec, NewOrgRbacDelegationSpec, OrgRbacDelegation,
 };
 pub use ga_ext::{
     evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
@@ -1562,6 +1567,43 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 32)?;
         }
 
+        if user_version < 37 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS org_delegations (
+                    id TEXT PRIMARY KEY,
+                    parent_org_id TEXT NOT NULL,
+                    child_org_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    revoked_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS cross_org_links (
+                    id TEXT PRIMARY KEY,
+                    owner_org_id TEXT NOT NULL,
+                    target_org_id TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    access_mode TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS consolidated_invoices (
+                    id TEXT PRIMARY KEY,
+                    parent_org_id TEXT NOT NULL,
+                    billing_period TEXT NOT NULL,
+                    child_org_ids_json TEXT NOT NULL,
+                    total_amount_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    issued_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 37)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2673,7 +2715,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 32);
+            assert_eq!(user_version, 37);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2733,7 +2775,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 32);
+        assert_eq!(user_version, 37);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
