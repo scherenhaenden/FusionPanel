@@ -67,29 +67,27 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/dns/geo-resolve", post(resolve_geo_dns))
 }
 
-fn bad_request(message: &str) -> ErrorResponse {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(ErrorDetail {
+fn bad_request(message: &'static str) -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
             code: "bad_request",
-            message: message.to_string(),
-        }),
-    )
+            message,
+        },
+    }
 }
 
 fn not_found() -> ErrorResponse {
-    (
-        StatusCode::NOT_FOUND,
-        Json(ErrorDetail {
+    ErrorResponse {
+        error: ErrorDetail {
             code: "not_found",
-            message: "Geo DNS policy not found".to_string(),
-        }),
-    )
+            message: "Geo DNS policy not found",
+        },
+    }
 }
 
 fn map_store_error(err: StoreError) -> ErrorResponse {
     match err {
-        StoreError::Parse(msg) => bad_request(&msg),
+        StoreError::Parse(_) => bad_request("Invalid Geo DNS policy or probe parameters"),
         StoreError::NotFound(_) => not_found(),
         _ => node_jobs::internal_error(),
     }
@@ -205,23 +203,66 @@ async fn resolve_geo_dns(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{test_app, test_state_with_session};
+    use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
+    use crate::AppState;
     use axum::{
         body::Body,
-        http::{Request, StatusCode},
+        http::{header, Request, StatusCode},
     };
-    use http_body_util::BodyExt;
+    use fusionpanel_control_store::ControlStore;
+    use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use serde_json::{json, Value};
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
     use tower::ServiceExt;
     use uuid::Uuid;
 
+    fn test_state() -> AppState {
+        AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
+            admin_token: Arc::new("test-admin-token".to_string()),
+            identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
+            control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),
+            jobs_store: Arc::new(Mutex::new(JobStore::in_memory().unwrap())),
+            frontend_dir: None,
+            metrics_store: crate::metrics::shared_store(),
+            alerts_store: crate::alerts::test_store(),
+        }
+    }
+
+    async fn create_session(state: &AppState, tenant_id: Uuid, role: Role) -> String {
+        let user = User::new(
+            format!("geodns-test-{}", Uuid::new_v4()),
+            format!("{}@example.test", Uuid::new_v4()),
+            "synthetic-password-hash".to_string(),
+        )
+        .unwrap();
+        let tid = TenantId::from(tenant_id);
+        let session = Session::new(user.id(), tid, 3600, 1800).unwrap();
+        let token = session.id().to_string();
+        let store = state.identity_store.lock().await;
+        store.create_user(&user).unwrap();
+        store
+            .save_role_binding(&RoleBinding {
+                user_id: user.id(),
+                role,
+                scope: Scope::Tenant { tenant_id: tid },
+            })
+            .unwrap();
+        store.save_session(&session).unwrap();
+        token
+    }
+
     #[tokio::test]
     async fn geo_dns_routes_enforce_auth_and_automatic_pop_failover() {
-        let (state, session_id, _) = test_state_with_session().await;
-        let app = test_app(state);
+        let state = test_state();
+        let tenant_id = Uuid::new_v4();
+        let session_id = create_session(&state, tenant_id, Role::tenant_admin()).await;
+        let router = app(state);
 
         // Unauthenticated requests are rejected
-        let unauth = app
+        let unauth = router
             .clone()
             .oneshot(
                 Request::builder()
@@ -234,14 +275,14 @@ mod tests {
         assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
 
         let zone_id = Uuid::new_v4();
-        let create_policy = app
+        let create_policy = router
             .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/dns/geo-policies")
-                    .header("Authorization", format!("Bearer {session_id}"))
-                    .header("Content-Type", "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {session_id}"))
+                    .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({
                             "zone_id": zone_id,
@@ -276,14 +317,14 @@ mod tests {
         assert_eq!(create_policy.status(), StatusCode::OK);
 
         // Mark ams-1 unhealthy -> resolve should fail over to nyc-1
-        let probe_res = app
+        let probe_res = router
             .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/dns/pops/probes")
-                    .header("Authorization", format!("Bearer {session_id}"))
-                    .header("Content-Type", "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {session_id}"))
+                    .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({
                             "pop_id": "ams-1",
@@ -299,13 +340,13 @@ mod tests {
             .unwrap();
         assert_eq!(probe_res.status(), StatusCode::OK);
 
-        let resolve_res = app
+        let resolve_res = router
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/dns/geo-resolve")
-                    .header("Authorization", format!("Bearer {session_id}"))
-                    .header("Content-Type", "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {session_id}"))
+                    .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({
                             "fqdn": "anycast.example.net",
@@ -319,7 +360,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resolve_res.status(), StatusCode::OK);
-        let bytes = resolve_res.into_body().collect().await.unwrap().to_bytes();
+        let bytes = axum::body::to_bytes(resolve_res.into_body(), 1024 * 64)
+            .await
+            .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["decision"]["selected_pop_id"], "nyc-1");
         assert_eq!(body["decision"]["failover_active"], true);
