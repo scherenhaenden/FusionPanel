@@ -52,6 +52,7 @@ mod limits_ext;
 mod live_migration;
 mod livepatch;
 mod mail;
+mod mesh_50k;
 mod migrations;
 mod mobility_ext;
 mod net_db_ext;
@@ -238,6 +239,10 @@ pub use livepatch::{
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
     MailOperationReservation, MailResourceState, MailboxRecord,
+};
+pub use mesh_50k::{
+    ContinentalSuperCell, GossipSyncBenchmark, NewContinentalSuperCellSpec, Run50kBenchmarkSpec,
+    MAX_GOSSIP_CONVERGENCE_MS, MAX_P99_SYNC_LATENCY_MS, MIN_MESH_50K_NODES, MIN_MESH_50K_SITES,
 };
 pub use migrations::{MigrationPlanRecord, NewMigrationPlanSpec};
 pub use mobility_ext::{
@@ -2533,6 +2538,40 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 57)?;
         }
 
+        if user_version < 58 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS continental_super_cells (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    continent TEXT NOT NULL,
+                    region_cells INTEGER NOT NULL,
+                    node_capacity INTEGER NOT NULL,
+                    site_capacity INTEGER NOT NULL,
+                    gossip_fanout INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS mesh_50k_benchmarks (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    super_cell_count INTEGER NOT NULL,
+                    nodes_simulated INTEGER NOT NULL,
+                    sites_simulated INTEGER NOT NULL,
+                    gossip_rounds INTEGER NOT NULL,
+                    convergence_ms INTEGER NOT NULL,
+                    p99_sync_latency_ms INTEGER NOT NULL,
+                    converged INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 58)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3644,7 +3683,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 57);
+            assert_eq!(user_version, 58);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3704,7 +3743,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 57);
+        assert_eq!(user_version, 58);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

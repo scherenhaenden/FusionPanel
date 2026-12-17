@@ -58,6 +58,7 @@ mod limits_ext;
 mod live_migration;
 mod livepatch;
 mod mail;
+mod mesh_50k;
 mod mesh_tls;
 mod metrics;
 mod migrations;
@@ -424,6 +425,7 @@ fn app(state: AppState) -> Router {
         .merge(policy_engine::routes())
         .merge(deep_observability::routes())
         .merge(billing_v2::routes())
+        .merge(mesh_50k::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
