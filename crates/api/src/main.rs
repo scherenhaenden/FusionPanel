@@ -2,6 +2,7 @@
 
 mod admin;
 mod admin_ext;
+mod aiops;
 mod alerts;
 mod audit_mfa;
 mod backup_ext;
@@ -11,6 +12,7 @@ mod billing;
 mod billing_backend;
 mod brokers;
 mod build_runtime;
+mod cellular;
 mod chaos_pentest;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -24,12 +26,16 @@ mod cron_backend;
 mod databases;
 mod databases_backend;
 mod deployments;
+mod dev_portal;
 mod dns;
 mod edge_functions;
+mod federation;
 mod files;
+mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
+mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
@@ -38,6 +44,7 @@ mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
 mod limits_ext;
+mod livepatch;
 mod mail;
 mod mesh_tls;
 mod metrics;
@@ -52,6 +59,7 @@ mod php_ext;
 mod plugins;
 mod realtime;
 mod resource_api;
+mod siem_forensics;
 mod telemetry;
 mod webhook_runtime;
 mod websites;
@@ -375,6 +383,14 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(gpu_inference::routes())
+        .merge(finops::routes())
+        .merge(aiops::routes())
+        .merge(dev_portal::routes())
+        .merge(federation::routes())
+        .merge(cellular::routes())
+        .merge(livepatch::routes())
+        .merge(siem_forensics::routes())
         .merge(chaos_pentest::routes())
         .fallback(fallback_handler)
         .with_state(state)

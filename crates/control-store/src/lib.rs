@@ -7,11 +7,13 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod admin_ext;
+mod aiops;
 mod backup_destinations;
 mod backups;
 mod baremetal;
 pub mod billing;
 mod brokers;
+mod cellular;
 mod chaos_pentest;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -24,14 +26,19 @@ mod contracts_ext;
 mod cron;
 mod databases;
 mod deployments;
+mod dev_portal;
 mod dns;
 mod edge_functions;
+mod federation;
+mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
+mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod limits_ext;
+mod livepatch;
 mod mail;
 mod migrations;
 mod mobility_ext;
@@ -43,6 +50,7 @@ mod php_ext;
 mod plugin_outbox;
 mod postgres_control;
 mod security;
+mod siem_forensics;
 mod telemetry;
 mod tls;
 mod websites;
@@ -55,6 +63,10 @@ pub use admin_ext::{
     MonthlyClientReportRecord, NewResellerSpec, OsUpdateJobRecord, OsUpdatePackageRecord,
     ResellerRecord, SshCommandAuditRecord, SystemdActionAuditRecord, SystemdServiceRecord,
     UpdateResellerSpec, WebSshSessionRecord, WhiteLabelProfile,
+};
+pub use aiops::{
+    AiopsAnomalyRecord, CapacityForecast, NewAiopsAnomalySpec, NewCapacityForecastSpec,
+    SelfHealingExecution, SelfHealingRequest,
 };
 pub use backup_destinations::{
     BackupConfidenceSummary, BackupDestinationRecord, NewBackupDestination, ResticSnapshotRecord,
@@ -70,6 +82,9 @@ pub use baremetal::{
 };
 pub use brokers::{
     BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
+};
+pub use cellular::{
+    CellDirectoryEntry, CellScaleSimResult, ControlPlaneCell, NewControlPlaneCellSpec,
 };
 pub use chaos_pentest::{
     ChaosCertificationDrill, FindingSeverity, NewChaosCertificationSpec, NewPentestFindingSpec,
@@ -119,9 +134,21 @@ pub use contracts_ext::{
     SUPPORTED_TERRAFORM_RESOURCES,
 };
 pub use cron::{CronJobRecord, CronJobState, CronOperation, CronOperationReservation};
+pub use dev_portal::{
+    NewPortalMarketplaceItemSpec, NewPushSubscriptionSpec, PortalMarketplaceItem,
+    PushNotificationSub, PwaManifestConfig, UpsertPwaManifestSpec,
+};
 pub use edge_functions::{
     EdgeFunction, EdgeInvocationRecord, EdgeKvEntry, EdgeKvNamespace, IsolateRuntime,
     NewEdgeFunctionSpec,
+};
+pub use federation::{
+    ConsolidatedOrgInvoice, CrossOrgResourceLink, NewConsolidatedOrgInvoiceSpec,
+    NewCrossOrgResourceLinkSpec, NewOrgRbacDelegationSpec, OrgRbacDelegation,
+};
+pub use finops::{
+    FinOpsCostEntry, NewFinOpsCostSpec, NewSpotPlacementSpec, RightsizingAdvice, RightsizingInput,
+    SpotPlacementHook,
 };
 pub use ga_ext::{
     evaluate_162_feature_closure, DrDrillStep, GaDomainClosureSummary, GaDrDrillRecord,
@@ -134,6 +161,10 @@ pub use geo_dns::{
     NewGeoDnsPolicySpec, PopHealthProbe,
 };
 pub use gitops::{GitOpsApp, GitOpsReconcileRun, NewGitOpsAppSpec};
+pub use gpu_inference::{
+    GpuPartitionMode, GpuSlice, InferenceEndpoint, InferenceEngine, InferenceTokenUsage,
+    NewGpuSliceSpec, NewInferenceEndpointSpec,
+};
 pub use ha_db_clusters::{
     HaDbCluster, HaDbEngine, HaDbPitrRestore, HaDbReplica, HaDbReplicationMode, NewHaDbClusterSpec,
 };
@@ -151,6 +182,9 @@ pub use limits_ext::{
     EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
     TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
     SUPPORTED_QUOTA_DRIVERS,
+};
+pub use livepatch::{
+    KernelLivepatchRecord, NewKernelLivepatchSpec, NodeDrainOperation, StartNodeDrainSpec,
 };
 pub use mail::{
     MailAliasRecord, MailDkimRecord, MailDomainDetails, MailDomainRecord, MailOperation,
@@ -197,6 +231,9 @@ pub use security::{
     ip_matches_cidr, valid_cidr, ApiTokenGovernanceVerdict, ApiTokenRecord, AuditLogEntry,
     OidcProviderRecord, SecretRotationRecord, SecurityPolicyRevisionRecord, SecurityRuleRecord,
     UserMfaRecord, WebAuthnCredentialRecord,
+};
+pub use siem_forensics::{
+    ForensicsSnapshot, NewForensicsSnapshotSpec, NewSiemConnectorSpec, SiemConnector, SiemPlatform,
 };
 pub use zero_trust::{
     BastionSession, HardwareAuthPolicy, NewBastionSessionSpec, NewSpiffeIdentitySpec,
@@ -1565,6 +1602,360 @@ impl ControlStore {
                 "#,
             )?;
             tx.pragma_update(None, "user_version", 32)?;
+        }
+
+        if user_version < 33 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS gpu_slices (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    gpu_model TEXT NOT NULL,
+                    partition_mode TEXT NOT NULL,
+                    mig_profile TEXT,
+                    vram_gb INTEGER NOT NULL,
+                    compute_units INTEGER NOT NULL,
+                    allocated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS inference_endpoints (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    slice_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    openai_compat_path TEXT NOT NULL,
+                    max_context_tokens INTEGER NOT NULL,
+                    prompt_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens_total INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+        if user_version < 40 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS siem_connectors (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    ocsf_version TEXT NOT NULL,
+                    token_sha256 TEXT NOT NULL,
+                    token_redacted TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS inference_token_usage (
+                    id TEXT PRIMARY KEY,
+                    endpoint_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    prompt_tokens INTEGER NOT NULL,
+                    completion_tokens INTEGER NOT NULL,
+                    total_tokens INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 33)?;
+        }
+
+        if user_version < 34 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS finops_cost_entries (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    cost_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    period_start TEXT NOT NULL,
+                    period_end TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_finops_cost_tenant
+                    ON finops_cost_entries (tenant_id, recorded_at DESC);
+                CREATE TABLE IF NOT EXISTS spot_placements (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    primary_provider TEXT NOT NULL,
+                    primary_region TEXT NOT NULL,
+                    on_demand_cents_per_hour INTEGER NOT NULL,
+                    spot_provider TEXT NOT NULL,
+                    spot_region TEXT NOT NULL,
+                    spot_cents_per_hour INTEGER NOT NULL,
+                    arbitrage_savings_pct INTEGER NOT NULL,
+                    arbitrage_triggered INTEGER NOT NULL,
+                    min_savings_pct INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rightsizing_advice (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    current_instance_type TEXT NOT NULL,
+                    recommended_instance_type TEXT NOT NULL,
+                    cpu_utilization_pct INTEGER NOT NULL,
+                    memory_utilization_pct INTEGER NOT NULL,
+                    current_monthly_cents INTEGER NOT NULL,
+                    projected_monthly_cents INTEGER NOT NULL,
+                    estimated_monthly_savings_cents INTEGER NOT NULL,
+                    recommendation_kind TEXT NOT NULL,
+                    generated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 34)?;
+        }
+
+        if user_version < 35 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS aiops_anomalies (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    metric_name TEXT NOT NULL,
+                    baseline_mean REAL NOT NULL,
+                    baseline_stddev REAL NOT NULL,
+                    observed_value REAL NOT NULL,
+                    z_score REAL NOT NULL,
+                    is_anomalous INTEGER NOT NULL,
+                    severity TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS capacity_forecasts (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    current_utilization_pct REAL NOT NULL,
+                    growth_rate_pct_per_hour REAL NOT NULL,
+                    threshold_pct REAL NOT NULL,
+                    hours_to_exhaustion REAL,
+                    exhaustion_imminent INTEGER NOT NULL,
+                    forecasted_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS self_healing_executions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    playbook TEXT NOT NULL,
+                    cooldown_seconds INTEGER NOT NULL,
+                    executed INTEGER NOT NULL,
+                    guardrail_reason TEXT,
+                    executed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 35)?;
+        }
+
+        if user_version < 36 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS portal_marketplace_items (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    manifest_url TEXT NOT NULL,
+                    published INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, slug)
+                );
+                CREATE TABLE IF NOT EXISTS pwa_manifests (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    app_name TEXT NOT NULL,
+                    short_name TEXT NOT NULL,
+                    theme_color TEXT NOT NULL,
+                    background_color TEXT NOT NULL,
+                    offline_cache_enabled INTEGER NOT NULL DEFAULT 1,
+                    service_worker_scope TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, domain)
+                );
+                CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    p256dh_key TEXT NOT NULL,
+                    auth_secret TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, endpoint)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 36)?;
+        }
+
+        if user_version < 37 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS org_delegations (
+                    id TEXT PRIMARY KEY,
+                    parent_org_id TEXT NOT NULL,
+                    child_org_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    revoked_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS cross_org_links (
+                    id TEXT PRIMARY KEY,
+                    owner_org_id TEXT NOT NULL,
+                    target_org_id TEXT NOT NULL,
+                    resource_kind TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    access_mode TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS consolidated_invoices (
+                    id TEXT PRIMARY KEY,
+                    parent_org_id TEXT NOT NULL,
+                    billing_period TEXT NOT NULL,
+                    child_org_ids_json TEXT NOT NULL,
+                    total_amount_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    issued_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 37)?;
+        }
+
+        if user_version < 38 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS control_plane_cells (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    cell_name TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    max_node_capacity INTEGER NOT NULL,
+                    active_nodes INTEGER NOT NULL DEFAULT 0,
+                    blast_radius_pct INTEGER NOT NULL,
+                    healthy INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, cell_name)
+                );
+                CREATE TABLE IF NOT EXISTS cell_directory_entries (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    preferred_region TEXT NOT NULL,
+                    assigned_cell_id TEXT NOT NULL,
+                    assigned_region TEXT NOT NULL,
+                    sync_epoch INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, resource_key)
+                );
+                CREATE TABLE IF NOT EXISTS cell_scale_sims (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    total_nodes INTEGER NOT NULL,
+                    cell_count INTEGER NOT NULL,
+                    max_nodes_per_cell INTEGER NOT NULL,
+                    max_blast_radius_pct INTEGER NOT NULL,
+                    all_cells_within_capacity INTEGER NOT NULL,
+                    all_cells_within_blast_radius INTEGER NOT NULL,
+                    p99_routing_latency_ms INTEGER NOT NULL,
+                    simulated_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 38)?;
+        }
+
+        if user_version < 39 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS kernel_livepatches (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_name TEXT NOT NULL,
+                    kernel_version TEXT NOT NULL,
+                    patch_id TEXT NOT NULL,
+                    cve_ids_json TEXT NOT NULL,
+                    reboot_required INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_kernel_livepatches_tenant_node
+                    ON kernel_livepatches (tenant_id, node_name, applied_at);
+                CREATE TABLE IF NOT EXISTS node_drain_operations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    node_name TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    workloads_evacuated INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    health_gate_passed INTEGER,
+                    undrained INTEGER NOT NULL DEFAULT 0,
+                    health_check_summary TEXT,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_node_drain_operations_tenant_node
+                    ON node_drain_operations (tenant_id, node_name, started_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 39)?;
+        }
+
+        if user_version < 40 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS siem_connectors (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    ocsf_version TEXT NOT NULL,
+                    token_sha256 TEXT NOT NULL,
+                    token_redacted TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS forensics_snapshots (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_id TEXT NOT NULL,
+                    incident_ref TEXT NOT NULL,
+                    memory_sha256 TEXT NOT NULL,
+                    disk_sha256 TEXT NOT NULL,
+                    bundle_sha256 TEXT NOT NULL,
+                    memory_bytes INTEGER NOT NULL,
+                    disk_bytes INTEGER NOT NULL,
+                    immutable_locked INTEGER NOT NULL DEFAULT 1,
+                    legal_hold_until TEXT NOT NULL,
+                    locked_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, workload_id, incident_ref)
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 40)?;
         }
 
         if user_version < 41 {
