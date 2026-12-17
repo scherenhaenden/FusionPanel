@@ -43,6 +43,7 @@ mod federation;
 mod finops;
 mod ga_ext;
 mod ga_v3;
+mod gameday_redteam;
 mod geo_dns;
 mod gitops;
 mod gpu_inference;
@@ -204,6 +205,10 @@ pub use ga_ext::{
 pub use ga_v3::{
     GaV3ContinentDrDrill, GaV3ReleaseSignoff, GaV3ScaleBenchmark, GaV3StatusSummary,
     GA_V3_TARGET_VERSION,
+};
+pub use gameday_redteam::{
+    ChaosGameDayV2, NewChaosGameDayV2Spec, NewRedTeamExerciseSpec, RedTeamExercise,
+    V4HardeningGateReport,
 };
 pub use geo_dns::{
     GeoDnsFailoverMode, GeoDnsPolicy, GeoDnsTarget, GeoResolveCandidate, GeoResolveDecision,
@@ -2641,6 +2646,41 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 60)?;
         }
 
+        if user_version < 61 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS chaos_gamedays_v2 (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    scenario_name TEXT NOT NULL,
+                    scenario_type TEXT NOT NULL,
+                    target_regions_json TEXT NOT NULL,
+                    rto_seconds INTEGER NOT NULL,
+                    rpo_seconds INTEGER NOT NULL,
+                    data_loss_detected INTEGER NOT NULL,
+                    auto_recovered INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS redteam_exercises (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    exercise_name TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    attack_vector TEXT NOT NULL,
+                    critical_cves_found INTEGER NOT NULL,
+                    high_cves_found INTEGER NOT NULL,
+                    medium_cves_found INTEGER NOT NULL,
+                    low_cves_found INTEGER NOT NULL,
+                    remediated INTEGER NOT NULL,
+                    findings_summary TEXT NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 61)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3752,7 +3792,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 60);
+            assert_eq!(user_version, 61);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3812,7 +3852,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 60);
+        assert_eq!(user_version, 61);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
