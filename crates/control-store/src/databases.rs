@@ -150,6 +150,10 @@ impl ControlStore {
         &self,
         tenant_id: Uuid,
     ) -> Result<Vec<DatabaseRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_list(tenant_id));
+        }
+        self.require_sqlite_databases()?;
         let mut stmt = self.conn.prepare(
             "SELECT database_id, tenant_id, name, engine, state, last_error, created_at, updated_at
              FROM databases
@@ -169,6 +173,10 @@ impl ControlStore {
         database_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Option<DatabaseRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_get(database_id, tenant_id));
+        }
+        self.require_sqlite_databases()?;
         self.conn
             .query_row(
                 "SELECT database_id, tenant_id, name, engine, state, last_error, created_at, updated_at
@@ -186,6 +194,10 @@ impl ControlStore {
         database_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Vec<DatabaseUserRecord>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_users(database_id, tenant_id));
+        }
+        self.require_sqlite_databases()?;
         let mut stmt = self.conn.prepare(
             "SELECT user_id, database_id, tenant_id, username, state, last_error, created_at, updated_at
              FROM database_users
@@ -212,6 +224,12 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<DatabaseOperationReservation, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_create(tenant_id, name, engine, idempotency_key, fingerprint, now)
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -294,6 +312,12 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<Option<DatabaseOperationReservation>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_delete(database_id, tenant_id, idempotency_key, fingerprint, now)
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -367,6 +391,19 @@ impl ControlStore {
         fingerprint: &str,
         now: &str,
     ) -> Result<Option<DatabaseOperationReservation>, StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_user_create(
+                    database_id,
+                    tenant_id,
+                    username,
+                    idempotency_key,
+                    fingerprint,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -466,6 +503,10 @@ impl ControlStore {
         idempotency_key: &str,
         job_id: Uuid,
     ) -> Result<(), StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| pg.database_link(idempotency_key, job_id));
+        }
+        self.require_sqlite_databases()?;
         self.conn.execute(
             "UPDATE database_operations SET job_id = COALESCE(job_id, ?1) WHERE idempotency_key = ?2",
             params![job_id.to_string(), idempotency_key],
@@ -482,6 +523,19 @@ impl ControlStore {
         error_text: Option<&str>,
         now: &str,
     ) -> Result<(), StoreError> {
+        if self.database_backend.is_some() {
+            return self.with_pg_databases(|pg| {
+                pg.database_complete(
+                    operation,
+                    database_id,
+                    request_id,
+                    succeeded,
+                    error_text,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_databases()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -600,7 +654,7 @@ fn load_database_operation(
     }))
 }
 
-fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
+pub(crate) fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
     let id_raw: String = row.get(0)?;
     let tenant_raw: String = row.get(1)?;
     let engine_raw: String = row.get(3)?;
@@ -631,7 +685,7 @@ fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRecord> {
     })
 }
 
-fn database_user_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseUserRecord> {
+pub(crate) fn database_user_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseUserRecord> {
     let id_raw: String = row.get(0)?;
     let database_id_raw: String = row.get(1)?;
     let tenant_raw: String = row.get(2)?;
@@ -758,5 +812,149 @@ mod tests {
             .list_databases_for_tenant(tenant_a)
             .unwrap()
             .is_empty());
+    }
+}
+
+impl ControlStore {
+    fn ensure_database_node_bindings(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS database_node_bindings (
+                database_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, node_id TEXT NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    /// The binding is an explicit, immutable operator assertion. Callers must
+    /// authorize system administration before invoking this method.
+    pub fn bind_database_node(
+        &self,
+        database_id: Uuid,
+        tenant_id: Uuid,
+        node_id: Uuid,
+    ) -> Result<(), StoreError> {
+        self.ensure_database_node_bindings()?;
+        let db = self
+            .get_database_for_tenant(database_id, tenant_id)?
+            .ok_or(StoreError::NotFound(database_id))?;
+        if db.state != DatabaseState::Ready {
+            return Err(StoreError::DatabaseConflict(
+                "Database must be ready before binding".into(),
+            ));
+        }
+        if self.get_node_tenant(node_id)? != Some(Some(tenant_id)) {
+            return Err(StoreError::DatabaseConflict(
+                "Node does not belong to tenant".into(),
+            ));
+        }
+        if !self
+            .list_nodes()?
+            .iter()
+            .any(|n| n.node_id == node_id && n.eligible && !n.revoked)
+        {
+            return Err(StoreError::DatabaseConflict("Node is not eligible".into()));
+        }
+        self.conn.execute(
+            "INSERT OR IGNORE INTO database_node_bindings(database_id, tenant_id, node_id) VALUES (?1, ?2, ?3)",
+            params![database_id.to_string(), tenant_id.to_string(), node_id.to_string()],
+        )?;
+        if self.database_node_binding(database_id, tenant_id)? != Some(node_id) {
+            return Err(StoreError::DatabaseConflict(
+                "Database is already bound to another node".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Legacy name overrides must not bypass a bound database's node restriction.
+    pub fn is_database_name_bound(
+        &self,
+        name: &str,
+        engine: DatabaseEngine,
+    ) -> Result<bool, StoreError> {
+        self.ensure_database_node_bindings()?;
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM databases d JOIN database_node_bindings b ON b.database_id=d.database_id WHERE LOWER(d.name)=LOWER(?1) AND d.engine=?2)",
+            params![name, engine.as_str()],
+            |row| row.get::<_, bool>(0),
+        )?)
+    }
+
+    pub fn database_node_binding(
+        &self,
+        database_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        self.ensure_database_node_bindings()?;
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT node_id FROM database_node_bindings WHERE database_id=?1 AND tenant_id=?2",
+                params![database_id.to_string(), tenant_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|s| Uuid::parse_str(&s).map_err(|e| StoreError::Parse(e.to_string())))
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod node_binding_tests {
+    use super::*;
+
+    #[test]
+    fn database_binding_is_tenant_owned_immutable_and_requires_ready_state() {
+        let mut store = ControlStore::new_in_memory().unwrap();
+        let tenant = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let node = store
+            .register_node(Uuid::new_v4(), "owned", "hash", "now")
+            .unwrap();
+        let other = store
+            .register_node(Uuid::new_v4(), "foreign", "hash", "now")
+            .unwrap();
+        assert!(store.assign_unowned_node_tenant(node, tenant).unwrap());
+        assert!(store.assign_unowned_node_tenant(other, foreign).unwrap());
+        let created = store
+            .reserve_database_create(
+                tenant,
+                "app",
+                DatabaseEngine::Postgresql,
+                "key",
+                "fingerprint",
+                "now",
+            )
+            .unwrap();
+        let id = created.database.id;
+        assert!(store.bind_database_node(id, tenant, node).is_err());
+        store
+            .complete_database_operation(
+                DatabaseOperation::Apply,
+                id,
+                created.request_id,
+                true,
+                None,
+                "now",
+            )
+            .unwrap();
+        assert!(store.bind_database_node(id, foreign, other).is_err());
+        assert!(store.bind_database_node(id, tenant, other).is_err());
+        store.bind_database_node(id, tenant, node).unwrap();
+        store.bind_database_node(id, tenant, node).unwrap();
+        assert_eq!(store.database_node_binding(id, foreign).unwrap(), None);
+        assert!(store
+            .is_database_name_bound("APP", DatabaseEngine::Postgresql)
+            .unwrap());
+        assert!(!store
+            .is_database_name_bound("app", DatabaseEngine::Mariadb)
+            .unwrap());
+        let second = store
+            .register_node(Uuid::new_v4(), "second", "hash", "now")
+            .unwrap();
+        assert!(store.assign_unowned_node_tenant(second, tenant).unwrap());
+        assert!(store.bind_database_node(id, tenant, second).is_err());
+        assert_eq!(store.database_node_binding(id, tenant).unwrap(), Some(node));
     }
 }

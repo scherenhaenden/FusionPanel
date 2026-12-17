@@ -66,6 +66,7 @@ fn setup_test_env() -> TempDir {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_wordpress_installation_orchestration() {
     require_wp_cli();
     require_php();
@@ -118,6 +119,7 @@ async fn test_wordpress_installation_orchestration() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_wp_config_generation() {
     require_wp_cli();
     require_php();
@@ -154,6 +156,7 @@ async fn test_wp_config_generation() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_plugin_activation() {
     require_wp_cli();
     require_php();
@@ -243,6 +246,7 @@ async fn test_maintenance_mode_toggle() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_theme_management() {
     require_wp_cli();
     require_php();
@@ -309,6 +313,7 @@ async fn test_theme_management() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_cron_execution() {
     require_wp_cli();
     require_php();
@@ -359,6 +364,7 @@ async fn test_cron_execution() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_backup_recovery() {
     require_wp_cli();
     require_php();
@@ -432,6 +438,7 @@ async fn test_backup_recovery() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_failed_install_cleanup() {
     require_wp_cli();
     require_php();
@@ -492,6 +499,7 @@ async fn test_failed_install_cleanup() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_external_workload_preservation() {
     require_wp_cli();
     require_php();
@@ -541,6 +549,7 @@ async fn test_external_workload_preservation() {
 }
 
 #[tokio::test]
+#[ignore = "requires wp-cli, PHP, and WP_TEST_DB_* (use tests/e2e/wordpress/run.sh)"]
 async fn test_denied_cross_tenant_access() {
     require_wp_cli();
     require_php();

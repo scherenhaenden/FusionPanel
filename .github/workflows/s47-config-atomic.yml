@@ -1,0 +1,29 @@
+name: Sprint 47 WordPress config atomic write
+on:
+  pull_request:
+    branches: [sprint-47]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  guard:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/s47-config-atomic-1216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check hosted resources
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h / /tmp
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 10485760
+      - name: Check atomic config write
+        run: cargo test --locked --manifest-path crates/agent/Cargo.toml --lib config_write_does_not_follow_legacy_temporary_symlink

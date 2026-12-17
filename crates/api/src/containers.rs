@@ -653,23 +653,7 @@ async fn create_container_inner(
         .map_err(|_| bad_request("Invalid or duplicate container port mappings"))?;
 
     if let Some(node_id) = body.node_id {
-        if node_id.is_nil() {
-            return Err(bad_request("Invalid node_id"));
-        }
-        let exists = state
-            .control_store
-            .lock()
-            .await
-            .node_exists(node_id)
-            .map_err(|_| node_jobs::internal_error())?;
-        if !exists {
-            return Err(ErrorResponse {
-                error: ErrorDetail {
-                    code: "not_found",
-                    message: "Node not found",
-                },
-            });
-        }
+        require_eligible_container_node(&state, tenant_id, node_id).await?;
     }
 
     let probe = ContainerApplyPayload {
@@ -773,7 +757,7 @@ async fn create_container_inner(
                 restart_policy: body.restart_policy,
             }),
         };
-        enqueue_container_job(&state, &scoped_key, req).await?
+        enqueue_container_job(&state, &scoped_key, req, reservation.container.node_id).await?
     };
 
     Ok((
@@ -849,7 +833,7 @@ async fn delete_container(
                 name: reservation.container.name.clone(),
             }),
         };
-        enqueue_container_job(&state, &scoped_key, req).await?
+        enqueue_container_job(&state, &scoped_key, req, reservation.container.node_id).await?
     };
 
     Ok((
@@ -922,7 +906,7 @@ pub(super) async fn lifecycle_container_inner(
             request_id: reservation.request_id,
             operation: op,
         };
-        enqueue_container_job(state, &scoped_key, req).await?
+        enqueue_container_job(state, &scoped_key, req, reservation.container.node_id).await?
     };
 
     Ok((
@@ -934,21 +918,83 @@ pub(super) async fn lifecycle_container_inner(
     ))
 }
 
+/// A shared node may host multiple tenants. A tenant-specific node may only
+/// receive work for its owner. Revoked and ineligible nodes are never targets.
+async fn require_eligible_container_node(
+    state: &AppState,
+    tenant_id: Uuid,
+    node_id: Uuid,
+) -> Result<(), ErrorResponse> {
+    let store = state.control_store.lock().await;
+    let owner = store
+        .get_node_tenant(node_id)
+        .map_err(|_| node_jobs::internal_error())?;
+    let eligible = store
+        .list_nodes()
+        .map_err(|_| node_jobs::internal_error())?
+        .iter()
+        .any(|node| node.node_id == node_id && node.eligible && !node.revoked);
+    if !eligible || owner.is_none() || owner.flatten().is_some_and(|id| id != tenant_id) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Container node is unavailable for this tenant",
+            },
+        });
+    }
+    Ok(())
+}
+
+/// Recovery must never fall back to an arbitrary claiming node. Recheck
+/// persisted ownership at execution time as well as when creating the check.
+pub(super) async fn require_recovery_node(
+    state: &AppState,
+    tenant_id: Uuid,
+    container_id: Uuid,
+) -> Result<(), ErrorResponse> {
+    let container = state
+        .control_store
+        .lock()
+        .await
+        .get_container_for_tenant(container_id, tenant_id)
+        .map_err(map_store_error)?
+        .ok_or_else(not_found)?;
+    let node_id = container.node_id.ok_or(ErrorResponse {
+        error: ErrorDetail {
+            code: "conflict",
+            message: "Recovery requires a bound container node",
+        },
+    })?;
+    require_eligible_container_node(state, tenant_id, node_id).await
+}
+
 async fn enqueue_container_job(
     state: &AppState,
     scoped_key: &str,
     req: Request,
+    node_id: Option<Uuid>,
 ) -> Result<Job, ErrorResponse> {
     req.validate()
         .map_err(|_| bad_request("Invalid container operation payload"))?;
     let payload_value = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
     let job_key = format!("container-job:{scoped_key}");
-    let (job_id, _) = state
-        .jobs_store
-        .lock()
-        .await
-        .create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
-        .map_err(node_jobs::map_job_error)?;
+    let (job_id, _) = {
+        let mut jobs = state.jobs_store.lock().await;
+        match node_id {
+            Some(node) => jobs.create_targeted_idempotent(
+                "agent_operation",
+                &payload_value,
+                &job_key,
+                &payload_value,
+                &node.to_string(),
+            ),
+            // Existing unbound container creation retains its legacy scheduling.
+            None => {
+                jobs.create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
+            }
+        }
+        .map_err(node_jobs::map_job_error)?
+    };
     let job_uuid = Uuid::parse_str(&job_id).map_err(|_| node_jobs::internal_error())?;
     state
         .control_store
@@ -1067,13 +1113,13 @@ fn map_store_error(error: StoreError) -> ErrorResponse {
 #[cfg(test)]
 mod tests {
     use crate::app;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::AppState;
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use serde_json::json;
     use std::sync::Arc;
@@ -1083,6 +1129,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),

@@ -16,6 +16,7 @@ pub mod executor;
 pub mod files;
 pub mod heartbeat;
 pub mod mail_driver;
+pub mod mesh;
 pub mod metrics;
 pub mod migration_driver;
 pub mod migration_telemetry_host;
@@ -24,6 +25,7 @@ pub mod nginx_helper_rpc;
 pub mod podman_host;
 pub mod protocol;
 pub mod security_driver;
+pub mod wordpress_database;
 pub mod wordpress_driver;
 pub mod worker;
 

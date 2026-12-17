@@ -417,9 +417,9 @@ fn map_store_error(err: StoreError) -> ErrorResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs_backend::ApiJobs as JobStore;
     use axum::{body::Body, http::Request as HttpRequest};
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use http_body_util::BodyExt;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use std::sync::Arc;
@@ -429,6 +429,7 @@ mod tests {
     #[tokio::test]
     async fn migration_routes_enforce_approval_boundary_and_stale_revision() {
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),

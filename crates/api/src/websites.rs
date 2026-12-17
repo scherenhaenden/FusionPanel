@@ -1464,20 +1464,10 @@ pub(super) async fn website_authorization_context(
         .parse::<SessionId>()
         .map_err(|_| node_jobs::unauthorized())?;
 
-    let now = Utc::now();
     let identity_store = state.identity_store.lock().await;
-    let Some(mut session) = identity_store
-        .get_session(session_id)
-        .map_err(|_| node_jobs::unauthorized())?
-    else {
-        return Err(node_jobs::unauthorized());
-    };
-    if session.is_revoked() || session.validate_and_touch(now).is_err() {
-        return Err(node_jobs::unauthorized());
-    }
-    identity_store
-        .update_session_touch(session_id, now)
-        .map_err(|_| node_jobs::internal_error())?;
+    let session = identity_store
+        .authenticate_session(session_id, Utc::now())
+        .map_err(|_| node_jobs::unauthorized())?;
     let bindings = identity_store
         .get_user_role_bindings(session.user_id())
         .map_err(|_| node_jobs::internal_error())?;
@@ -1527,11 +1517,12 @@ mod tests {
             )
             .unwrap();
         let state = AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: std::sync::Arc::new(ADMIN_TOKEN.to_string()),
             identity_store: identity_store.clone(),
             control_store: std::sync::Arc::new(tokio::sync::Mutex::new(control_store)),
             jobs_store: std::sync::Arc::new(tokio::sync::Mutex::new(
-                fusionpanel_jobs::JobStore::new(&db_path).unwrap(),
+                crate::jobs_backend::ApiJobs::new(&db_path).unwrap(),
             )),
             frontend_dir: None,
             metrics_store: crate::metrics::shared_store(),

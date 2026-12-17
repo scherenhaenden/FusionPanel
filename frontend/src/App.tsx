@@ -1,28 +1,32 @@
+import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { getLocale, subscribeLocale } from './localization';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
-import { Dashboard } from './views/Dashboard';
-import WebsitesView from './views/Websites';
-import DatabasesView from './views/Databases';
-import DnsView from './views/Dns';
-import MailView from './views/Mail';
-import BackupsView from './views/Backups';
-import FilesView from './views/Files';
-import CronView from './views/Cron';
-import SecurityRulesUI from './views/Security';
-import AdministrationView from './views/Administration';
-import NodesView from './views/Nodes';
-import JobsView from './views/Jobs';
-import ContainersView from './views/Containers';
-import DeploymentsView from './views/Deployments';
-import WordPressView from './views/WordPress';
-import MigrationsView from './views/Migrations';
-import ObservabilityView from './views/Observability';
-import StatusPageView from './views/StatusPage';
-import LoginView from './views/Login';
+const Dashboard = lazy(() => import('./views/Dashboard').then(module => ({ default: module.Dashboard })));
+const WebsitesView = lazy(() => import('./views/Websites'));
+const DatabasesView = lazy(() => import('./views/Databases'));
+const DnsView = lazy(() => import('./views/Dns'));
+const MailView = lazy(() => import('./views/Mail'));
+const BackupsView = lazy(() => import('./views/Backups'));
+const FilesView = lazy(() => import('./views/Files'));
+const CronView = lazy(() => import('./views/Cron'));
+const SecurityRulesUI = lazy(() => import('./views/Security'));
+const AdministrationView = lazy(() => import('./views/Administration'));
+const NodesView = lazy(() => import('./views/Nodes'));
+const JobsView = lazy(() => import('./views/Jobs'));
+const ContainersView = lazy(() => import('./views/Containers'));
+const DeploymentsView = lazy(() => import('./views/Deployments'));
+const WordPressView = lazy(() => import('./views/WordPress'));
+const MigrationsView = lazy(() => import('./views/Migrations'));
+const ObservabilityView = lazy(() => import('./views/Observability'));
+const StatusPageView = lazy(() => import('./views/StatusPage'));
+const LoginView = lazy(() => import('./views/Login'));
 
 function App() {
+  useSyncExternalStore(subscribeLocale, getLocale, getLocale);
   return (
+    <Suspense fallback={<div role="status">Loading...</div>}>
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginView />} />
@@ -51,6 +55,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
+    </Suspense>
   );
 }
 

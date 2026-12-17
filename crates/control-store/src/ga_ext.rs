@@ -290,6 +290,9 @@ impl ControlStore {
         executed_by: &str,
         now: &str,
     ) -> Result<GaSoakBenchmarkRecord, StoreError> {
+        // The benchmark reads SQLite website counts directly.
+        self.require_sqlite_websites()?;
+
         if spec.tenant_count == 0 || spec.tenant_count > 1000 {
             return Err(StoreError::Parse(
                 "tenant_count must be between 1 and 1000".to_string(),

@@ -337,16 +337,7 @@ async fn create_check(
     }
     let tenant_id = context.tenant_id.to_uuid();
     if let Some(cid) = req.recovery_container_id {
-        let owns = state
-            .control_store
-            .lock()
-            .await
-            .get_container_for_tenant(cid, tenant_id)
-            .map_err(|_| node_jobs::internal_error())?
-            .is_some();
-        if !owns {
-            return Err(not_found("Recovery container not found"));
-        }
+        super::containers::require_recovery_node(&state, tenant_id, cid).await?;
     }
     let check = state
         .control_store
@@ -533,23 +524,30 @@ async fn run_check_now(
         dispatch_connectors(&state, tenant_id, &incident, ev).await;
         if ev == "down" {
             if let Some(cid) = check.recovery_container_id {
-                let claimed = state
-                    .control_store
-                    .lock()
+                // Older checks may reference unbound or subsequently revoked nodes.
+                // Keep the incident, but never enqueue recovery on another node.
+                if super::containers::require_recovery_node(&state, tenant_id, cid)
                     .await
-                    .claim_recovery_slot(id, &now_rfc, now_unix)
-                    .unwrap_or(false);
-                if claimed {
-                    let idem = format!("auto-recover-{}-{}", id, now_unix);
-                    recovery_triggered = super::containers::lifecycle_container_inner(
-                        &state,
-                        tenant_id,
-                        cid,
-                        &idem,
-                        ContainerOperation::Restart,
-                    )
-                    .await
-                    .is_ok();
+                    .is_ok()
+                {
+                    let claimed = state
+                        .control_store
+                        .lock()
+                        .await
+                        .claim_recovery_slot(id, &now_rfc, now_unix)
+                        .unwrap_or(false);
+                    if claimed {
+                        let idem = format!("auto-recover-{}-{}", id, now_unix);
+                        recovery_triggered = super::containers::lifecycle_container_inner(
+                            &state,
+                            tenant_id,
+                            cid,
+                            &idem,
+                            ContainerOperation::Restart,
+                        )
+                        .await
+                        .is_ok();
+                    }
                 }
             }
         }
@@ -805,13 +803,13 @@ async fn public_status_page(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::jobs_backend::ApiJobs as JobStore;
     use crate::{app, AppState};
     use axum::{
         body::Body,
         http::{header, Request as HttpRequest, StatusCode},
     };
     use fusionpanel_control_store::ControlStore;
-    use fusionpanel_jobs::JobStore;
     use http_body_util::BodyExt;
     use identity::{Role, RoleBinding, Scope, Session, SqliteIdentityStore, TenantId, User};
     use serde_json::Value;
@@ -822,6 +820,7 @@ pub(crate) mod tests {
 
     pub(crate) fn test_state() -> AppState {
         AppState {
+            billing_backend: crate::billing_backend::BillingBackend::Sqlite,
             admin_token: Arc::new("test-admin-token".to_string()),
             identity_store: Arc::new(Mutex::new(SqliteIdentityStore::in_memory().unwrap())),
             control_store: Arc::new(Mutex::new(ControlStore::new_in_memory().unwrap())),

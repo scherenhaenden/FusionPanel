@@ -1,0 +1,4 @@
+FROM ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libssl3t64 libsqlite3-0 libgcc-s1 && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/fp-s48
+CMD ["sleep", "infinity"]
