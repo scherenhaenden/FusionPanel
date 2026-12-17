@@ -37,6 +37,7 @@ mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
 mod limits_ext;
+mod livepatch;
 mod mail;
 mod mesh_tls;
 mod metrics;
@@ -374,6 +375,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(livepatch::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
