@@ -11,6 +11,7 @@ mod backup_destinations;
 mod backups;
 mod baremetal;
 pub mod billing;
+mod brokers;
 mod cicd_ext;
 mod cloudpanel_ext;
 mod compliance_auto;
@@ -62,6 +63,9 @@ pub use backups::{
 };
 pub use baremetal::{
     BareMetalEnrollRecord, ImmutableOsProfile, NewImmutableOsProfileSpec, OsProvisionFormat,
+};
+pub use brokers::{
+    BrokerAclRule, BrokerEngine, BrokerTelemetrySample, ManagedBroker, NewManagedBrokerSpec,
 };
 pub use cicd_ext::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
@@ -1390,6 +1394,49 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 28)?;
         }
 
+        if user_version < 29 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS managed_brokers (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    sentinel_quorum INTEGER NOT NULL,
+                    tls_enforced INTEGER NOT NULL DEFAULT 1,
+                    max_memory_mb INTEGER NOT NULL,
+                    eviction_alert_pct INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (tenant_id, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_managed_brokers_tenant
+                ON managed_brokers (tenant_id, name);
+                CREATE TABLE IF NOT EXISTS broker_acl_rules (
+                    id TEXT PRIMARY KEY,
+                    broker_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    permissions TEXT NOT NULL,
+                    token_hash TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS broker_telemetry_samples (
+                    id TEXT PRIMARY KEY,
+                    broker_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    memory_used_pct INTEGER NOT NULL,
+                    queue_depth INTEGER NOT NULL,
+                    evictions_per_sec INTEGER NOT NULL,
+                    eviction_alert_triggered INTEGER NOT NULL DEFAULT 0,
+                    sampled_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 29)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -2501,7 +2548,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 28);
+            assert_eq!(user_version, 29);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -2561,7 +2608,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 28);
+        assert_eq!(user_version, 29);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

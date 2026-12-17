@@ -9,6 +9,7 @@ mod backups;
 mod baremetal;
 mod billing;
 mod billing_backend;
+mod brokers;
 mod build_runtime;
 mod cicd_ext;
 mod cloudpanel_ext;
@@ -366,6 +367,7 @@ fn app(state: AppState) -> Router {
         .merge(compliance_auto::routes())
         .merge(baremetal::routes())
         .merge(ha_db_clusters::routes())
+        .merge(brokers::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
