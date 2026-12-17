@@ -62,7 +62,7 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
   const queuedJob = (await buildJob.json()).job;
   expect(queuedJob.state).toBe('queued');
   expect(queuedJob.payload.payload.node_id).toBe(buildNode);
-  await expect(page.getByText('Build job ' + build.job_id)).toBeVisible();
+  await expect(page.getByText('0123456 · podman-dockerfile/static')).toBeVisible();
 
   await expect.poll(() => existsSync(path.join(dir, 'site.json')), { timeout: 30000 }).toBeTruthy();
   const site = JSON.parse(readFileSync(path.join(dir, 'site.json'), 'utf8')).id;
