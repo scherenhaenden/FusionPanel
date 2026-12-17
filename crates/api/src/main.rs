@@ -30,6 +30,7 @@ mod finops;
 mod ga_ext;
 mod geo_dns;
 mod gitops;
+mod gpu_inference;
 mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
@@ -375,6 +376,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(gpu_inference::routes())
         .merge(finops::routes())
         .fallback(fallback_handler)
         .with_state(state)
