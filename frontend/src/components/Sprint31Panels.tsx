@@ -159,7 +159,9 @@ export const Sprint31CicdPanels: React.FC = () => {
         setPromoBuildId(build.id);
       }
       setCommitSha('');
-      setNotice(`Build ${build.commit_sha.slice(0, 7)} finished with status ${build.status}.`);
+      setNotice(
+        `Build ${(build.commit_sha ?? (build as { job_id?: string }).job_id ?? 'host').slice(0, 7)} finished with status ${build.status}.`,
+      );
     } catch (err) {
       setErrorMsg(extractErr(err, 'Failed to trigger build.'));
     }
