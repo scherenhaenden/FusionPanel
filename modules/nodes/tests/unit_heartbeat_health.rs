@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::field_reassign_with_default)]
 
 use nodes::heartbeat_health::{NodeHealthConfig, NodeHealthTracker, NodeStatus};
 

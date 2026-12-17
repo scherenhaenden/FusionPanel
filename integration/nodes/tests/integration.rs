@@ -116,15 +116,13 @@ fn agent_protocol_validation() {
     assert_eq!(resp.request_id, "req-1");
     assert!(resp.error.is_none());
     assert!(resp.result.is_some());
-    assert_eq!(
-        resp.result
-            .unwrap()
-            .get("valid")
-            .unwrap()
-            .as_bool()
-            .unwrap(),
-        true
-    );
+    assert!(resp
+        .result
+        .unwrap()
+        .get("valid")
+        .unwrap()
+        .as_bool()
+        .unwrap());
 
     // Invalid path traversal
     let req2 = AgentRequest {

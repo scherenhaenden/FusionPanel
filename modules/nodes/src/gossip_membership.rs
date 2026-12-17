@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
 use chrono::{DateTime, Utc};
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum NodeState {
@@ -49,7 +49,13 @@ impl GossipMembership {
         }
     }
 
-    pub fn update_node(&mut self, id: String, new_state: NodeState, incarnation: u64, now: DateTime<Utc>) {
+    pub fn update_node(
+        &mut self,
+        id: String,
+        new_state: NodeState,
+        incarnation: u64,
+        now: DateTime<Utc>,
+    ) {
         if let Some(existing) = self.nodes.get_mut(&id) {
             // State precedence logic
             if incarnation > existing.incarnation {
@@ -66,18 +72,23 @@ impl GossipMembership {
                 }
             }
         } else {
-            self.nodes.insert(id.clone(), NodeInfo {
-                id,
-                state: new_state,
-                incarnation,
-                state_changed_at: now,
-            });
+            self.nodes.insert(
+                id.clone(),
+                NodeInfo {
+                    id,
+                    state: new_state,
+                    incarnation,
+                    state_changed_at: now,
+                },
+            );
         }
     }
 
     pub fn tick(&mut self, now: DateTime<Utc>) {
         for node in self.nodes.values_mut() {
-            let duration = now.signed_duration_since(node.state_changed_at).num_seconds();
+            let duration = now
+                .signed_duration_since(node.state_changed_at)
+                .num_seconds();
 
             match node.state {
                 NodeState::Suspect => {
@@ -86,11 +97,9 @@ impl GossipMembership {
                         node.state_changed_at = now;
                     }
                 }
-                NodeState::Dead => {
-                    if duration >= self.config.dead_timeout_secs {
-                        node.state = NodeState::Left;
-                        node.state_changed_at = now;
-                    }
+                NodeState::Dead if duration >= self.config.dead_timeout_secs => {
+                    node.state = NodeState::Left;
+                    node.state_changed_at = now;
                 }
                 _ => {}
             }
@@ -102,6 +111,9 @@ impl GossipMembership {
     }
 
     pub fn get_active_nodes(&self) -> Vec<&NodeInfo> {
-        self.nodes.values().filter(|n| n.state == NodeState::Alive).collect()
+        self.nodes
+            .values()
+            .filter(|n| n.state == NodeState::Alive)
+            .collect()
     }
 }

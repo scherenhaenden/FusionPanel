@@ -57,6 +57,8 @@ pub struct Job {
     pub payload: Value,
     pub state: JobState,
     pub worker_id: Option<String>,
+    #[serde(default)]
+    pub fence_token: i64,
     pub error_text: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -96,6 +98,9 @@ pub enum JobStoreError {
 
     #[error("Job is not owned by this worker")]
     WrongWorker,
+
+    #[error("Stale fence token: expected {expected}, got {actual}")]
+    StaleFenceToken { expected: i64, actual: i64 },
 
     #[error("Invalid job log stream")]
     InvalidLogStream,

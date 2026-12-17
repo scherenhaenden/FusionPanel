@@ -56,6 +56,7 @@ impl JobStore {
                 payload TEXT NOT NULL,
                 state TEXT NOT NULL,
                 worker_id TEXT,
+                fence_token INTEGER NOT NULL DEFAULT 0,
                 error_text TEXT,
                 idempotency_key TEXT UNIQUE,
                 idempotency_fingerprint TEXT,
@@ -77,6 +78,13 @@ impl JobStore {
         if !has_idempotency_fingerprint {
             tx.execute(
                 "ALTER TABLE jobs ADD COLUMN idempotency_fingerprint TEXT",
+                [],
+            )?;
+        }
+        let has_fence_token = Self::has_column(&tx, "fence_token")?;
+        if !has_fence_token {
+            tx.execute(
+                "ALTER TABLE jobs ADD COLUMN fence_token INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
         }
@@ -155,14 +163,14 @@ impl JobStore {
 
     /// Get a job by ID.
     pub fn get(&self, id: &JobId) -> Result<Job, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE id = ?1")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, fence_token, error_text, created_at, updated_at FROM jobs WHERE id = ?1")?;
         let job = stmt.query_row([id], Self::row_to_job).optional()?;
         job.ok_or_else(|| JobStoreError::NotFound(id.clone()))
     }
 
     /// List all jobs.
     pub fn list(&self) -> Result<Vec<Job>, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs ORDER BY created_at, id")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, fence_token, error_text, created_at, updated_at FROM jobs ORDER BY created_at, id")?;
         let rows = stmt.query_map([], Self::row_to_job)?;
 
         let mut jobs = Vec::new();
@@ -174,7 +182,7 @@ impl JobStore {
 
     /// List all running jobs (useful for explicit reconciliation).
     pub fn list_running(&self) -> Result<Vec<Job>, JobStoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE state = ?1")?;
+        let mut stmt = self.conn.prepare("SELECT id, kind, payload, state, worker_id, fence_token, error_text, created_at, updated_at FROM jobs WHERE state = ?1")?;
         let rows = stmt.query_map([JobState::Running.as_str()], Self::row_to_job)?;
 
         let mut jobs = Vec::new();
@@ -217,13 +225,13 @@ impl JobStore {
         if let Some(id) = job_id {
             let now = now.to_rfc3339();
             tx.execute(
-                "UPDATE jobs SET state = ?1, worker_id = ?2, updated_at = ?3 WHERE id = ?4",
+                "UPDATE jobs SET state = ?1, worker_id = ?2, fence_token = fence_token + 1, updated_at = ?3 WHERE id = ?4",
                 params![JobState::Running.as_str(), worker_id, now, id],
             )?;
             // Decode before commit so a malformed row cannot leave a failed
             // claim persisted as Running. Return the transaction's snapshot.
             let job = tx.query_row(
-                "SELECT id, kind, payload, state, worker_id, error_text, created_at, updated_at FROM jobs WHERE id = ?1",
+                "SELECT id, kind, payload, state, worker_id, fence_token, error_text, created_at, updated_at FROM jobs WHERE id = ?1",
                 [&id],
                 Self::row_to_job,
             )?;
@@ -444,9 +452,10 @@ impl JobStore {
         let payload_str: String = row.get(2)?;
         let state_str: String = row.get(3)?;
         let worker_id: Option<String> = row.get(4)?;
-        let error_text: Option<String> = row.get(5)?;
-        let created_at_str: String = row.get(6)?;
-        let updated_at_str: String = row.get(7)?;
+        let fence_token: i64 = row.get(5)?;
+        let error_text: Option<String> = row.get(6)?;
+        let created_at_str: String = row.get(7)?;
+        let updated_at_str: String = row.get(8)?;
 
         let payload = serde_json::from_str(&payload_str).map_err(|_| {
             rusqlite::Error::InvalidColumnType(
@@ -463,7 +472,7 @@ impl JobStore {
         let created_at = chrono::DateTime::parse_from_rfc3339(&created_at_str)
             .map_err(|_| {
                 rusqlite::Error::InvalidColumnType(
-                    6,
+                    7,
                     "created_at".to_string(),
                     rusqlite::types::Type::Text,
                 )
@@ -473,7 +482,7 @@ impl JobStore {
         let updated_at = chrono::DateTime::parse_from_rfc3339(&updated_at_str)
             .map_err(|_| {
                 rusqlite::Error::InvalidColumnType(
-                    7,
+                    8,
                     "updated_at".to_string(),
                     rusqlite::types::Type::Text,
                 )
@@ -486,10 +495,123 @@ impl JobStore {
             payload,
             state,
             worker_id,
+            fence_token,
             error_text,
             created_at,
             updated_at,
         })
+    }
+
+    /// Complete or fail a running job only if `worker_id` and `fence_token` match the current claim.
+    pub fn complete_fenced(
+        &mut self,
+        id: &JobId,
+        worker_id: &str,
+        fence_token: i64,
+        new_state: JobState,
+        error_text: Option<String>,
+    ) -> Result<(), JobStoreError> {
+        if let Some(text) = &error_text {
+            if text.len() > MAX_ERROR_TEXT_BYTES {
+                return Err(JobStoreError::ErrorTextTooLong {
+                    max_bytes: MAX_ERROR_TEXT_BYTES,
+                    actual_bytes: text.len(),
+                });
+            }
+        }
+        if !matches!(
+            new_state,
+            JobState::Succeeded | JobState::Failed | JobState::Cancelled
+        ) {
+            return Err(JobStoreError::InvalidTransition {
+                from: JobState::Running,
+                to: new_state,
+            });
+        }
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (state_str, current_worker, current_fence): (String, Option<String>, i64) = tx
+            .query_row(
+                "SELECT state, worker_id, fence_token FROM jobs WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| JobStoreError::NotFound(id.clone()))?;
+
+        let current_state = state_str
+            .parse::<JobState>()
+            .map_err(|_| JobStoreError::MalformedData(format!("Invalid job state: {state_str}")))?;
+        if current_state != JobState::Running {
+            return Err(JobStoreError::InvalidTransition {
+                from: current_state,
+                to: new_state,
+            });
+        }
+        if current_fence != fence_token {
+            return Err(JobStoreError::StaleFenceToken {
+                expected: current_fence,
+                actual: fence_token,
+            });
+        }
+        if current_worker.as_deref() != Some(worker_id) {
+            return Err(JobStoreError::WrongWorker);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        tx.execute(
+            "UPDATE jobs SET state = ?1, error_text = ?2, updated_at = ?3 WHERE id = ?4",
+            params![new_state.as_str(), error_text, now, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reconcile all running jobs owned by a disconnected node.
+    /// When `requeue_if_safe` is true, jobs are returned to `Queued` with a bumped `fence_token`
+    /// and cleared `worker_id` so another node can claim them without duplicate execution.
+    /// Otherwise they are marked `Failed` for operator inspection.
+    pub fn reconcile_disconnected_node(
+        &mut self,
+        worker_id: &str,
+        requeue_if_safe: bool,
+    ) -> Result<Vec<JobId>, JobStoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let job_ids: Vec<JobId> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM jobs WHERE state = ?1 AND worker_id = ?2 ORDER BY created_at, id",
+            )?;
+            let rows = stmt.query_map(params![JobState::Running.as_str(), worker_id], |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let now = Utc::now().to_rfc3339();
+        for id in &job_ids {
+            if requeue_if_safe {
+                tx.execute(
+                    "UPDATE jobs SET state = ?1, worker_id = NULL, fence_token = fence_token + 1, updated_at = ?2 WHERE id = ?3",
+                    params![JobState::Queued.as_str(), now, id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE jobs SET state = ?1, fence_token = fence_token + 1, error_text = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![
+                        JobState::Failed.as_str(),
+                        "Node disconnected with uncertain external effects; reconciliation required",
+                        now,
+                        id
+                    ],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(job_ids)
     }
 }
 
@@ -517,5 +639,62 @@ mod lease_tests {
         let reclaimed = store.claim_at("worker-2", after_expiry).unwrap().unwrap();
         assert_eq!(reclaimed.id, id);
         assert_eq!(reclaimed.worker_id.as_deref(), Some("worker-2"));
+        assert_eq!(reclaimed.fence_token, 2);
+
+        // Stale completion from worker-1 with old fence_token=1 must fail
+        let stale = store.complete_fenced(&id, "worker-1", 1, JobState::Succeeded, None);
+        assert!(matches!(
+            stale,
+            Err(JobStoreError::StaleFenceToken {
+                expected: 2,
+                actual: 1
+            })
+        ));
+
+        // Wrong worker with current fence token must also fail
+        let wrong_worker = store.complete_fenced(&id, "worker-1", 2, JobState::Succeeded, None);
+        assert!(matches!(wrong_worker, Err(JobStoreError::WrongWorker)));
+
+        // Current owner with matching fence token succeeds
+        store
+            .complete_fenced(&id, "worker-2", 2, JobState::Succeeded, None)
+            .unwrap();
+        assert_eq!(store.get(&id).unwrap().state, JobState::Succeeded);
+    }
+
+    #[test]
+    fn reconcile_disconnected_node_prevents_duplicate_execution() {
+        let mut store = JobStore::in_memory().unwrap();
+        let safe_id = store
+            .create("agent_operation", &json!({"op": "read"}))
+            .unwrap();
+        let unsafe_id = store
+            .create("agent_operation", &json!({"op": "write"}))
+            .unwrap();
+
+        let job1 = store.claim("node-a").unwrap().unwrap();
+        assert_eq!(job1.id, safe_id);
+        assert_eq!(job1.fence_token, 1);
+
+        // Reconcile node-a with requeue_if_safe = true
+        let reconciled = store.reconcile_disconnected_node("node-a", true).unwrap();
+        assert_eq!(reconciled, vec![safe_id.clone()]);
+
+        // Old node-a attempt with fence_token=1 cannot complete
+        assert!(store
+            .complete_fenced(&safe_id, "node-a", 1, JobState::Succeeded, None)
+            .is_err());
+
+        // node-b can now claim safe_id with fence_token=3
+        let job1_reclaimed = store.claim("node-b").unwrap().unwrap();
+        assert_eq!(job1_reclaimed.id, safe_id);
+        assert_eq!(job1_reclaimed.fence_token, 3);
+
+        // Next job claimed by node-a, then reconciled with requeue_if_safe = false
+        let job2 = store.claim("node-a").unwrap().unwrap();
+        assert_eq!(job2.id, unsafe_id);
+        let failed = store.reconcile_disconnected_node("node-a", false).unwrap();
+        assert_eq!(failed, vec![unsafe_id.clone()]);
+        assert_eq!(store.get(&unsafe_id).unwrap().state, JobState::Failed);
     }
 }

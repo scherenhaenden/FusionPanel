@@ -494,15 +494,19 @@ mod tests2 {
         )
         .unwrap();
 
-        let mut bad_cpu = NodeCapacity::default();
-        bad_cpu.cpu = -1.0;
+        let bad_cpu = NodeCapacity {
+            cpu: -1.0,
+            ..Default::default()
+        };
         assert_eq!(
             node.report_capacity(bad_cpu),
             Err(StateError::InvalidCapacity)
         );
 
-        let mut nan_cpu = NodeCapacity::default();
-        nan_cpu.cpu = f64::NAN;
+        let nan_cpu = NodeCapacity {
+            cpu: f64::NAN,
+            ..Default::default()
+        };
         assert_eq!(
             node.report_capacity(nan_cpu),
             Err(StateError::InvalidCapacity)

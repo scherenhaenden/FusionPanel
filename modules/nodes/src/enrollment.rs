@@ -15,6 +15,7 @@ pub enum EnrollmentError {
 
 #[derive(Debug, Clone)]
 pub struct EnrollmentToken {
+    #[allow(dead_code)]
     pub token_string: String,
     pub expires_at: DateTime<Utc>,
     pub consumed: bool,
