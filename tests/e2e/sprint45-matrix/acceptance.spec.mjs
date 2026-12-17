@@ -9,8 +9,8 @@ test('S21 catalog and runtime choices, S31 bound build queue and S32 persisted q
       process.env.RUNNER_ENVIRONMENT !== 'github-hosted')
     throw new Error('Missing hosted fixture');
   await page.goto('/login');
-  await page.getByLabel('Username').fill(user);
-  await page.getByLabel('Password').fill(password);
+  await page.getByPlaceholder('Username').fill(user);
+  await page.getByPlaceholder('Password').fill(password);
   await page.getByRole('button', { name: /sign in/i }).click();
   // Catalog and runtime choices are observed through the real UI. No image is
   // pulled and no site is provisioned in this lane.
