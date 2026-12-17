@@ -54,6 +54,7 @@ mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
 mod limits_ext;
+mod live_migration;
 mod livepatch;
 mod mail;
 mod mesh_tls;
@@ -408,6 +409,7 @@ fn app(state: AppState) -> Router {
         .merge(federation::routes())
         .merge(cellular::routes())
         .merge(livepatch::routes())
+        .merge(live_migration::routes())
         .merge(siem_forensics::routes())
         .merge(sovereign_edge::routes())
         .merge(chaos_pentest::routes())

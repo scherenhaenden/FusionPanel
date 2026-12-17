@@ -48,6 +48,7 @@ mod ha_db_clusters;
 mod ha_mig_ext;
 mod iac_parity;
 mod limits_ext;
+mod live_migration;
 mod livepatch;
 mod mail;
 mod migrations;
@@ -222,6 +223,9 @@ pub use limits_ext::{
     EdgeOptimizationRenderedConfig, EdgeOptimizationSpec, IsolationRenderedConfig,
     TenantIsolationRecord, TenantIsolationSpec, SUPPORTED_BANDWIDTH_DRIVERS,
     SUPPORTED_QUOTA_DRIVERS,
+};
+pub use live_migration::{
+    LiveVolumeMigration, NewLiveVolumeMigrationSpec, ReplicationMirrorDriver,
 };
 pub use livepatch::{
     KernelLivepatchRecord, NewKernelLivepatchSpec, NodeDrainOperation, StartNodeDrainSpec,
@@ -2461,6 +2465,32 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 55)?;
         }
 
+        if user_version < 56 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS live_volume_migrations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    workload_name TEXT NOT NULL,
+                    volume_name TEXT NOT NULL,
+                    source_region TEXT NOT NULL,
+                    target_region TEXT NOT NULL,
+                    driver TEXT NOT NULL,
+                    volume_size_gb INTEGER NOT NULL,
+                    mirror_in_sync INTEGER NOT NULL,
+                    mirror_lag_bytes INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    downtime_ms INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_live_volume_migrations_tenant
+                    ON live_volume_migrations (tenant_id, created_at);
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 56)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3572,7 +3602,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 55);
+            assert_eq!(user_version, 56);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3632,7 +3662,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 55);
+        assert_eq!(user_version, 56);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
