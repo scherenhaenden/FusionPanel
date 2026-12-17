@@ -145,6 +145,10 @@ impl ControlStore {
             "tenant_id": tenant_id,
             "request": fingerprint,
         }))?;
+        let pg_site = self
+            .website_backend
+            .as_ref()
+            .map(|_| self.get_website_for_tenant(site_id, tenant_id));
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -157,17 +161,19 @@ impl ControlStore {
             );
         }
 
-        let site_state: Option<String> = tx
-            .query_row(
-                "SELECT state FROM websites WHERE site_id = ?1 AND tenant_id = ?2",
-                params![site_id.to_string(), tenant_id.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(site_state) = site_state else {
-            return Err(StoreError::WebsiteNotFound(site_id));
+        let site_state = if let Some(site) = pg_site {
+            site?.state
+        } else {
+            let state: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM websites WHERE site_id = ?1 AND tenant_id = ?2",
+                    params![site_id.to_string(), tenant_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            WebsiteState::from_str(&state.ok_or(StoreError::WebsiteNotFound(site_id))?)?
         };
-        if WebsiteState::from_str(&site_state)? != WebsiteState::Active {
+        if site_state != WebsiteState::Active {
             return Err(StoreError::WebsiteConflict);
         }
 
@@ -247,6 +253,10 @@ impl ControlStore {
             "tenant_id": tenant_id,
             "request": fingerprint,
         }))?;
+        let pg_site = self
+            .website_backend
+            .as_ref()
+            .map(|_| self.get_website_for_tenant(site_id, tenant_id));
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -259,15 +269,19 @@ impl ControlStore {
             );
         }
 
-        let site_exists: Option<String> = tx
-            .query_row(
-                "SELECT site_id FROM websites WHERE site_id = ?1 AND tenant_id = ?2",
-                params![site_id.to_string(), tenant_id.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if site_exists.is_none() {
-            return Err(StoreError::WebsiteNotFound(site_id));
+        if let Some(site) = pg_site {
+            site?;
+        } else {
+            let site_exists: Option<String> = tx
+                .query_row(
+                    "SELECT site_id FROM websites WHERE site_id = ?1 AND tenant_id = ?2",
+                    params![site_id.to_string(), tenant_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if site_exists.is_none() {
+                return Err(StoreError::WebsiteNotFound(site_id));
+            }
         }
         let Some(existing_tls) = load_tls_for_tenant_tx(&tx, site_id, tenant_id)? else {
             return Err(StoreError::WebsiteConflict);

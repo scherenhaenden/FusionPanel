@@ -79,6 +79,10 @@ pub struct CronOperationReservation {
 
 impl ControlStore {
     pub fn list_cron_jobs(&mut self, tenant_id: Uuid) -> Result<Vec<CronJobRecord>, StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| pg.cron_list(tenant_id));
+        }
+        self.require_sqlite_cron()?;
         let mut stmt = self.conn.prepare(
             "SELECT cron_id, tenant_id, name, schedule, command, enabled, state, last_run_at, last_run_status, last_error, created_at, updated_at
              FROM cron_jobs WHERE tenant_id = ?1 ORDER BY created_at DESC, cron_id DESC",
@@ -92,6 +96,10 @@ impl ControlStore {
     }
 
     pub fn get_cron_job(&mut self, cron_id: Uuid) -> Result<Option<CronJobRecord>, StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| pg.cron_get(cron_id));
+        }
+        self.require_sqlite_cron()?;
         self.conn
             .query_row(
                 "SELECT cron_id, tenant_id, name, schedule, command, enabled, state, last_run_at, last_run_status, last_error, created_at, updated_at
@@ -115,6 +123,21 @@ impl ControlStore {
         enabled: bool,
         now: &str,
     ) -> Result<CronOperationReservation, StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| {
+                pg.cron_create(
+                    idempotency_key,
+                    fingerprint,
+                    tenant_id,
+                    name,
+                    schedule,
+                    command,
+                    enabled,
+                    now,
+                )
+            });
+        }
+        self.require_sqlite_cron()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -186,6 +209,11 @@ impl ControlStore {
         cron_id: Uuid,
         now: &str,
     ) -> Result<CronOperationReservation, StoreError> {
+        if self.cron_backend.is_some() {
+            return self
+                .with_pg_cron(|pg| pg.cron_delete(idempotency_key, fingerprint, cron_id, now));
+        }
+        self.require_sqlite_cron()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -235,6 +263,10 @@ impl ControlStore {
         fingerprint: &str,
         cron_id: Uuid,
     ) -> Result<CronOperationReservation, StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| pg.cron_run(idempotency_key, fingerprint, cron_id));
+        }
+        self.require_sqlite_cron()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -278,6 +310,10 @@ impl ControlStore {
         idempotency_key: &str,
         job_id: Uuid,
     ) -> Result<(), StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| pg.cron_link(idempotency_key, job_id));
+        }
+        self.require_sqlite_cron()?;
         self.conn.execute(
             "UPDATE cron_operations SET job_id = ?1 WHERE idempotency_key = ?2",
             params![job_id.to_string(), idempotency_key],
@@ -293,6 +329,12 @@ impl ControlStore {
         message: Option<&str>,
         now: &str,
     ) -> Result<bool, StoreError> {
+        if self.cron_backend.is_some() {
+            return self.with_pg_cron(|pg| {
+                pg.cron_complete(request_id, operation, succeeded, message, now)
+            });
+        }
+        self.require_sqlite_cron()?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -362,9 +404,9 @@ impl ControlStore {
 }
 
 #[derive(Serialize, Deserialize)]
-struct CronOpSnapshot {
-    cron_job: CronJobRecord,
-    tenant_jobs: Vec<CronJobRecord>,
+pub(crate) struct CronOpSnapshot {
+    pub(crate) cron_job: CronJobRecord,
+    pub(crate) tenant_jobs: Vec<CronJobRecord>,
 }
 
 fn load_cron_job_tx(tx: &Transaction<'_>, cron_id: Uuid) -> Result<CronJobRecord, StoreError> {
@@ -462,7 +504,7 @@ fn insert_cron_operation(
     Ok(())
 }
 
-fn row_to_cron_job(row: &Row<'_>) -> rusqlite::Result<CronJobRecord> {
+pub(crate) fn row_to_cron_job(row: &Row<'_>) -> rusqlite::Result<CronJobRecord> {
     let id_str: String = row.get(0)?;
     let tenant_id_str: String = row.get(1)?;
     let name: String = row.get(2)?;

@@ -679,8 +679,14 @@ mod build_job_tests {
                 .unwrap();
             let claimed = jobs.claim(&node).unwrap().unwrap();
             assert_eq!(claimed.id, id);
-            jobs.append_log(&id, &node, "stdout", "build output")
-                .unwrap();
+            jobs.append_log_fenced(
+                &id,
+                &node,
+                Some(claimed.claim_epoch),
+                "stdout",
+                "build output",
+            )
+            .unwrap();
             id
         };
         let request = |id: &str, bearer: &str| {

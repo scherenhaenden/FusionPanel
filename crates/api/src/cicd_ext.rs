@@ -14,6 +14,9 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Duration, Utc};
+use fusionpanel_agent_protocol::{
+    ContainerResourceLimits, DeploymentPromotePayload, Operation, Request,
+};
 use fusionpanel_control_store::{
     is_supported_build_language, is_supported_build_system, simulate_build_execution,
     NewCicdGitTargetSpec, StoreError,
@@ -22,11 +25,12 @@ use identity::Permission;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use super::{
-    node_jobs,
+    deployments, node_jobs,
     websites::{
         require_website_permission, website_authorization_context, WebsiteAuthorizationContext,
     },
@@ -56,6 +60,10 @@ pub(super) fn routes() -> Router<AppState> {
             get(list_promotions).post(request_promotion),
         )
         .route("/v1/cicd/promotions/{id}/approve", post(approve_promotion))
+        .route(
+            "/v1/cicd/promotions/{id}/release",
+            post(release_approved_promotion),
+        )
         .route("/v1/cicd/promotions/{id}/reject", post(reject_promotion))
         // DEP-12: GitHub Actions OIDC bindings & artifact digests
         .route(
@@ -867,6 +875,13 @@ async fn request_promotion(
     require_website_permission(&context, Permission::SiteCreate, None)?;
 
     let env = req.target_environment.trim().to_lowercase();
+    if env == "production"
+        && (context.is_admin_token || context.token_scopes.is_some() || context.user_id.is_none())
+    {
+        return Err(forbidden(
+            "Production requests require an authenticated user session",
+        ));
+    }
     if !matches!(env.as_str(), "staging" | "production") {
         return Err(bad_request(
             "target_environment must be staging or production",
@@ -886,6 +901,9 @@ async fn request_promotion(
         .get_cicd_build(tenant_id, req.build_id)
         .map_err(map_store_err)?
         .ok_or_else(|| not_found("Build not found"))?;
+    if build.target_id != req.target_id {
+        return Err(conflict("Build does not belong to this Git target"));
+    }
     if build.status != "succeeded" {
         return Err(conflict("Cannot promote a failed build"));
     }
@@ -926,11 +944,269 @@ async fn request_promotion(
         )
         .map_err(map_store_err)?;
 
+    if env == "production" {
+        store
+            .record_cicd_production_requester(tenant_id, promotion.id, &requested_by)
+            .map_err(map_store_err)?;
+    }
+
     if let Some(pid) = req.preview_id {
         let _ = store.update_cicd_preview_status(tenant_id, pid, "promoted", &now_str);
     }
 
     Ok((StatusCode::CREATED, Json(json!({ "promotion": promotion }))))
+}
+
+/// A trusted external builder signs this exact release binding. The legacy
+/// simulated build digest is never used as a release artifact.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttestedReleaseRequest {
+    image_digest: String,
+    attestation: String,
+}
+
+fn release_attestation_bytes(
+    tenant: Uuid,
+    target: Uuid,
+    build: Uuid,
+    project: Uuid,
+    commit: &str,
+    image: &str,
+) -> Vec<u8> {
+    serde_json::to_vec(&(
+        "fusionpanel.release.v1",
+        tenant,
+        target,
+        build,
+        project,
+        commit,
+        image,
+    ))
+    .expect("serialization of release identifiers")
+}
+
+fn verify_release_attestation(key: &[u8], message: &[u8], signature: &str) -> bool {
+    let Some(hex_sig) = signature.strip_prefix("sha256=") else {
+        return false;
+    };
+    let Ok(provided) = hex::decode(hex_sig) else {
+        return false;
+    };
+    if key.len() != 32 || provided.len() != 32 {
+        return false;
+    }
+    bool::from(hmac_sha256(key, message).ct_eq(&provided))
+}
+
+fn release_key() -> Option<Vec<u8>> {
+    let encoded = std::env::var("FUSIONPANEL_RELEASE_ATTESTATION_KEY").ok()?;
+    let key = hex::decode(encoded).ok()?;
+    (key.len() == 32).then_some(key)
+}
+
+async fn release_approved_promotion(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<AttestedReleaseRequest>,
+) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::SiteCreate, None)?;
+    if context.is_admin_token || context.token_scopes.is_some() {
+        return Err(forbidden(
+            "Release approval requires an authenticated user session",
+        ));
+    }
+    let approver = context
+        .user_id
+        .ok_or_else(|| forbidden("User session required"))?
+        .to_string();
+    let tenant = context.tenant_id.to_uuid();
+    let promotion_id = parse_uuid(&id)?;
+    let image = req.image_digest.trim();
+    if !fusionpanel_agent_protocol::valid_pinned_image_ref(image) {
+        return Err(bad_request("A pinned OCI image reference is required"));
+    }
+    let key = release_key().ok_or_else(|| forbidden("Release attestation is not configured"))?;
+
+    let (reservation, target, build) = {
+        let mut store = state.control_store.lock().await;
+        let promotion = store
+            .get_cicd_promotion(tenant, promotion_id)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Promotion not found"))?;
+        if promotion.target_environment != "production" || promotion.window_id.is_some() {
+            return Err(conflict(
+                "Only unscheduled production promotions are supported",
+            ));
+        }
+        if promotion.requested_by == approver {
+            return Err(conflict("Requester cannot approve their own release"));
+        }
+        if !store
+            .is_cicd_production_requester(tenant, promotion_id, &promotion.requested_by)
+            .map_err(map_store_err)?
+        {
+            return Err(conflict(
+                "Production request lacks authenticated requester provenance",
+            ));
+        }
+        let target = store
+            .get_cicd_git_target(tenant, promotion.target_id)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Git target not found"))?;
+        let project_id = target
+            .project_id
+            .ok_or_else(|| conflict("Git target has no deployment project"))?;
+        let project = store
+            .get_deployment_project_for_tenant(project_id, tenant)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Deployment project not found"))?;
+        match store
+            .get_node_tenant(project.node_id)
+            .map_err(map_store_err)?
+        {
+            Some(None) => {}
+            Some(Some(owner)) if owner == tenant => {}
+            _ => return Err(forbidden("Deployment node is outside this tenant")),
+        }
+        let build = store
+            .get_cicd_build(tenant, promotion.build_id)
+            .map_err(map_store_err)?
+            .ok_or_else(|| not_found("Build not found"))?;
+        if build.target_id != target.id
+            || build.branch != target.branch
+            || build.trigger_source != "webhook"
+            || build.status != "succeeded"
+            || !matches!(build.commit_sha.len(), 40 | 64)
+            || !build.commit_sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(conflict(
+                "Release requires a matching signed webhook build and full commit",
+            ));
+        }
+        let message = release_attestation_bytes(
+            tenant,
+            target.id,
+            build.id,
+            project_id,
+            &build.commit_sha,
+            image,
+        );
+        if !verify_release_attestation(&key, &message, &req.attestation) {
+            return Err(forbidden("Invalid release attestation"));
+        }
+        let link = store
+            .get_cicd_release_link(tenant, promotion_id)
+            .map_err(map_store_err)?;
+        if let Some((_, old_image, old_approver)) = &link {
+            if old_image != image || old_approver != &approver {
+                return Err(conflict(
+                    "Release approval already bound to another request",
+                ));
+            }
+        } else if promotion.status != "pending_approval" {
+            return Err(conflict("Promotion is not pending approval"));
+        }
+        let spec = fusionpanel_control_store::PromoteDeploymentSpec {
+            revision_id: Uuid::new_v4(),
+            image_digest: image.to_string(),
+            source_ref: Some(build.branch.clone()),
+            source_commit: Some(build.commit_sha.clone()),
+            env: BTreeMap::new(),
+            cpu_millicores: 500,
+            memory_bytes: 64 * 1024 * 1024,
+        };
+        let scoped_key = format!("cicd-release:{tenant}:{promotion_id}");
+        let fingerprint = format!("{scoped_key}:{project_id}:{image}:{approver}");
+        let now = Utc::now().to_rfc3339();
+        let reservation = store
+            .reserve_deployment_promote(
+                &scoped_key,
+                &fingerprint,
+                project_id,
+                tenant,
+                &spec,
+                Uuid::new_v4(),
+                &now,
+            )
+            .map_err(deployments::map_store_error)?;
+        if let Some((job, _, _)) = link {
+            if job != reservation.job_id.to_string() {
+                return Err(conflict("Release job binding mismatch"));
+            }
+        } else {
+            store
+                .bind_cicd_release(
+                    tenant,
+                    promotion_id,
+                    reservation.job_id,
+                    image,
+                    &approver,
+                    &now,
+                )
+                .map_err(deployments::map_store_error)?;
+        }
+        (reservation, target, build)
+    };
+
+    let project = &reservation.project;
+    let payload = DeploymentPromotePayload {
+        project_id: project.id,
+        tenant_id: tenant,
+        node_id: project.node_id,
+        revision_id: reservation.revision.id,
+        revision_number: reservation.revision.revision_number,
+        project_name: project.name.clone(),
+        container_name: reservation.revision.container_name.clone(),
+        image_digest: image.to_string(),
+        container_port: project.container_port,
+        health_path: project.health_path.clone(),
+        resources: ContainerResourceLimits {
+            cpu_millicores: 500,
+            memory_bytes: 64 * 1024 * 1024,
+            pids_limit: Some(128),
+        },
+        env: BTreeMap::new(),
+        site_id: project.site_id,
+        site_domain: project.domain.clone(),
+        previous_revision_number: project.active_revision_number,
+        previous_container_name: None,
+    };
+    let request = Request {
+        version: 1,
+        request_id: reservation.job_id,
+        operation: Operation::DeploymentPromote(payload),
+    };
+    request
+        .validate()
+        .map_err(|_| bad_request("Invalid release operation"))?;
+    let value = serde_json::to_value(request).map_err(|_| node_jobs::internal_error())?;
+    let job_key = format!("cicd-release:{tenant}:{promotion_id}");
+    let fingerprint = json!({"promotion": promotion_id, "target": target.id, "build": build.id,
+                             "image": image, "approver": approver});
+    let (job, _) = state
+        .jobs_store
+        .lock()
+        .await
+        .create_targeted_idempotent_with_id(
+            "agent_operation",
+            &value,
+            &job_key,
+            &fingerprint,
+            &project.node_id.to_string(),
+            &reservation.job_id.to_string(),
+        )
+        .map_err(node_jobs::map_job_error)?;
+    if job != reservation.job_id.to_string() {
+        return Err(node_jobs::internal_error());
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"promotion_id": promotion_id, "job_id": job,
+        "revision_id": reservation.revision.id, "replayed": reservation.replayed})),
+    ))
 }
 
 #[derive(Deserialize, Default)]
@@ -1663,3 +1939,7 @@ mod tests {
         assert_eq!(art_json["artifact"]["verified"], true);
     }
 }
+
+#[cfg(test)]
+#[path = "cicd_release_tests.rs"]
+mod release_tests;

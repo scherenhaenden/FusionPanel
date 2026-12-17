@@ -15,6 +15,7 @@ pub mod executor;
 pub mod files;
 pub mod heartbeat;
 pub mod mail_driver;
+pub mod mesh;
 pub mod metrics;
 pub mod migration_driver;
 pub mod migration_telemetry_host;
