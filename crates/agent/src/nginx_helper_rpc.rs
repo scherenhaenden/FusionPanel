@@ -467,6 +467,7 @@ fn handle_request(bytes: &[u8], operations: &dyn ManagedSiteOperations) -> Respo
         | Operation::BackupCreate(_)
         | Operation::BackupRestore(_)
         | Operation::DnsZoneApply(_)
+        | Operation::DnsZoneApplyBound(_)
         | Operation::DnsZoneDelete(_)
         | Operation::DnsProbe(_)
         | Operation::CronApply(_)

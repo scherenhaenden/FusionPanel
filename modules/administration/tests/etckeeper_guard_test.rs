@@ -152,7 +152,10 @@ fn test_policy_autocommit_resolves_drift() {
     // "We can just commit anything that might be there, though it should be clean now"
     // Wait, if `has_drift` is false initially, we commit "Pre-update...". If there's no drift, git commit does nothing and returns Ok(()).
     let last_msg = get_last_commit_message(dir.path());
-    assert_eq!(last_msg, "[FusionPanel] Auto-commit: resolving drift before updates");
+    assert_eq!(
+        last_msg,
+        "[FusionPanel] Auto-commit: resolving drift before updates"
+    );
 }
 
 #[test]

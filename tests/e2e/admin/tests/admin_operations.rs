@@ -25,6 +25,7 @@ fn require_systemd_and_root() {
 }
 
 #[tokio::test]
+#[ignore = "requires FUSIONPANEL_E2E_DISPOSABLE=1, systemd, and root on a disposable target"]
 async fn run_admin_operations_sequentially() {
     require_disposable_env();
     require_systemd_and_root();
@@ -181,7 +182,7 @@ async fn run_admin_operations_sequentially() {
         .send()
         .await
         .expect("Failed to get health");
-    let text_before = health_before.text().await.unwrap_or_default();
+    let _text_before = health_before.text().await.unwrap_or_default();
 
     let update_response = client
         .post(format!("{}/admin/update/trigger", admin_url))
@@ -203,14 +204,9 @@ async fn run_admin_operations_sequentially() {
             .await
         {
             if res.status().is_success() {
-                let text_after = res.text().await.unwrap_or_default();
-                if text_before != text_after {
-                    restarted = true;
-                    break;
-                } else {
-                    restarted = true;
-                    break;
-                }
+                let _text_after = res.text().await.unwrap_or_default();
+                restarted = true;
+                break;
             }
         }
     }

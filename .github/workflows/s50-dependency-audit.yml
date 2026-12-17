@@ -1,0 +1,49 @@
+name: Sprint 50 dependency audit
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - '**/package-lock.json'
+      - '**/package.json'
+      - '.github/workflows/s50-dependency-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/s50-qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned RustSec auditor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location \
+            https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz -o auditor.tgz
+          echo '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  auditor.tgz' | sha256sum --check
+          tar -xzf auditor.tgz
+      - name: Audit every tracked Rust lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          auditor="$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit"
+          db="$RUNNER_TEMP/fp-rustsec-db"
+          cd "$RUNNER_TEMP"
+          "$auditor" audit --db "$db" --file "$GITHUB_WORKSPACE/Cargo.lock" --no-yanked
+          while IFS= read -r file; do
+            [[ "$file" == Cargo.lock ]] && continue
+            "$auditor" audit --db "$db" --no-fetch --no-yanked --file "$GITHUB_WORKSPACE/$file"
+          done < <(git -C "$GITHUB_WORKSPACE" ls-files '*Cargo.lock')
+      - name: Audit npm lockfiles
+        run: |
+          npm audit --package-lock-only --audit-level=moderate --prefix frontend
+          npm audit --package-lock-only --audit-level=moderate --prefix tests/e2e/browser
+      - name: Remove task audit files
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/fp-rustsec-db" "$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-musl-v0.23.0" "$RUNNER_TEMP/auditor.tgz"

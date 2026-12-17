@@ -79,10 +79,10 @@ impl NodeHealthTracker {
             self.status = NodeStatus::Quarantined;
         } else if self.consecutive_missed_heartbeats >= self.config.unreachable_missed_heartbeats {
             self.status = NodeStatus::Unreachable;
-        } else if self.consecutive_missed_heartbeats >= self.config.degraded_missed_heartbeats {
-            if self.status == NodeStatus::Healthy {
-                self.status = NodeStatus::Degraded;
-            }
+        } else if self.consecutive_missed_heartbeats >= self.config.degraded_missed_heartbeats
+            && self.status == NodeStatus::Healthy
+        {
+            self.status = NodeStatus::Degraded;
         }
 
         // Evaluate recovery

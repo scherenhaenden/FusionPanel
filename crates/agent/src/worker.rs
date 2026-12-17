@@ -198,10 +198,28 @@ impl ApiClient {
     }
 
     async fn heartbeat(&self, node: &NodeCredentials) -> Result<(), WorkerError> {
-        let path = format!("v1/nodes/{}/heartbeat", node.node_id);
+        let node_id =
+            Uuid::parse_str(&node.node_id).map_err(|_| WorkerError::InvalidConfiguration)?;
+        let timestamp = chrono::Utc::now().timestamp();
+        let nonce = Uuid::new_v4();
+        let signature = fusionpanel_agent_protocol::node_auth::sign_heartbeat(
+            &node.token,
+            node_id,
+            timestamp,
+            nonce,
+        )
+        .ok_or(WorkerError::InvalidConfiguration)?;
+        let path = format!("v1/nodes/{node_id}/signed-heartbeat");
         let response = self
-            .send_json(Method::POST, &path, &node.token, &EmptyRequest {})
-            .await?;
+            .client
+            .post(self.endpoint(&path)?)
+            .bearer_auth(&node.token)
+            .header("x-node-timestamp", timestamp.to_string())
+            .header("x-node-nonce", nonce.to_string())
+            .header("x-node-signature", signature)
+            .send()
+            .await
+            .map_err(|_| WorkerError::Transport)?;
         ensure_success(&response)
     }
 
@@ -345,9 +363,6 @@ struct RegisterResponse {
 }
 
 #[derive(Serialize)]
-struct EmptyRequest {}
-
-#[derive(Serialize)]
 struct ClaimRequest<'a> {
     node_id: &'a str,
 }
@@ -433,6 +448,7 @@ enum TypedOperation {
     BackupCreate(Box<BackupCreatePayload>),
     BackupRestore(Box<BackupRestorePayload>),
     DnsZoneApply(Box<fusionpanel_agent_protocol::DnsZoneApplyPayload>),
+    DnsZoneApplyBound(Box<fusionpanel_agent_protocol::DnsZoneApplyBoundPayload>),
     DnsZoneDelete(fusionpanel_agent_protocol::DnsZoneDeletePayload),
     DnsProbe(fusionpanel_agent_protocol::DnsProbePayload),
     CronApply(fusionpanel_agent_protocol::CronApplyPayload),
@@ -788,6 +804,23 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::DnsZoneApplyBound(payload)) => {
+                match Uuid::parse_str(&node.node_id) {
+                    Ok(node_id) => match crate::dns_driver::execute_bound_dns_apply(
+                        &payload, node_id,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            OperationOutcome::success("Bound DNS zone applied and verified".into())
+                        }
+                        Err(_) => OperationOutcome::failure(
+                            "Bound DNS apply failed; inspect zone and rollback state on the node",
+                        ),
+                    },
+                    Err(_) => OperationOutcome::failure("Invalid registered node identity"),
+                }
+            }
             Ok(TypedOperation::DnsZoneApply(payload)) => {
                 match execute_dns_zone_apply(&payload).await {
                     Ok(()) => OperationOutcome::success(format!(
@@ -901,6 +934,11 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::MailDomainApply(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
+            }
             Ok(TypedOperation::MailDomainApply(payload)) => {
                 for mb in &payload.mailboxes {
                     if let Some(hash) = mb.password_hash.as_ref().filter(|s| !s.is_empty()) {
@@ -931,6 +969,11 @@ impl AgentWorker {
                     }
                 }
             }
+            Ok(TypedOperation::MailDomainDelete(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
+            }
             Ok(TypedOperation::MailDomainDelete(payload)) => {
                 match execute_mail_domain_delete(&payload).await {
                     Ok(mail_outcome) => {
@@ -952,6 +995,11 @@ impl AgentWorker {
                         OperationOutcome::failure("mail.domain.delete failed")
                     }
                 }
+            }
+            Ok(TypedOperation::MailDkimApply(payload))
+                if Uuid::parse_str(&node.node_id).ok() != Some(payload.node_id) =>
+            {
+                OperationOutcome::failure("Mail operation targets a different node")
             }
             Ok(TypedOperation::MailDkimApply(payload)) => {
                 match execute_mail_dkim_apply(&payload).await {
@@ -1512,6 +1560,9 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
         ProtocolOperation::DnsZoneApply(payload) => {
             Ok(TypedOperation::DnsZoneApply(Box::new(payload)))
         }
+        ProtocolOperation::DnsZoneApplyBound(payload) => {
+            Ok(TypedOperation::DnsZoneApplyBound(Box::new(payload)))
+        }
         ProtocolOperation::DnsZoneDelete(payload) => Ok(TypedOperation::DnsZoneDelete(payload)),
         ProtocolOperation::DnsProbe(payload) => Ok(TypedOperation::DnsProbe(payload)),
         ProtocolOperation::CronApply(payload) => Ok(TypedOperation::CronApply(payload)),
@@ -1653,6 +1704,7 @@ fn execute_operation(
         | TypedOperation::BackupCreate(_)
         | TypedOperation::BackupRestore(_)
         | TypedOperation::DnsZoneApply(_)
+        | TypedOperation::DnsZoneApplyBound(_)
         | TypedOperation::DnsZoneDelete(_)
         | TypedOperation::DnsProbe(_)
         | TypedOperation::CronApply(_)

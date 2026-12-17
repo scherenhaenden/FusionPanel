@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     routing::{get, post},
@@ -16,7 +17,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use super::{validate_session_id, AppState, ErrorDetail, ErrorResponse};
+use super::{AppState, ErrorDetail, ErrorResponse};
 
 const NODE_ONLINE_WINDOW_SECONDS: i64 = 90;
 
@@ -32,6 +33,12 @@ struct RegisterNodeRequest {
     scope: String,
     #[serde(default)]
     tenant_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignNodeTenantRequest {
+    tenant_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,9 +116,13 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/nodes", get(list_nodes))
         .route("/v1/nodes/register", post(register_node))
         .route("/v1/nodes/{id}/heartbeat", post(heartbeat_node))
+        .route(
+            "/v1/nodes/{id}/signed-heartbeat",
+            post(signed_heartbeat_node),
+        )
+        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/nodes/{id}/revoke", post(revoke_node))
         .route("/v1/nodes/{id}/eligibility", post(set_node_eligibility))
-        .route("/v1/nodes/{id}/tenant", post(assign_node_tenant))
         .route("/v1/jobs", get(list_jobs).post(enqueue_job))
         .route("/v1/jobs/claim", post(claim_job))
         .route("/v1/jobs/{id}", get(get_job))
@@ -202,6 +213,62 @@ async fn heartbeat_node(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Signed heartbeats use the node token as an HMAC key. The token must also
+/// match the current non-revoked credential. Other routes retain their existing
+/// bearer authentication contract.
+async fn signed_heartbeat_node(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ErrorResponse> {
+    if !body.is_empty() {
+        return Err(bad_request());
+    }
+    let node_id = parse_uuid(&id)?;
+    let token = bearer_token(&headers).ok_or_else(unauthorized)?;
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let timestamp_text = header("x-node-timestamp").ok_or_else(unauthorized)?;
+    let timestamp: i64 = timestamp_text.parse().map_err(|_| unauthorized())?;
+    let nonce_text = header("x-node-nonce").ok_or_else(unauthorized)?;
+    let nonce = Uuid::parse_str(nonce_text).map_err(|_| unauthorized())?;
+    let signature = header("x-node-signature").ok_or_else(unauthorized)?;
+    let now = Utc::now();
+    if timestamp.to_string() != timestamp_text
+        || nonce.to_string() != nonce_text
+        || nonce.get_version_num() != 4
+        || now.timestamp().abs_diff(timestamp) > 60
+    {
+        return Err(unauthorized());
+    }
+    let presented = hash_token(token);
+    let mut store = state.control_store.lock().await;
+    let stored = store
+        .node_token_hash(node_id)
+        .map_err(|_| internal_error())?
+        .ok_or_else(unauthorized)?;
+    if !bool::from(presented.as_bytes().ct_eq(stored.as_bytes()))
+        || !fusionpanel_agent_protocol::node_auth::verify_heartbeat(
+            token, node_id, timestamp, nonce, signature,
+        )
+    {
+        return Err(unauthorized());
+    }
+    let accepted = store
+        .accept_signed_heartbeat(
+            node_id,
+            &presented,
+            nonce,
+            now.timestamp(),
+            &now.to_rfc3339(),
+        )
+        .map_err(|_| internal_error())?;
+    if !accepted {
+        return Err(unauthorized());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_nodes(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -254,6 +321,45 @@ async fn list_nodes(
         })
         .collect::<Vec<_>>();
     Ok(Json(json!({ "nodes": nodes })))
+}
+
+async fn assign_node_tenant(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<AssignNodeTenantRequest>,
+) -> Result<Json<Value>, ErrorResponse> {
+    if !authorized_admin(&state, &headers) {
+        return Err(unauthorized());
+    }
+    let node = parse_uuid(&id)?;
+    if body.tenant_id.is_nil() {
+        return Err(bad_request());
+    }
+    let store = state.control_store.lock().await;
+    if !store
+        .tenant_exists(body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "not_found",
+                message: "Tenant not found",
+            },
+        });
+    }
+    if !store
+        .assign_unowned_node_tenant(node, body.tenant_id)
+        .map_err(|_| internal_error())?
+    {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "conflict",
+                message: "Node is unavailable or already assigned",
+            },
+        });
+    }
+    Ok(Json(json!({"node_id": node, "tenant_id": body.tenant_id})))
 }
 
 async fn revoke_node(
@@ -311,75 +417,12 @@ async fn set_node_eligibility(
     })))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AssignNodeTenantRequest {
-    tenant_id: Uuid,
-}
-
-/// Assign an unowned node to an existing tenant. Reassignment requires an
-/// explicit administrative migration and cannot occur through this endpoint.
-async fn assign_node_tenant(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(raw): Path<String>,
-    Json(body): Json<AssignNodeTenantRequest>,
-) -> Result<Json<Value>, ErrorResponse> {
-    require_global_observability_admin(&state, &headers).await?;
-    let node = Uuid::parse_str(&raw)
-        .ok()
-        .filter(|v| !v.is_nil())
-        .ok_or_else(bad_request)?;
-    if body.tenant_id.is_nil() {
-        return Err(bad_request());
-    }
-    let store = state.control_store.lock().await;
-    if !store
-        .tenant_exists(body.tenant_id)
-        .map_err(|_| internal_error())?
-    {
-        return Err(bad_request());
-    }
-    let owner = store
-        .get_node_tenant(node)
-        .map_err(|_| internal_error())?
-        .ok_or_else(bad_request)?;
-    if owner.is_some_and(|id| id != body.tenant_id)
-        || !store
-            .list_nodes()
-            .map_err(|_| internal_error())?
-            .iter()
-            .any(|n| n.node_id == node && !n.revoked)
-    {
-        return Err(ErrorResponse {
-            error: ErrorDetail {
-                code: "conflict",
-                message: "Node cannot be assigned",
-            },
-        });
-    }
-    if !store
-        .assign_unowned_node_tenant(node, body.tenant_id)
-        .map_err(|_| internal_error())?
-    {
-        return Err(ErrorResponse {
-            error: ErrorDetail {
-                code: "conflict",
-                message: "Node cannot be assigned",
-            },
-        });
-    }
-    Ok(Json(json!({"node_id":node,"tenant_id":body.tenant_id})))
-}
-
 async fn enqueue_job(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<EnqueueJobRequest>,
 ) -> Result<(StatusCode, Json<Value>), ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    require_global_observability_admin(&state, &headers).await?;
     if body.operation == "build.host" {
         return Err(bad_request());
     }
@@ -415,7 +458,7 @@ async fn enqueue_job(
     }
     if matches!(
         body.operation.as_str(),
-        "dns.zone.apply" | "dns.zone.delete" | "dns.probe"
+        "dns.zone.apply" | "dns.zone.apply_bound" | "dns.zone.delete" | "dns.probe"
     ) {
         return Err(ErrorResponse {
             error: ErrorDetail {
@@ -501,13 +544,51 @@ async fn enqueue_job(
     Ok((status, Json(json!({ "job": job }))))
 }
 
+// Jobs without an explicit tenant are system-wide. Only system administrators
+// may read those records. Tenant readers see their own scoped jobs.
+async fn job_read_scope(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<Uuid>, ErrorResponse> {
+    if require_global_observability_admin(state, headers)
+        .await
+        .is_ok()
+    {
+        return Ok(None);
+    }
+    let context = super::websites::website_authorization_context(state, headers).await?;
+    super::websites::require_website_permission(&context, identity::Permission::SiteRead, None)?;
+    Ok(Some(context.tenant_id.to_uuid()))
+}
+
+fn job_visible_to(job: &Job, tenant: Option<Uuid>) -> bool {
+    let Some(tenant) = tenant else {
+        return true;
+    };
+    job.kind == "agent_operation"
+        && job
+            .payload
+            .get("payload")
+            .and_then(|v| v.get("tenant_id"))
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .is_some_and(|id| !id.is_nil() && id == tenant)
+}
+
+fn job_not_found() -> ErrorResponse {
+    ErrorResponse {
+        error: ErrorDetail {
+            code: "not_found",
+            message: "Job not found",
+        },
+    }
+}
+
 async fn list_jobs(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    let scope = job_read_scope(&state, &headers).await?;
     let jobs: Vec<Job> = state
         .jobs_store
         .lock()
@@ -515,6 +596,7 @@ async fn list_jobs(
         .list()
         .map_err(map_job_error)?
         .into_iter()
+        .filter(|job| job_visible_to(job, scope))
         .map(sanitize_job_for_operator)
         .collect();
     Ok(Json(json!({ "jobs": jobs })))
@@ -525,15 +607,16 @@ async fn get_job(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    let scope = job_read_scope(&state, &headers).await?;
     let job = state
         .jobs_store
         .lock()
         .await
         .get(&id)
         .map_err(map_job_error)?;
+    if !job_visible_to(&job, scope) {
+        return Err(job_not_found());
+    }
     Ok(Json(json!({ "job": sanitize_job_for_operator(job) })))
 }
 
@@ -610,15 +693,13 @@ async fn get_job_logs(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
+    let scope = job_read_scope(&state, &headers).await?;
+    let store = state.jobs_store.lock().await;
+    let job = store.get(&id).map_err(map_job_error)?;
+    if !job_visible_to(&job, scope) {
+        return Err(job_not_found());
     }
-    let logs = state
-        .jobs_store
-        .lock()
-        .await
-        .list_logs(&id)
-        .map_err(map_job_error)?;
+    let logs = store.list_logs(&id).map_err(map_job_error)?;
     Ok(Json(json!({ "logs": logs })))
 }
 
@@ -744,9 +825,7 @@ async fn reconcile_job(
     headers: HeaderMap,
     Json(body): Json<ReconcileJobRequest>,
 ) -> Result<Json<Value>, ErrorResponse> {
-    if !authorized_operator(&state, &headers).await {
-        return Err(unauthorized());
-    }
+    require_global_observability_admin(&state, &headers).await?;
     let job = state
         .jobs_store
         .lock()
@@ -816,20 +895,6 @@ pub(super) async fn authenticate_node(
     }
 }
 
-pub(super) async fn authorized_operator(state: &AppState, headers: &HeaderMap) -> bool {
-    if authorized_admin(state, headers) {
-        return true;
-    }
-    let bearer_session = bearer_token(headers);
-    let session_id = bearer_session
-        .map(str::to_owned)
-        .or_else(|| super::extract_session_from_cookies(headers));
-    match session_id {
-        Some(session_id) => validate_session_id(&state.identity_store, &session_id).await,
-        None => false,
-    }
-}
-
 // Node telemetry and observability records are global and have no tenant ownership.
 // Limit access to principals with system-wide administrative authority.
 pub(super) async fn require_global_observability_admin(
@@ -860,7 +925,7 @@ pub(super) async fn require_global_observability_admin(
         Err(ErrorResponse {
             error: ErrorDetail {
                 code: "forbidden",
-                message: "Global observability access requires system administration permission",
+                message: "Global access requires system administration permission",
             },
         })
     }
@@ -1002,6 +1067,98 @@ mod tests {
             metrics_store: crate::metrics::shared_store(),
             alerts_store: crate::alerts::test_store(),
         }
+    }
+
+    #[tokio::test]
+    async fn global_job_access_is_scoped() {
+        use identity::{Role, RoleBinding, Scope, Session, TenantId, User};
+        let state = test_state();
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let user = User::new(
+            format!("jobs-{}", Uuid::new_v4()),
+            format!("{}@example.test", Uuid::new_v4()),
+            "fixture-hash".into(),
+        )
+        .unwrap();
+        let tid = TenantId::from(tenant);
+        let session = Session::new(user.id(), tid, 3600, 1800).unwrap();
+        let token = session.id().to_string();
+        {
+            let store = state.identity_store.lock().await;
+            store.create_user(&user).unwrap();
+            store
+                .save_role_binding(&RoleBinding {
+                    user_id: user.id(),
+                    role: Role::tenant_admin(),
+                    scope: Scope::Tenant { tenant_id: tid },
+                })
+                .unwrap();
+            store.save_session(&session).unwrap();
+        }
+        let (own, foreign, global) = {
+            let store = state.jobs_store.lock().await;
+            let own = store
+                .create("agent_operation", &json!({"payload":{"tenant_id":tenant}}))
+                .unwrap();
+            let foreign = store
+                .create("agent_operation", &json!({"payload":{"tenant_id":other}}))
+                .unwrap();
+            let global = store
+                .create("agent_operation", &json!({"payload":{}}))
+                .unwrap();
+            (own, foreign, global)
+        };
+        let router = super::super::app(state);
+        let request = |method: &str, path: String, bearer: &str, body: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {bearer}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let response = router
+            .clone()
+            .oneshot(request("GET", "/v1/jobs".into(), &token, ""))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(body["jobs"][0]["id"], own);
+        for id in [foreign, global] {
+            for suffix in ["", "/logs"] {
+                let response = router
+                    .clone()
+                    .oneshot(request("GET", format!("/v1/jobs/{id}{suffix}"), &token, ""))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            }
+        }
+        let response = router
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/v1/jobs".into(),
+                &token,
+                r#"{"operation":"system.info","payload":{}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = router
+            .oneshot(request("GET", "/v1/jobs".into(), "test-admin-token", ""))
+            .await
+            .unwrap();
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["jobs"].as_array().unwrap().len(), 3);
     }
 
     #[tokio::test]

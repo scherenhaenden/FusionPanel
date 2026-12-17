@@ -110,6 +110,12 @@ pub struct SshWhitelistEngine {
     cidrs: Vec<IpCidr>,
 }
 
+impl Default for SshWhitelistEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SshWhitelistEngine {
     pub fn new() -> Self {
         Self {
@@ -154,7 +160,7 @@ impl SshWhitelistEngine {
 
     pub fn generate_sshd_config(&self) -> String {
         let mut config = String::new();
-        
+
         for port in &self.ports {
             config.push_str(&format!("Port {}\n", port));
         }

@@ -11,6 +11,6 @@ postgres = { version = "0.19", features = ["with-uuid-1", "with-serde_json-1"] }
 serde_json = "1"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

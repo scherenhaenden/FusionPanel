@@ -91,11 +91,11 @@ impl RaftNode {
         }
 
         let mut vote_granted = false;
-        if req.term == self.current_term {
-            if self.voted_for.is_none() || self.voted_for == Some(req.candidate_id) {
-                self.voted_for = Some(req.candidate_id);
-                vote_granted = true;
-            }
+        if req.term == self.current_term
+            && (self.voted_for.is_none() || self.voted_for == Some(req.candidate_id))
+        {
+            self.voted_for = Some(req.candidate_id);
+            vote_granted = true;
         }
 
         RequestVoteResponse {

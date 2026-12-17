@@ -338,15 +338,12 @@ pub fn restore_archive_with_options<P1: AsRef<Path>, P2: AsRef<Path>>(
     }
 
     // Commit phase
-    let mut file_count = 0;
-    for path_str in &extracted_files {
+    for (file_count, path_str) in extracted_files.iter().enumerate() {
         if let Some(fault_after) = options.fault_inject_error_after {
             if file_count >= fault_after {
                 return Err(BackupError::FaultInjected);
             }
         }
-        file_count += 1;
-
         let path = Path::new(path_str);
         let rel_path = path.strip_prefix("/").unwrap_or(path);
         let temp_file_path = canonical_temp.join(rel_path);

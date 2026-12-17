@@ -64,7 +64,10 @@ fn test_ping_matrix_high_latency_peers() {
     let threshold = Duration::from_millis(100);
     let high_latency = matrix.high_latency_peers(threshold);
 
-    assert_eq!(high_latency, vec![("node_a".to_string(), "node_c".to_string())]);
+    assert_eq!(
+        high_latency,
+        vec![("node_a".to_string(), "node_c".to_string())]
+    );
 }
 
 #[test]
@@ -79,7 +82,10 @@ fn test_ping_matrix_remove_node() {
 
     assert_eq!(matrix.get_average_rtt("node_a", "node_c"), None);
     assert_eq!(matrix.get_average_rtt("node_c", "node_a"), None);
-    assert_eq!(matrix.get_average_rtt("node_a", "node_b"), Some(Duration::from_millis(20)));
+    assert_eq!(
+        matrix.get_average_rtt("node_a", "node_b"),
+        Some(Duration::from_millis(20))
+    );
 
     let isolated = matrix.isolated_peers();
     assert!(isolated.is_empty()); // Node a and b are connected
@@ -95,5 +101,8 @@ fn test_ping_matrix_remove_edge() {
     matrix.remove_edge("node_a", "node_b");
 
     assert_eq!(matrix.get_average_rtt("node_a", "node_b"), None);
-    assert_eq!(matrix.get_average_rtt("node_a", "node_c"), Some(Duration::from_millis(30)));
+    assert_eq!(
+        matrix.get_average_rtt("node_a", "node_c"),
+        Some(Duration::from_millis(30))
+    );
 }

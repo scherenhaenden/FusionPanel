@@ -2,11 +2,11 @@
 
 use std::process::Command;
 use tempfile::tempdir;
-use tokio;
 use wordpress::install::{GeneratedDbCredentials, Orchestrator};
 use wordpress::wp_cli::{commands::WpCli, WpCliExecutor};
 
 #[tokio::test]
+#[ignore = "requires MariaDB and wp-cli in the host environment"]
 async fn test_atomic_install_integration() {
     let mariadb_output = Command::new("mysql").arg("--version").output();
 
@@ -32,7 +32,7 @@ async fn test_atomic_install_integration() {
 
     // Check if we can connect to the db
     let check_conn = Command::new("mysql")
-        .args(&["-u", &db_user, &format!("-p{}", db_pass), "-e", "SELECT 1"])
+        .args(["-u", &db_user, &format!("-p{}", db_pass), "-e", "SELECT 1"])
         .output();
 
     if check_conn.is_err() || !check_conn.unwrap().status.success() {
@@ -49,7 +49,7 @@ async fn test_atomic_install_integration() {
     // Create DB
     let create_db_cmd = format!("CREATE DATABASE IF NOT EXISTS {};", db_creds.db_name);
     let create_db = Command::new("mysql")
-        .args(&[
+        .args([
             "-u",
             &db_user,
             &format!("-p{}", db_pass),
@@ -65,7 +65,7 @@ async fn test_atomic_install_integration() {
     // Grand privileges
     let create_user_cmd = format!("CREATE USER IF NOT EXISTS '{}'@'localhost' IDENTIFIED BY '{}'; GRANT ALL PRIVILEGES ON {}.* TO '{}'@'localhost'; FLUSH PRIVILEGES;", db_creds.db_user, db_creds.db_password, db_creds.db_name, db_creds.db_user);
     Command::new("mysql")
-        .args(&[
+        .args([
             "-u",
             &db_user,
             &format!("-p{}", db_pass),
@@ -93,7 +93,7 @@ async fn test_atomic_install_integration() {
     // Clean up DB regardless of success
     let drop_db_cmd = format!("DROP DATABASE IF EXISTS {};", db_creds.db_name);
     Command::new("mysql")
-        .args(&[
+        .args([
             "-u",
             &db_user,
             &format!("-p{}", db_pass),
@@ -105,7 +105,7 @@ async fn test_atomic_install_integration() {
 
     let drop_user_cmd = format!("DROP USER IF EXISTS '{}'@'localhost';", db_creds.db_user);
     Command::new("mysql")
-        .args(&[
+        .args([
             "-u",
             &db_user,
             &format!("-p{}", db_pass),

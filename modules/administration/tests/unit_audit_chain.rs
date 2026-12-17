@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use administration::audit_chain::{
-    AuditHashChain, AuditVerificationError, compute_hash, GENESIS_PREV_HASH,
+    compute_hash, AuditHashChain, AuditVerificationError, GENESIS_PREV_HASH,
 };
 
 #[test]
@@ -17,7 +17,14 @@ fn test_append_and_verify_chain() {
     );
 
     assert_eq!(record1.prev_hash, GENESIS_PREV_HASH);
-    let expected_hash1 = compute_hash(1, "tenant1", 1000, "create", "created user", GENESIS_PREV_HASH);
+    let expected_hash1 = compute_hash(
+        1,
+        "tenant1",
+        1000,
+        "create",
+        "created user",
+        GENESIS_PREV_HASH,
+    );
     assert_eq!(record1.hash, expected_hash1);
 
     let record2 = chain.append(
@@ -48,9 +55,19 @@ fn test_wrong_genesis_hash() {
 
     chain.records[0].prev_hash = "wrong_genesis_hash".to_string();
     // Recompute the hash to make sure the modified record check doesn't fail first (though in this case it might fail on genesis check first)
-    chain.records[0].hash = compute_hash(1, "tenant1", 1000, "create", "created user", "wrong_genesis_hash");
+    chain.records[0].hash = compute_hash(
+        1,
+        "tenant1",
+        1000,
+        "create",
+        "created user",
+        "wrong_genesis_hash",
+    );
 
-    assert_eq!(chain.verify(), Err(AuditVerificationError::InvalidGenesisHash(1)));
+    assert_eq!(
+        chain.verify(),
+        Err(AuditVerificationError::InvalidGenesisHash(1))
+    );
 }
 
 #[test]
@@ -74,7 +91,10 @@ fn test_tampered_entry() {
     // Modify the action in the second record without updating its hash
     chain.records[1].action = "delete".to_string();
 
-    assert_eq!(chain.verify(), Err(AuditVerificationError::ModifiedRecord(2)));
+    assert_eq!(
+        chain.verify(),
+        Err(AuditVerificationError::ModifiedRecord(2))
+    );
 }
 
 #[test]

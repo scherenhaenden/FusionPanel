@@ -42,14 +42,11 @@ fn test_calculate_reclaimable_space() {
     // 600M current size, max 500M -> 100M reclaimable
     assert_eq!(
         policy.calculate_reclaimable_space(629_145_600), // 600 * 1024 * 1024
-        104_857_600 // 100 * 1024 * 1024
+        104_857_600                                      // 100 * 1024 * 1024
     );
 
     // 400M current size, max 500M -> 0 reclaimable
-    assert_eq!(
-        policy.calculate_reclaimable_space(419_430_400),
-        0
-    );
+    assert_eq!(policy.calculate_reclaimable_space(419_430_400), 0);
 
     // invalid format in max use
     let policy_invalid = JournaldPolicy::new("invalid", "100M", "1month", 100);

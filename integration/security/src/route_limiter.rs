@@ -95,7 +95,7 @@ impl RouteRateLimiter {
                 let method_match = limit
                     .method
                     .as_deref()
-                    .map_or(true, |m| m.eq_ignore_ascii_case(method));
+                    .is_none_or(|m| m.eq_ignore_ascii_case(method));
                 let path_match = path_matches(path, &limit.pattern);
                 method_match && path_match
             })

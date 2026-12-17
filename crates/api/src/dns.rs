@@ -13,8 +13,8 @@ use axum::{
 };
 use chrono::Utc;
 use fusionpanel_agent_protocol::{
-    DnsProbePayload, DnsRecordSpec, DnsRecordType, DnsZoneApplyPayload, DnsZoneDeletePayload,
-    Operation, Request,
+    DnsProbePayload, DnsRecordSpec, DnsRecordType, DnsZoneApplyBoundPayload, DnsZoneApplyPayload,
+    DnsZoneDeletePayload, Operation, Request,
 };
 use fusionpanel_control_store::{
     DnsOperation, DnsOperationReservation, DnsRecordEntry, DnsRecordMutation, StoreError,
@@ -24,6 +24,19 @@ use identity::Permission;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BoundApplyRequest {
+    expected_serial: u32,
+    records: Vec<DnsRecordSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindZoneNodeRequest {
+    node_id: Uuid,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,10 +96,154 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/dns/zones/{id}/records/{record_id}",
             put(update_record).delete(delete_record),
         )
+        .route("/v1/dns/zones/{id}/node-binding", put(bind_zone_node))
+        .route("/v1/dns/zones/{id}/apply-bound", post(apply_bound_zone))
         .route("/v1/dns/zones/{id}/dkim", post(upsert_dkim))
         .route("/api/v1/dns/zones/{id}/dkim", post(upsert_dkim))
         .route("/v1/dns/zones/{id}/probe", post(probe_zone))
         .route("/api/v1/dns/zones/{id}/probe", post(probe_zone))
+}
+
+/// Replace the complete managed record set on an already bound zone.
+async fn apply_bound_zone(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(zone_id): Path<Uuid>,
+    Json(body): Json<BoundApplyRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ErrorResponse> {
+    let context = website_authorization_context(&state, &headers).await?;
+    require_website_permission(&context, Permission::DnsManage, None)?;
+    let tenant = context.tenant_id.to_uuid();
+    let key = require_idempotency_key(&headers)?;
+    if key.len() > 128 || body.records.len() > 200 || body.expected_serial == 0 {
+        return Err(bad_request("Invalid bound DNS request"));
+    }
+    fusionpanel_agent_protocol::validate_bound_dns_records(&body.records)
+        .map_err(|_| bad_request("Invalid bound DNS records"))?;
+    let mut seen = std::collections::HashSet::new();
+    for record in &body.records {
+        record
+            .validate()
+            .map_err(|_| bad_request("Invalid DNS record"))?;
+        if record.name != record.name.to_ascii_lowercase()
+            || !seen.insert((
+                record.name.clone(),
+                record_type_as_str(record.record_type),
+                record.value.clone(),
+                record.priority,
+            ))
+        {
+            return Err(bad_request("Duplicate or noncanonical DNS record"));
+        }
+    }
+    ensure_zone_ownership(&state, zone_id, tenant).await?;
+    let previous = state
+        .control_store
+        .lock()
+        .await
+        .get_dns_zone(zone_id)
+        .map_err(map_store_error)?
+        .filter(|z| z.zone.tenant_id == tenant)
+        .ok_or_else(not_found)?;
+    let previous_records = previous
+        .records
+        .iter()
+        .map(entry_to_protocol_record)
+        .collect::<Result<Vec<_>, _>>()?;
+    fusionpanel_agent_protocol::validate_bound_dns_records(&previous_records).map_err(|_| {
+        bad_request("Existing DNS records require reconciliation before a bound write")
+    })?;
+    let scoped_key = format!("dns-bound-apply:{zone_id}:{key}");
+    let fingerprint = serde_json::to_string(&body).map_err(|_| node_jobs::internal_error())?;
+    let mutations: Vec<_> = body
+        .records
+        .iter()
+        .map(|record| DnsRecordMutation {
+            name: &record.name,
+            record_type: record_type_as_str(record.record_type),
+            value: &record.value,
+            ttl: record.ttl,
+            priority: record.priority,
+        })
+        .collect();
+    let reservation = state
+        .control_store
+        .lock()
+        .await
+        .reserve_bound_dns_apply(
+            &scoped_key,
+            &fingerprint,
+            zone_id,
+            tenant,
+            body.expected_serial,
+            &mutations,
+            &Utc::now().to_rfc3339(),
+        )
+        .map_err(map_store_error)?;
+    let current = reservation.current;
+    let job = if current.idempotent_replay && current.job_id.is_some() {
+        load_existing_job(&state, current.job_id).await?
+    } else {
+        let make_payload = |zone: &fusionpanel_control_store::DnsZoneRecord,
+                            records: &[DnsRecordEntry]|
+         -> Result<DnsZoneApplyPayload, ErrorResponse> {
+            Ok(DnsZoneApplyPayload {
+                zone_id: zone.id,
+                domain: zone.domain.clone(),
+                serial: zone.serial,
+                default_ttl: zone.default_ttl,
+                records: records
+                    .iter()
+                    .map(entry_to_protocol_record)
+                    .collect::<Result<Vec<_>, _>>()?,
+            })
+        };
+        let request = Request {
+            version: 1,
+            request_id: current.request_id,
+            operation: Operation::DnsZoneApplyBound(DnsZoneApplyBoundPayload {
+                tenant_id: tenant,
+                node_id: reservation.node_id,
+                previous: make_payload(&reservation.previous.zone, &reservation.previous.records)?,
+                desired: make_payload(&current.zone, &current.records)?,
+            }),
+        };
+        enqueue_dns_job_on_node(&state, &scoped_key, request, Some(reservation.node_id)).await?
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"zone": current.zone, "records": current.records, "job": job})),
+    ))
+}
+
+/// A system administrator explicitly associates an existing ready zone with
+/// one tenant-owned node. Previous writes must be terminal before binding.
+async fn bind_zone_node(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(zone_id): Path<Uuid>,
+    Json(body): Json<BindZoneNodeRequest>,
+) -> Result<Json<serde_json::Value>, ErrorResponse> {
+    if !node_jobs::authorized_admin(&state, &headers) {
+        return Err(ErrorResponse {
+            error: ErrorDetail {
+                code: "forbidden",
+                message: "DNS node binding requires system administration",
+            },
+        });
+    }
+    let context = website_authorization_context(&state, &headers).await?;
+    let tenant = context.tenant_id.to_uuid();
+    let mut store = state.control_store.lock().await;
+    store
+        .get_dns_zone(zone_id)
+        .map_err(map_store_error)?
+        .filter(|z| z.zone.tenant_id == tenant)
+        .ok_or_else(not_found)?;
+    store
+        .bind_dns_zone_node(zone_id, tenant, body.node_id)
+        .map_err(map_store_error)?;
+    Ok(Json(json!({"zone_id": zone_id, "node_id": body.node_id})))
 }
 
 async fn list_zones(
@@ -431,18 +588,32 @@ async fn probe_zone(
         .validate()
         .map_err(|_| bad_request("Invalid DNS probe parameters"))?;
 
-    let scoped_key = format!("dns-probe:{zone_id}:{idempotency_key}");
+    let tenant = context.tenant_id.to_uuid();
+    let mut store = state.control_store.lock().await;
+    let node = store
+        .dns_zone_node_binding(zone_id, tenant)
+        .map_err(map_store_error)?;
+    if let Some(node) = node {
+        if !store
+            .dns_bound_node_is_eligible(zone_id, tenant, node)
+            .map_err(map_store_error)?
+        {
+            return Err(bad_request("Bound DNS node is unavailable"));
+        }
+    }
+    let scoped_key = match node {
+        Some(_) => format!("dns-bound-probe:{zone_id}:{idempotency_key}"),
+        None => format!("dns-probe:{zone_id}:{idempotency_key}"),
+    };
     let fingerprint = format!(
         "dns.probe:{}:{:?}:{:?}",
         record_name, body.record_type, expected_substring
     );
 
-    let reservation = state
-        .control_store
-        .lock()
-        .await
+    let reservation = store
         .reserve_dns_probe(&scoped_key, &fingerprint, zone_id)
         .map_err(map_store_error)?;
+    drop(store);
 
     let job = if reservation.idempotent_replay {
         load_existing_job(&state, reservation.job_id).await?
@@ -452,7 +623,7 @@ async fn probe_zone(
             request_id: reservation.request_id,
             operation: Operation::DnsProbe(probe_payload),
         };
-        enqueue_dns_job(&state, &scoped_key, req).await?
+        enqueue_dns_job_on_node(&state, &scoped_key, req, node).await?
     };
 
     Ok((
@@ -503,16 +674,35 @@ async fn enqueue_dns_job(
     scoped_key: &str,
     req: Request,
 ) -> Result<Job, ErrorResponse> {
+    enqueue_dns_job_on_node(state, scoped_key, req, None).await
+}
+
+async fn enqueue_dns_job_on_node(
+    state: &AppState,
+    scoped_key: &str,
+    req: Request,
+    node: Option<Uuid>,
+) -> Result<Job, ErrorResponse> {
     req.validate()
         .map_err(|_| bad_request("Invalid DNS operation payload"))?;
     let payload_value = serde_json::to_value(&req).map_err(|_| node_jobs::internal_error())?;
     let job_key = format!("dns-job:{scoped_key}");
-    let (job_id, _) = state
-        .jobs_store
-        .lock()
-        .await
-        .create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
-        .map_err(node_jobs::map_job_error)?;
+    let (job_id, _) = {
+        let mut jobs = state.jobs_store.lock().await;
+        match node {
+            Some(node) => jobs.create_targeted_idempotent(
+                "agent_operation",
+                &payload_value,
+                &job_key,
+                &payload_value,
+                &node.to_string(),
+            ),
+            None => {
+                jobs.create_idempotent("agent_operation", &payload_value, &job_key, &payload_value)
+            }
+        }
+        .map_err(node_jobs::map_job_error)?
+    };
     let job_uuid = Uuid::parse_str(&job_id).map_err(|_| node_jobs::internal_error())?;
     state
         .control_store
@@ -587,7 +777,7 @@ pub(super) async fn record_completion(state: &AppState, job: &Job) -> Result<(),
         return Ok(());
     };
     let op = match &request.operation {
-        Operation::DnsZoneApply(_) => DnsOperation::ZoneApply,
+        Operation::DnsZoneApply(_) | Operation::DnsZoneApplyBound(_) => DnsOperation::ZoneApply,
         Operation::DnsZoneDelete(_) => DnsOperation::ZoneDelete,
         Operation::DnsProbe(_) => DnsOperation::Probe,
         _ => return Ok(()),

@@ -29,7 +29,10 @@ fn transient_error_retries_and_exponential_backoff_with_full_jitter() {
     task.fail(err.clone(), 0, now, 0.5);
 
     match task.state {
-        TaskState::Retrying { attempt, next_retry_at } => {
+        TaskState::Retrying {
+            attempt,
+            next_retry_at,
+        } => {
             assert_eq!(attempt, 1);
             let expected_delay = Duration::milliseconds((100.0 * 0.5) as i64);
             assert_eq!(next_retry_at, now + expected_delay);
@@ -44,7 +47,10 @@ fn transient_error_retries_and_exponential_backoff_with_full_jitter() {
     // Next retry
     task.fail(err, 1, now, 1.0);
     match task.state {
-        TaskState::Retrying { attempt, next_retry_at } => {
+        TaskState::Retrying {
+            attempt,
+            next_retry_at,
+        } => {
             assert_eq!(attempt, 2);
             let expected_delay = Duration::milliseconds(200); // 100 * 2^1 * 1.0
             assert_eq!(next_retry_at, now + expected_delay);
@@ -133,7 +139,10 @@ fn calculate_backoff_caps_at_max_backoff() {
     t2.fail(err, 4, now, 1.0);
 
     match t2.state {
-        TaskState::Retrying { attempt, next_retry_at } => {
+        TaskState::Retrying {
+            attempt,
+            next_retry_at,
+        } => {
             assert_eq!(attempt, 5);
             let expected_delay = Duration::milliseconds(500);
             assert_eq!(next_retry_at, now + expected_delay);

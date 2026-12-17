@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
+use administration::incident_manager::{
+    Alert, AlertFingerprint, EventType, IncidentError, IncidentManager, IncidentState, Severity,
+};
 use chrono::{Duration, Utc};
 use uuid::Uuid;
-use administration::incident_manager::{
-    IncidentManager, Alert, AlertFingerprint, Severity, IncidentState, EventType, IncidentError
-};
 
 #[test]
 fn test_state_machine_transitions() {
@@ -62,8 +62,14 @@ fn test_invalid_state_transitions() {
 
     let id = manager.receive_alert(alert, now);
 
-    assert!(matches!(manager.resolve(id, now), Err(IncidentError::InvalidTransition)));
-    assert!(matches!(manager.close(id, now), Err(IncidentError::InvalidTransition)));
+    assert!(matches!(
+        manager.resolve(id, now),
+        Err(IncidentError::InvalidTransition)
+    ));
+    assert!(matches!(
+        manager.close(id, now),
+        Err(IncidentError::InvalidTransition)
+    ));
 }
 
 #[test]
@@ -93,7 +99,7 @@ fn test_deduplication_window() {
 
     let incident = manager.get_incident(id).unwrap();
     assert_eq!(incident.duplicate_count, 1);
-    assert_eq!(incident.timeline.len(), 1); 
+    assert_eq!(incident.timeline.len(), 1);
     assert_eq!(incident.latest_alert_message, "Disk 91% full");
 
     let time3 = start_time + Duration::minutes(10);
@@ -105,9 +111,12 @@ fn test_deduplication_window() {
     assert_eq!(id, id3);
 
     let incident = manager.get_incident(id).unwrap();
-    assert_eq!(incident.duplicate_count, 1); 
-    assert_eq!(incident.timeline.len(), 2); 
-    assert!(matches!(incident.timeline[1].event_type, EventType::AlertRepeated(_)));
+    assert_eq!(incident.duplicate_count, 1);
+    assert_eq!(incident.timeline.len(), 2);
+    assert!(matches!(
+        incident.timeline[1].event_type,
+        EventType::AlertRepeated(_)
+    ));
     assert_eq!(incident.latest_alert_message, "Disk 95% full");
 }
 
@@ -126,7 +135,7 @@ fn test_severity_escalation() {
     };
 
     let id = manager.receive_alert(alert, start_time);
-    
+
     manager.process_escalations(start_time + Duration::minutes(10));
     let incident = manager.get_incident(id).unwrap();
     assert_eq!(incident.current_severity, Severity::Medium);
@@ -141,7 +150,7 @@ fn test_severity_escalation() {
 
     manager.process_escalations(start_time + Duration::minutes(60));
     let incident = manager.get_incident(id).unwrap();
-    assert_eq!(incident.current_severity, Severity::Critical); 
+    assert_eq!(incident.current_severity, Severity::Critical);
 
     let alert2 = Alert {
         fingerprint: AlertFingerprint {
@@ -160,31 +169,45 @@ fn test_mtta_and_mttr() {
     let mut manager = IncidentManager::new(Duration::minutes(5), Duration::minutes(15));
     let start_time = Utc::now();
 
-    let id1 = manager.receive_alert(Alert {
-        fingerprint: AlertFingerprint {
-            source: "s1".into(),
-            resource: "r1".into(),
-            severity: Severity::Low,
+    let id1 = manager.receive_alert(
+        Alert {
+            fingerprint: AlertFingerprint {
+                source: "s1".into(),
+                resource: "r1".into(),
+                severity: Severity::Low,
+            },
+            message: "m1".into(),
         },
-        message: "m1".into(),
-    }, start_time);
+        start_time,
+    );
 
-    let id2 = manager.receive_alert(Alert {
-        fingerprint: AlertFingerprint {
-            source: "s2".into(),
-            resource: "r2".into(),
-            severity: Severity::Medium,
+    let id2 = manager.receive_alert(
+        Alert {
+            fingerprint: AlertFingerprint {
+                source: "s2".into(),
+                resource: "r2".into(),
+                severity: Severity::Medium,
+            },
+            message: "m2".into(),
         },
-        message: "m2".into(),
-    }, start_time + Duration::minutes(5));
+        start_time + Duration::minutes(5),
+    );
 
-    manager.acknowledge(id1, start_time + Duration::minutes(10)).unwrap();
-    manager.acknowledge(id2, start_time + Duration::minutes(25)).unwrap(); 
+    manager
+        .acknowledge(id1, start_time + Duration::minutes(10))
+        .unwrap();
+    manager
+        .acknowledge(id2, start_time + Duration::minutes(25))
+        .unwrap();
 
     assert_eq!(manager.mtta().unwrap().num_minutes(), 15);
 
-    manager.resolve(id1, start_time + Duration::minutes(30)).unwrap(); 
-    manager.resolve(id2, start_time + Duration::minutes(45)).unwrap(); 
+    manager
+        .resolve(id1, start_time + Duration::minutes(30))
+        .unwrap();
+    manager
+        .resolve(id2, start_time + Duration::minutes(45))
+        .unwrap();
 
     assert_eq!(manager.mttr().unwrap().num_minutes(), 35);
 }
@@ -193,20 +216,27 @@ fn test_mtta_and_mttr() {
 fn test_note_addition() {
     let mut manager = IncidentManager::new(Duration::minutes(5), Duration::minutes(15));
     let now = Utc::now();
-    let id = manager.receive_alert(Alert {
-        fingerprint: AlertFingerprint {
-            source: "s".into(),
-            resource: "r".into(),
-            severity: Severity::Low,
+    let id = manager.receive_alert(
+        Alert {
+            fingerprint: AlertFingerprint {
+                source: "s".into(),
+                resource: "r".into(),
+                severity: Severity::Low,
+            },
+            message: "m".into(),
         },
-        message: "m".into(),
-    }, now);
+        now,
+    );
 
-    assert!(manager.add_note(id, "Investigating".into(), now + Duration::minutes(1)).is_ok());
-    
+    assert!(manager
+        .add_note(id, "Investigating".into(), now + Duration::minutes(1))
+        .is_ok());
+
     let incident = manager.get_incident(id).unwrap();
     assert_eq!(incident.timeline.len(), 2);
-    assert!(matches!(&incident.timeline[1].event_type, EventType::NoteAdded(n) if n == "Investigating"));
+    assert!(
+        matches!(&incident.timeline[1].event_type, EventType::NoteAdded(n) if n == "Investigating")
+    );
 }
 
 #[test]
@@ -214,8 +244,20 @@ fn test_non_existent_incident() {
     let mut manager = IncidentManager::new(Duration::minutes(5), Duration::minutes(15));
     let id = Uuid::new_v4();
     let now = Utc::now();
-    assert!(matches!(manager.acknowledge(id, now), Err(IncidentError::NotFound)));
-    assert!(matches!(manager.resolve(id, now), Err(IncidentError::NotFound)));
-    assert!(matches!(manager.close(id, now), Err(IncidentError::NotFound)));
-    assert!(matches!(manager.add_note(id, "Note".into(), now), Err(IncidentError::NotFound)));
+    assert!(matches!(
+        manager.acknowledge(id, now),
+        Err(IncidentError::NotFound)
+    ));
+    assert!(matches!(
+        manager.resolve(id, now),
+        Err(IncidentError::NotFound)
+    ));
+    assert!(matches!(
+        manager.close(id, now),
+        Err(IncidentError::NotFound)
+    ));
+    assert!(matches!(
+        manager.add_note(id, "Note".into(), now),
+        Err(IncidentError::NotFound)
+    ));
 }

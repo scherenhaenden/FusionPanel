@@ -40,16 +40,25 @@ impl Default for SuidScanner {
 
 impl SuidScanner {
     pub fn new() -> Self {
-        let gtfobins: HashSet<String> = vec![
-            "find", "vim", "cp", "bash", "awk", "perl", "python", "nmap",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
+        let gtfobins: HashSet<String> =
+            vec!["find", "vim", "cp", "bash", "awk", "perl", "python", "nmap"]
+                .into_iter()
+                .map(String::from)
+                .collect();
 
         let standard_bins: HashSet<String> = vec![
-            "passwd", "sudo", "pkexec", "su", "chsh", "mount", "umount", "ping",
-            "fusermount", "fusermount3", "chfn", "newgrp",
+            "passwd",
+            "sudo",
+            "pkexec",
+            "su",
+            "chsh",
+            "mount",
+            "umount",
+            "ping",
+            "fusermount",
+            "fusermount3",
+            "chfn",
+            "newgrp",
         ]
         .into_iter()
         .map(String::from)

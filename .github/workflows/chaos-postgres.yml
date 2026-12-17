@@ -1,0 +1,38 @@
+name: Isolated PostgreSQL chaos qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/qualification-v2/chaos-postgres.sh'
+      - 'scripts/qualification-v2/verify-chaos-evidence.py'
+      - '.github/workflows/chaos-postgres.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-postgres-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    # Never run against self-hosted infrastructure.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run isolated PostgreSQL failure and recovery drill
+        run: bash scripts/qualification-v2/chaos-postgres.sh --ci --output "$RUNNER_TEMP/chaos-evidence"
+      - name: Verify evidence against checked-out commit
+        run: python3 scripts/qualification-v2/verify-chaos-evidence.py "$RUNNER_TEMP/chaos-evidence/chaos-postgres.json" --commit "$GITHUB_SHA"
+      - name: Upload scoped evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-chaos-${{ github.sha }}
+          path: ${{ runner.temp }}/chaos-evidence/chaos-postgres.json
+          if-no-files-found: warn
+          retention-days: 14

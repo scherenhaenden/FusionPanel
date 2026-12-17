@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use administration::cron_guard::{CronSchedule, calculate_jitter};
+use administration::cron_guard::{calculate_jitter, CronSchedule};
 use chrono::{TimeZone, Utc};
 
 #[test]

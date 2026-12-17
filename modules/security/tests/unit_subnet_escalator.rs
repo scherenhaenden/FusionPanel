@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
+use security::subnet_escalator::{get_subnet, Cidr, EscalationResult, SubnetEscalator};
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 use std::time::Duration;
-use security::subnet_escalator::{Cidr, EscalationResult, SubnetEscalator, get_subnet};
 
 #[test]
 fn test_ipv4_escalation() {
@@ -66,19 +66,31 @@ fn test_sliding_window_expiration() {
     let ip2 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
     let ip3 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 3));
 
-    assert_eq!(escalator.register_ban(ip1, 100, Duration::from_secs(60)), EscalationResult::NotEscalated);
-    assert_eq!(escalator.register_ban(ip2, 200, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip1, 100, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
+    assert_eq!(
+        escalator.register_ban(ip2, 200, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
 
     // Wait for the window to pass (3600 secs)
     // Event 3 at time 4000. Window is [4000-3600, 4000] = [400, 4000]
     // Both 100 and 200 are expired!
-    assert_eq!(escalator.register_ban(ip3, 4000, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip3, 4000, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
 
     // Now we need 2 more to escalate
     let ip4 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 4));
     let ip5 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5));
 
-    assert_eq!(escalator.register_ban(ip4, 4001, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip4, 4001, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
     let res = escalator.register_ban(ip5, 4002, Duration::from_secs(60));
     assert!(matches!(res, EscalationResult::Escalated { .. }));
 }
@@ -94,19 +106,34 @@ fn test_whitelist() {
     // IP in whitelisted /24
     let ip1 = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10));
     let ip2 = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 11));
-    assert_eq!(escalator.register_ban(ip1, 100, Duration::from_secs(60)), EscalationResult::NotEscalated);
-    assert_eq!(escalator.register_ban(ip2, 200, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip1, 100, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
+    assert_eq!(
+        escalator.register_ban(ip2, 200, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
 
     // IP in whitelisted /8
     let ip3 = IpAddr::V4(Ipv4Addr::new(10, 5, 5, 5));
     let ip4 = IpAddr::V4(Ipv4Addr::new(10, 5, 5, 6));
-    assert_eq!(escalator.register_ban(ip3, 100, Duration::from_secs(60)), EscalationResult::NotEscalated);
-    assert_eq!(escalator.register_ban(ip4, 200, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip3, 100, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
+    assert_eq!(
+        escalator.register_ban(ip4, 200, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
 
     // IP not in whitelist
     let ip5 = IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1));
     let ip6 = IpAddr::V4(Ipv4Addr::new(172, 16, 0, 2));
-    assert_eq!(escalator.register_ban(ip5, 100, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip5, 100, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
     assert!(matches!(
         escalator.register_ban(ip6, 200, Duration::from_secs(60)),
         EscalationResult::Escalated { .. }
@@ -129,7 +156,10 @@ fn test_same_ip_multiple_bans() {
 
     // Ban a second unique IP
     let ip2 = IpAddr::V4(Ipv4Addr::new(192, 168, 2, 2));
-    assert_eq!(escalator.register_ban(ip2, 600, Duration::from_secs(60)), EscalationResult::NotEscalated);
+    assert_eq!(
+        escalator.register_ban(ip2, 600, Duration::from_secs(60)),
+        EscalationResult::NotEscalated
+    );
 
     // Ban a third unique IP (triggers escalation)
     let ip3 = IpAddr::V4(Ipv4Addr::new(192, 168, 2, 3));

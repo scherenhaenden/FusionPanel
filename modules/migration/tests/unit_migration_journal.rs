@@ -140,9 +140,12 @@ fn test_rollback_plan_inverted_sequence() {
 
     let plan = journal.generate_rollback_plan();
 
-    assert_eq!(plan, vec![
-        RollbackAction::RevertRsyncWebroot,
-        RollbackAction::RevertDumpDatabase,
-        RollbackAction::RevertDiscover,
-    ]);
+    assert_eq!(
+        plan,
+        vec![
+            RollbackAction::RevertRsyncWebroot,
+            RollbackAction::RevertDumpDatabase,
+            RollbackAction::RevertDiscover,
+        ]
+    );
 }

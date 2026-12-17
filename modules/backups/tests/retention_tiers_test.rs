@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use chrono::{TimeZone, Utc};
 use backups::retention_tiers::{GfsRetentionPlanner, GfsRetentionPolicy};
+use chrono::{TimeZone, Utc};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
@@ -25,10 +25,7 @@ fn test_always_keep_newest_snapshot() {
     let dt1 = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     let dt2 = Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0).unwrap();
 
-    let snapshots = vec![
-        (Snapshot { id: 1 }, dt1),
-        (Snapshot { id: 2 }, dt2),
-    ];
+    let snapshots = vec![(Snapshot { id: 1 }, dt1), (Snapshot { id: 2 }, dt2)];
 
     let result = GfsRetentionPlanner::plan_retention(&snapshots, &policy);
 
@@ -45,14 +42,31 @@ fn test_retention_over_multi_month() {
 
     let snapshots = vec![
         // December 2026
-        (Snapshot { id: 1 }, Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap()),
-        (Snapshot { id: 2 }, Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0).unwrap()),
-        (Snapshot { id: 3 }, Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap()), // pruned daily
-
+        (
+            Snapshot { id: 1 },
+            Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap(),
+        ),
+        (
+            Snapshot { id: 2 },
+            Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0).unwrap(),
+        ),
+        (
+            Snapshot { id: 3 },
+            Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap(),
+        ), // pruned daily
         // November 2026
-        (Snapshot { id: 4 }, Utc.with_ymd_and_hms(2026, 11, 30, 12, 0, 0).unwrap()),
-        (Snapshot { id: 5 }, Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap()), // pruned monthly/weekly
-        (Snapshot { id: 6 }, Utc.with_ymd_and_hms(2026, 11, 15, 12, 0, 0).unwrap()),
+        (
+            Snapshot { id: 4 },
+            Utc.with_ymd_and_hms(2026, 11, 30, 12, 0, 0).unwrap(),
+        ),
+        (
+            Snapshot { id: 5 },
+            Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap(),
+        ), // pruned monthly/weekly
+        (
+            Snapshot { id: 6 },
+            Utc.with_ymd_and_hms(2026, 11, 15, 12, 0, 0).unwrap(),
+        ),
     ];
 
     let result = GfsRetentionPlanner::plan_retention(&snapshots, &policy);

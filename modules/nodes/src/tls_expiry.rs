@@ -41,9 +41,7 @@ impl TlsExpiryInfo {
     }
 
     pub fn evaluate_status(&self, now: DateTime<Utc>, warning_days: i64) -> ExpirationStatus {
-        if now >= self.not_after {
-            ExpirationStatus::Expired
-        } else if now < self.not_before {
+        if now >= self.not_after || now < self.not_before {
             ExpirationStatus::Expired
         } else {
             let duration = self.not_after.signed_duration_since(now);

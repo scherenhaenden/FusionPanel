@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-use std::path::{Component, Path};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read};
-use sha2::{Sha256, Digest};
+use std::path::{Component, Path};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -58,7 +58,7 @@ impl ArtifactVerifier {
         }
         let hash = hasher.finalize();
         let actual_hex = hex::encode(hash);
-        
+
         if actual_hex.eq_ignore_ascii_case(expected_hex) {
             Ok(())
         } else {
@@ -82,7 +82,9 @@ impl ArtifactVerifier {
         for component in path.components() {
             match component {
                 Component::ParentDir => return Err(ArtifactError::InvalidPath),
-                Component::RootDir | Component::Prefix(_) => return Err(ArtifactError::InvalidPath),
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(ArtifactError::InvalidPath)
+                }
                 _ => {}
             }
         }
@@ -101,13 +103,13 @@ impl ArtifactVerifier {
         }
 
         let mut depth = 0isize;
-        
+
         if let Some(parent) = link_path.parent() {
             for comp in parent.components() {
                 match comp {
                     Component::Normal(_) => depth += 1,
                     Component::ParentDir => depth -= 1,
-                    Component::CurDir => {},
+                    Component::CurDir => {}
                     _ => return Err(ArtifactError::InvalidPath),
                 }
             }
@@ -117,10 +119,10 @@ impl ArtifactVerifier {
             match comp {
                 Component::Normal(_) => depth += 1,
                 Component::ParentDir => depth -= 1,
-                Component::CurDir => {},
+                Component::CurDir => {}
                 _ => return Err(ArtifactError::HostileSymlink),
             }
-            
+
             if depth < 0 {
                 return Err(ArtifactError::HostileSymlink);
             }
@@ -138,7 +140,7 @@ impl ArtifactVerifier {
         if uncompressed_size > self.max_uncompressed_bytes {
             return Err(ArtifactError::LimitsExceeded);
         }
-        
+
         if file_count > self.max_file_count {
             return Err(ArtifactError::LimitsExceeded);
         }

@@ -42,7 +42,7 @@ impl HestiaCpImporter {
         let mut ssl_enabled = false;
         let mut php_version = None;
         let mut web_backend = String::new();
-        let mut _docroot = String::new(); 
+        let mut _docroot = String::new();
 
         let mut current_key = String::new();
         let mut current_value = String::new();
@@ -57,12 +57,15 @@ impl HestiaCpImporter {
                 }
             } else if c == '\'' && in_quotes {
                 in_quotes = false;
-                
+
                 match current_key.as_str() {
                     "DOMAIN" => domain = current_value.clone(),
                     "ALIAS" => {
                         if !current_value.is_empty() {
-                            aliases = current_value.split(',').map(|s| s.trim().to_string()).collect();
+                            aliases = current_value
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .collect();
                         }
                     }
                     "SSL" => ssl_enabled = current_value == "yes",
@@ -71,7 +74,7 @@ impl HestiaCpImporter {
                     "DOCROOT" => _docroot = current_value.clone(),
                     _ => {}
                 }
-                
+
                 current_key.clear();
                 current_value.clear();
 
@@ -104,7 +107,11 @@ impl HestiaCpImporter {
     }
 
     fn is_valid_domain(domain: &str) -> bool {
-        if domain.contains("..") || domain.contains('/') || domain.contains('\\') || domain.contains('\0') {
+        if domain.contains("..")
+            || domain.contains('/')
+            || domain.contains('\\')
+            || domain.contains('\0')
+        {
             return false;
         }
         for c in domain.chars() {

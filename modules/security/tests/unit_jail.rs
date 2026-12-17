@@ -17,39 +17,27 @@ fn test_record_failure_triggers_ban() {
     let ip = "192.168.1.100";
 
     // 1st failure - not banned
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        false
-    );
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), false);
+    assert!(!manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     // 2nd failure - not banned
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        false
-    );
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), false);
+    assert!(!manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     // 3rd failure - triggers ban
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        true
-    );
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), true);
+    assert!(manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
+    assert!(manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     // Subsequent failure - already banned
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        true
-    );
+    assert!(manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
 }
 
 #[test]
@@ -66,43 +54,31 @@ fn test_findtime_expiration() {
     let ip = "192.168.1.101";
 
     // 1st failure
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        false
-    );
+    assert!(!manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
 
     // Move time forward past findtime
     let later = now + Duration::from_secs(61);
 
     // 2nd failure at `later` - should act like 1st failure since previous expired
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), later)
-            .unwrap(),
-        false
-    );
+    assert!(!manager
+        .record_failure("sshd", ip.parse().unwrap(), later)
+        .unwrap());
 
     // 3rd failure at `later`
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), later)
-            .unwrap(),
-        false
-    );
+    assert!(!manager
+        .record_failure("sshd", ip.parse().unwrap(), later)
+        .unwrap());
 
     // Not banned because the first failure expired
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), later), false);
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), later));
 
     // 4th failure (3rd within new window)
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), later)
-            .unwrap(),
-        true
-    );
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), later), true);
+    assert!(manager
+        .record_failure("sshd", ip.parse().unwrap(), later)
+        .unwrap());
+    assert!(manager.is_banned("sshd", ip.parse().unwrap(), later));
 }
 
 #[test]
@@ -119,24 +95,18 @@ fn test_bantime_expiration() {
     let ip = "192.168.1.102";
 
     // 1st failure - banned immediately due to maxretry=1
-    assert_eq!(
-        manager
-            .record_failure("sshd", ip.parse().unwrap(), now)
-            .unwrap(),
-        true
-    );
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), true);
+    assert!(manager
+        .record_failure("sshd", ip.parse().unwrap(), now)
+        .unwrap());
+    assert!(manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     // Check after partial bantime
     let later = now + Duration::from_secs(1800);
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), later), true);
+    assert!(manager.is_banned("sshd", ip.parse().unwrap(), later));
 
     // Check after full bantime - should be unbanned
     let expired = now + Duration::from_secs(3601);
-    assert_eq!(
-        manager.is_banned("sshd", ip.parse().unwrap(), expired),
-        false
-    );
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), expired));
 }
 
 #[test]
@@ -146,13 +116,13 @@ fn test_manual_ban_unban() {
     let now = SystemTime::now();
     let ip = "192.168.1.103";
 
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), false);
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     manager.ban("sshd", ip.parse().unwrap(), now);
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), true);
+    assert!(manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     assert!(manager.unban("sshd", ip.parse().unwrap()).is_ok());
-    assert_eq!(manager.is_banned("sshd", ip.parse().unwrap(), now), false);
+    assert!(!manager.is_banned("sshd", ip.parse().unwrap(), now));
 
     // Unban already unbanned
     assert!(matches!(
@@ -239,34 +209,19 @@ fn test_subnet_aggregation() {
     manager.ban("sshd", "192.168.1.30".parse().unwrap(), now);
 
     // Any other IP in this /24 should now be banned
-    assert_eq!(
-        manager.is_banned("sshd", "192.168.1.40".parse().unwrap(), now),
-        true
-    );
+    assert!(manager.is_banned("sshd", "192.168.1.40".parse().unwrap(), now));
     // An IP in a different subnet should not be banned
-    assert_eq!(
-        manager.is_banned("sshd", "192.168.2.10".parse().unwrap(), now),
-        false
-    );
+    assert!(!manager.is_banned("sshd", "192.168.2.10".parse().unwrap(), now));
     // An IP in a different jail should not be banned
-    assert_eq!(
-        manager.is_banned("nginx", "192.168.1.40".parse().unwrap(), now),
-        false
-    );
+    assert!(!manager.is_banned("nginx", "192.168.1.40".parse().unwrap(), now));
 
     // IPv6 subnet test
     manager.ban("sshd", "2001:db8:1234::1".parse().unwrap(), now);
     manager.ban("sshd", "2001:db8:1234::2".parse().unwrap(), now);
     manager.ban("sshd", "2001:db8:1234::3".parse().unwrap(), now);
 
-    assert_eq!(
-        manager.is_banned("sshd", "2001:db8:1234::4".parse().unwrap(), now),
-        true
-    );
-    assert_eq!(
-        manager.is_banned("sshd", "2001:db8:5678::1".parse().unwrap(), now),
-        false
-    );
+    assert!(manager.is_banned("sshd", "2001:db8:1234::4".parse().unwrap(), now));
+    assert!(!manager.is_banned("sshd", "2001:db8:5678::1".parse().unwrap(), now));
 }
 
 #[test]
@@ -284,6 +239,6 @@ fn test_duplicate_ips_and_jails() {
     assert!(active_bans.contains(&"nginx:10.0.0.1".to_string()));
 
     manager.unban("sshd", ip).unwrap();
-    assert_eq!(manager.is_banned("sshd", ip, now), false);
-    assert_eq!(manager.is_banned("nginx", ip, now), true); // nginx ban should still be active
+    assert!(!manager.is_banned("sshd", ip, now));
+    assert!(manager.is_banned("nginx", ip, now)); // nginx ban should still be active
 }

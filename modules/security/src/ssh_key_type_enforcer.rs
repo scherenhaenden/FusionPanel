@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -70,7 +69,12 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, SshAuditorError> {
             '0'..='9' => c as u32 - '0' as u32 + 52,
             '+' => 62,
             '/' => 63,
-            _ => return Err(SshAuditorError::Base64DecodeError(format!("Invalid character: {}", c))),
+            _ => {
+                return Err(SshAuditorError::Base64DecodeError(format!(
+                    "Invalid character: {}",
+                    c
+                )))
+            }
         };
 
         buffer = (buffer << 6) | val;
@@ -87,7 +91,9 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, SshAuditorError> {
 
 fn read_u32(data: &[u8], offset: &mut usize) -> Result<u32, SshAuditorError> {
     if *offset + 4 > data.len() {
-        return Err(SshAuditorError::InvalidKeyFormat("Unexpected end of data".to_string()));
+        return Err(SshAuditorError::InvalidKeyFormat(
+            "Unexpected end of data".to_string(),
+        ));
     }
     let val = u32::from_be_bytes(data[*offset..*offset + 4].try_into().unwrap());
     *offset += 4;
@@ -97,7 +103,9 @@ fn read_u32(data: &[u8], offset: &mut usize) -> Result<u32, SshAuditorError> {
 fn read_string<'a>(data: &'a [u8], offset: &mut usize) -> Result<&'a [u8], SshAuditorError> {
     let len = read_u32(data, offset)? as usize;
     if *offset + len > data.len() {
-        return Err(SshAuditorError::InvalidKeyFormat("Unexpected end of data".to_string()));
+        return Err(SshAuditorError::InvalidKeyFormat(
+            "Unexpected end of data".to_string(),
+        ));
     }
     let slice = &data[*offset..*offset + len];
     *offset += len;
@@ -108,7 +116,9 @@ fn get_rsa_key_size(data: &[u8]) -> Result<usize, SshAuditorError> {
     let mut offset = 0;
     let key_type = read_string(data, &mut offset)?;
     if key_type != b"ssh-rsa" {
-        return Err(SshAuditorError::InvalidKeyFormat("Not an RSA key".to_string()));
+        return Err(SshAuditorError::InvalidKeyFormat(
+            "Not an RSA key".to_string(),
+        ));
     }
     let _e = read_string(data, &mut offset)?;
     let n = read_string(data, &mut offset)?;
@@ -138,7 +148,10 @@ impl SshKeySecurityAuditor {
         }
     }
 
-    pub fn audit_authorized_keys(&self, content: &str) -> Result<Vec<SshKeyAuditResult>, SshAuditorError> {
+    pub fn audit_authorized_keys(
+        &self,
+        content: &str,
+    ) -> Result<Vec<SshKeyAuditResult>, SshAuditorError> {
         let mut results = Vec::new();
         for line in content.lines() {
             let line = line.trim();
@@ -161,7 +174,9 @@ impl SshKeySecurityAuditor {
 
             if let Some(idx) = key_type_idx {
                 if idx + 1 >= parts.len() {
-                    return Err(SshAuditorError::InvalidAuthorizedKeysEntry(line.to_string()));
+                    return Err(SshAuditorError::InvalidAuthorizedKeysEntry(
+                        line.to_string(),
+                    ));
                 }
                 let key_type = parts[idx];
                 let base64_data = parts[idx + 1];
@@ -174,20 +189,33 @@ impl SshKeySecurityAuditor {
                 let decoded = decode_base64(base64_data)?;
 
                 let classification = match key_type {
-                    "ssh-dss" => KeyClassification::Rejected("ssh-dss (DSA) keys are deprecated and insecure".to_string()),
+                    "ssh-dss" => KeyClassification::Rejected(
+                        "ssh-dss (DSA) keys are deprecated and insecure".to_string(),
+                    ),
                     "ssh-rsa" => {
                         let size = get_rsa_key_size(&decoded)?;
                         if size < self.min_rsa_size_allowed {
-                            KeyClassification::Rejected(format!("RSA key size {} is below allowed minimum {}", size, self.min_rsa_size_allowed))
+                            KeyClassification::Rejected(format!(
+                                "RSA key size {} is below allowed minimum {}",
+                                size, self.min_rsa_size_allowed
+                            ))
                         } else if size < self.min_rsa_size_warning {
-                            KeyClassification::Warning(format!("RSA key size {} is below recommended minimum {}", size, self.min_rsa_size_warning))
+                            KeyClassification::Warning(format!(
+                                "RSA key size {} is below recommended minimum {}",
+                                size, self.min_rsa_size_warning
+                            ))
                         } else {
                             KeyClassification::Allowed
                         }
-                    },
+                    }
                     "ssh-ed25519" => KeyClassification::Allowed,
-                    "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => KeyClassification::Allowed,
-                    _ => KeyClassification::Warning(format!("Unknown or unverified key type: {}", key_type)),
+                    "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => {
+                        KeyClassification::Allowed
+                    }
+                    _ => KeyClassification::Warning(format!(
+                        "Unknown or unverified key type: {}",
+                        key_type
+                    )),
                 };
 
                 results.push(SshKeyAuditResult {
@@ -196,7 +224,9 @@ impl SshKeySecurityAuditor {
                     comment,
                 });
             } else {
-                return Err(SshAuditorError::InvalidAuthorizedKeysEntry(line.to_string()));
+                return Err(SshAuditorError::InvalidAuthorizedKeysEntry(
+                    line.to_string(),
+                ));
             }
         }
         Ok(results)
@@ -208,7 +238,15 @@ impl SshKeySecurityAuditor {
         let mut weak_kex = Vec::new();
         let mut recommendations = Vec::new();
 
-        let weak_ciphers_list = ["3des-cbc", "arcfour", "arcfour128", "arcfour256", "blowfish-cbc", "cast128-cbc", "des-cbc"];
+        let weak_ciphers_list = [
+            "3des-cbc",
+            "arcfour",
+            "arcfour128",
+            "arcfour256",
+            "blowfish-cbc",
+            "cast128-cbc",
+            "des-cbc",
+        ];
         let weak_macs_list = ["hmac-md5", "hmac-md5-96", "hmac-sha1", "hmac-sha1-96"];
         let weak_kex_list = ["diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1"];
 
@@ -261,7 +299,10 @@ impl SshKeySecurityAuditor {
             recommendations.push(format!("Remove weak MACs: {}", weak_macs.join(", ")));
         }
         if !weak_kex.is_empty() {
-            recommendations.push(format!("Remove weak KEX algorithms: {}", weak_kex.join(", ")));
+            recommendations.push(format!(
+                "Remove weak KEX algorithms: {}",
+                weak_kex.join(", ")
+            ));
         }
 
         SshdConfigAuditResult {
