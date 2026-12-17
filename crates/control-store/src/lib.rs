@@ -32,6 +32,7 @@ mod edge_functions;
 mod federation;
 mod finops;
 mod ga_ext;
+mod ga_v3;
 mod geo_dns;
 mod gitops;
 mod gpu_inference;
@@ -155,6 +156,10 @@ pub use ga_ext::{
     GaReadinessAuditRecord, GaSecuritySweepRecord, GaSignoffRecord, GaSignoffSpec,
     GaSoakBenchmarkRecord, GaStatusSummary, RunDrDrillSpec, RunSoakBenchmarkSpec,
     SecuritySweepCheck, CATALOG_TOTAL_FEATURES, GA_RELEASE_VERSION,
+};
+pub use ga_v3::{
+    GaV3ContinentDrDrill, GaV3ReleaseSignoff, GaV3ScaleBenchmark, GaV3StatusSummary,
+    GA_V3_TARGET_VERSION,
 };
 pub use geo_dns::{
     GeoDnsFailoverMode, GeoDnsPolicy, GeoDnsTarget, GeoResolveCandidate, GeoResolveDecision,
@@ -1976,6 +1981,43 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 41)?;
         }
 
+        if user_version < 42 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS ga_v3_benchmarks (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    nodes_simulated INTEGER NOT NULL,
+                    sites_simulated INTEGER NOT NULL,
+                    p99_latency_ms INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ga_v3_dr_drills (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    continents_json TEXT NOT NULL,
+                    rto_seconds INTEGER NOT NULL,
+                    rpo_seconds INTEGER NOT NULL,
+                    data_loss_detected INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ga_v3_signoffs (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    signed_by TEXT NOT NULL,
+                    pentest_remediated INTEGER NOT NULL,
+                    benchmark_id TEXT NOT NULL,
+                    dr_drill_id TEXT NOT NULL,
+                    signed_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 42)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3087,7 +3129,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 41);
+            assert_eq!(user_version, 42);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3147,7 +3189,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 41);
+        assert_eq!(user_version, 42);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",
