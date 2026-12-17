@@ -60,6 +60,7 @@ mod siem_forensics;
 mod sovereign_edge;
 mod telemetry;
 mod tls;
+mod vector_store;
 mod websites;
 mod wordpress;
 mod wp_fleet_ext;
@@ -259,6 +260,7 @@ pub use siem_forensics::{
 pub use sovereign_edge::{
     EdgeMeshPopState, EdgePartitionResync, NewSovereignEdgePopSpec, SovereignEdgePop,
 };
+pub use vector_store::{NewVectorCollectionSpec, RagIngestJob, VectorCollection, VectorEngine};
 pub use zero_trust::{
     BastionSession, HardwareAuthPolicy, NewBastionSessionSpec, NewSpiffeIdentitySpec,
     SpiffeWorkloadIdentity,
@@ -2220,6 +2222,39 @@ impl ControlStore {
             tx.pragma_update(None, "user_version", 48)?;
         }
 
+        if user_version < 49 {
+            tx.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS vector_collections (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL,
+                    distance_metric TEXT NOT NULL,
+                    replicas INTEGER NOT NULL,
+                    hnsw_ef_construct INTEGER NOT NULL,
+                    vector_count INTEGER NOT NULL,
+                    p99_query_latency_ms INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS rag_ingest_jobs (
+                    id TEXT PRIMARY KEY,
+                    collection_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    source_uri TEXT NOT NULL,
+                    chunks_ingested INTEGER NOT NULL,
+                    p99_latency_ms INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    ingested_at TEXT NOT NULL
+                );
+                "#,
+            )?;
+            tx.pragma_update(None, "user_version", 49)?;
+        }
+
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS dns_bound_write_snapshots (
@@ -3331,7 +3366,7 @@ mod tests {
             let user_version: u32 = conn
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 48);
+            assert_eq!(user_version, 49);
             let website_tables: u32 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('websites', 'website_operations')",
@@ -3391,7 +3426,7 @@ mod tests {
         let user_version: u32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 48);
+        assert_eq!(user_version, 49);
         let has_tenant_id: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('websites') WHERE name = 'tenant_id')",

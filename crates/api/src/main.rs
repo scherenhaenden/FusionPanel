@@ -68,6 +68,7 @@ mod resource_api;
 mod siem_forensics;
 mod sovereign_edge;
 mod telemetry;
+mod vector_store;
 mod webhook_runtime;
 mod websites;
 mod websites_backend;
@@ -406,6 +407,7 @@ fn app(state: AppState) -> Router {
         .merge(pq_crypto::routes())
         .merge(confidential_tee::routes())
         .merge(ebpf_guard::routes())
+        .merge(vector_store::routes())
         .fallback(fallback_handler)
         .with_state(state)
         .merge(auth_router)
