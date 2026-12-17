@@ -41,6 +41,7 @@ mod ha_db_clusters;
 mod ha_mig_ext;
 mod host_security_api;
 mod host_services_api;
+mod iac_parity;
 mod identity_backend;
 mod jobs_backend;
 mod kubernetes;
@@ -385,6 +386,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(iac_parity::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
