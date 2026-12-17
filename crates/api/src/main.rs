@@ -47,6 +47,7 @@ mod kubernetes;
 mod limits_ext;
 mod livepatch;
 mod mail;
+mod mesh_50k;
 mod mesh_tls;
 mod metrics;
 mod migrations;
@@ -385,6 +386,7 @@ fn app(state: AppState) -> Router {
         .merge(edge_functions::routes())
         .merge(oci_registry::routes())
         .merge(gitops::routes())
+        .merge(mesh_50k::routes())
         .merge(gpu_inference::routes())
         .merge(finops::routes())
         .merge(aiops::routes())
