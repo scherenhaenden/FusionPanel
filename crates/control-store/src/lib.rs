@@ -1635,19 +1635,6 @@ impl ControlStore {
                     prompt_tokens_total INTEGER NOT NULL DEFAULT 0,
                     completion_tokens_total INTEGER NOT NULL DEFAULT 0,
                     total_tokens INTEGER NOT NULL DEFAULT 0,
-        if user_version < 40 {
-            tx.execute_batch(
-                r#"
-                CREATE TABLE IF NOT EXISTS siem_connectors (
-                    id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    platform TEXT NOT NULL,
-                    endpoint_url TEXT NOT NULL,
-                    ocsf_version TEXT NOT NULL,
-                    token_sha256 TEXT NOT NULL,
-                    token_redacted TEXT NOT NULL,
-                    enabled INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE (tenant_id, name)
