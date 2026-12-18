@@ -12,10 +12,10 @@ export interface AccentPreset {
 }
 
 export const ACCENT_STORAGE_KEY = 'fusionpanel_accent_color';
-export const DEFAULT_ACCENT_COLOR = '#2563eb';
+export const DEFAULT_ACCENT_COLOR = '#1d4ed8';
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
-  { id: 'blue', label: 'Blue', hex: '#2563eb' },
+  { id: 'blue', label: 'Blue', hex: '#1d4ed8' },
   { id: 'emerald', label: 'Emerald', hex: '#059669' },
   { id: 'violet', label: 'Violet', hex: '#7c3aed' },
   { id: 'amber', label: 'Amber', hex: '#d97706' },

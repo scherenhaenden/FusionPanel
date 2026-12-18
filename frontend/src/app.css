@@ -3,9 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --brand-primary: #2563eb;
+  --brand-primary: #1d4ed8;
   --brand-primary-fg: #ffffff;
-  --brand-primary-ring: rgba(37, 99, 235, 0.45);
+  --brand-primary-ring: rgba(29, 78, 216, 0.45);
   --fp-bg-canvas: #f8fafc;
   --fp-bg-surface: #ffffff;
   --fp-bg-elevated: #f1f5f9;
