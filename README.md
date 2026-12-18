@@ -1,27 +1,54 @@
-# FusionPanel
+<div align="center">
+  <img src="docs/assets/fusionpanel-mark.svg" width="104" height="104" alt="FusionPanel mark">
+  <h1>FusionPanel</h1>
+  <p><strong>A self-hosted control panel for Linux infrastructure.</strong></p>
+  <p>Manage hosting, data, deployments and operations through one web UI, API and CLI.</p>
+  <p>
+    <a href="https://github.com/scherenhaenden/FusionPanel/actions/workflows/ci.yml"><img src="https://github.com/scherenhaenden/FusionPanel/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI Qualification on master"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0 license"></a>
+    <a href="Cargo.toml"><img src="https://img.shields.io/badge/backend-Rust-dea584?style=flat-square&logo=rust&logoColor=black" alt="Rust backend"></a>
+    <a href="frontend/package.json"><img src="https://img.shields.io/badge/frontend-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript frontend"></a>
+    <a href="packaging/README.md"><img src="https://img.shields.io/badge/platform-Linux-334155?style=flat-square&logo=linux&logoColor=white" alt="Linux platform"></a>
+  </p>
+  <p>
+    <a href="#quickstart">Quickstart</a> ·
+    <a href="#capabilities">Capabilities</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#documentation">Documentation</a> ·
+    <a href="#development">Development</a>
+  </p>
+</div>
 
-FusionPanel is an AGPL-3.0-licensed, self-hosted control panel for Linux servers. It manages websites, containers, databases, DNS, mail, CI/CD, backups, observability, and multi-node workloads through a unified SvelteKit/TypeScript web UI, Rust HTTP API (`fusionpanel-api`), CLI (`fusionpanel-cli`), typed SDKs, and Terraform provider.
+---
 
-## Project status
+## Capabilities
 
-**Enterprise GA `1.0.0` (Sprints 1–40 complete on `master`):**
+FusionPanel brings server administration into a unified control plane. The catalog defines the full scope and the evidence ledger tracks qualification by capability and mode.
 
-| Area | Available on `master` | Verification |
-| --- | --- | --- |
-| Control plane & Auth | Unified `fusionpanel-api` with SQLite `ControlStore`, RBAC, TOTP/Passkeys/WebAuthn, OIDC SSO, scoped `fp_tok_` API tokens, hash-chained audit logs, and HA peers/failover | `cargo test --locked --offline --workspace` (**239 passed, 0 failed**) |
-| Web UI | SvelteKit (`@sveltejs/adapter-static`) + Svelte 5 + TypeScript + Vite SPA covering Websites, Containers, Databases, DNS, Mail, Files, Cron, Backups, Deployments/CI-CD, WordPress, Migrations, Security, Observability, Status Page, Nodes, Jobs, and Administration | `npm test` (**9 files / 105 tests**, Vitest) + `npm run check` (`svelte-check`) + `npm run build` |
-| Hosting, Data & Ops | Nginx/TLS/Edge optimization, OS quotas & AppArmor isolation, App Catalog & Node.js/Python/PHP-FPM, PG/MariaDB + read-only SQL explorer, Restic multi-destination backups, DNSSEC/Rspamd, Compose/GPU/sleep-wake, multi-panel/CloudPanel migrations | Verified via API E2E & store integration tests; host-level agent parity & PG HA planned in Sprints 41–50 |
-| Contracts & IaC | OpenAPI 3.1 (`/v1/openapi.json`), typed SDKs (`sdks/typescript`, `sdks/python`, `sdks/rust`), Terraform provider (`sdks/terraform-provider-fusionpanel`), and GA `1.0.0` soak/DR/security/162-feature closure | Covered by `contracts_ext` & `ga_ext` E2E gates |
+| Area | Includes |
+| --- | --- |
+| Hosting | Websites, Nginx, TLS, runtimes and WordPress |
+| Data | PostgreSQL, MariaDB, database administration and backups |
+| Infrastructure | Containers, nodes, jobs and resource management |
+| Networking | DNS, mail and edge configuration |
+| Delivery | Git-based deployments, build logs and rollback workflows |
+| Security | Identity, scoped access, audit trails and security controls |
+| Operations | Observability, alerts, recovery and migration workflows |
+| Integrations | HTTP API, CLI, typed SDKs and Terraform provider |
 
-## Try the API and CLI locally
+Availability depends on the selected mode, host prerequisites and qualification evidence. Consult the [capability ledger](docs/execution/CAPABILITY_LEDGER.md) and [readiness report](docs/execution/READINESS.md) before relying on a workflow in production.
 
-Use a Rust toolchain with Cargo, a POSIX-compatible shell, and OpenSSL to generate a disposable token. Run these commands from the repository root.
+## Quickstart
+
+### Run the API and CLI locally
+
+You need Rust with Cargo, a POSIX-compatible shell and OpenSSL. From the repository root, build the local binaries.
 
 ```sh
 cargo build --locked -p fusionpanel-api -p fusionpanel-cli
 ```
 
-Start the API on loopback in the background.
+Start the API on loopback with a disposable token. Keep this terminal open for the following commands.
 
 ```sh
 export FUSIONPANEL_ADMIN_TOKEN="$(openssl rand -hex 32)"
@@ -30,51 +57,84 @@ export FUSIONPANEL_LISTEN=127.0.0.1:8080
 fusionpanel_api_pid=$!
 ```
 
-Once the API prints `Listening on 127.0.0.1:8080`, use the same terminal to check health and list capabilities. The CLI defaults to `http://127.0.0.1:8080`. Use `--server` before the subcommand if you changed the address.
+Once the API is listening, check its health and list its advertised capabilities.
 
 ```sh
 ./target/debug/fusionpanel-cli health
 FUSIONPANEL_TOKEN="$FUSIONPANEL_ADMIN_TOKEN" ./target/debug/fusionpanel-cli --json capabilities
 ```
 
-The health command reports the service status and version. The capabilities command requires the token and lists the operations advertised by the running API. When finished, stop the API and clear the local configuration.
+The CLI defaults to `http://127.0.0.1:8080`. Use `--server` before the subcommand for a different address. The token grants administrative access, so keep it private.
+
+When finished, stop the local process and clear the variables.
 
 ```sh
 kill "$fusionpanel_api_pid"
 unset fusionpanel_api_pid FUSIONPANEL_ADMIN_TOKEN FUSIONPANEL_LISTEN
 ```
 
-## Development and testing
+### Install a package
 
-Run the core Rust workspace tests from the repository root.
+See the [packaging guide](packaging/README.md) for Debian-compatible x86_64 packages, prerequisites and version-specific installation. Review the [operator handbook](docs/operations/OPERATOR_HANDBOOK.md) and [recovery handbook](docs/operations/OPERATOR_RECOVERY_HANDBOOK.md) before deploying to a server.
+
+## Architecture
+
+The control plane exposes the API and coordinates work. Node agents apply host changes through typed requests. The web UI, CLI and SDKs provide client access.
+
+```mermaid
+flowchart LR
+    UI[Web UI] --> API[Control plane API]
+    CLI[CLI / SDKs] --> API
+    API --> Store[(Control state / jobs)]
+    API --> Agent[Node agent]
+    Agent --> Host[Linux services and resources]
+```
+
+The diagram shows the main responsibilities at a high level. See the [architecture overview](ARCHITECTURE.md), [module contracts](docs/engineering/MODULE_CONTRACTS.md) and [migration design](ARCHITECTURE_AND_MIGRATION.md) for boundaries and limitations.
+
+## Documentation
+
+| Audience | Start here |
+| --- | --- |
+| Operators | [Operator handbook](docs/operations/OPERATOR_HANDBOOK.md) · [Recovery handbook](docs/operations/OPERATOR_RECOVERY_HANDBOOK.md) · [Packaging](packaging/README.md) |
+| Product and business | [Project charter](PROJECT_CHARTER.md) · [Roadmap](ROADMAP.md) · [Capability catalog](CAPABILITY_CATALOG.md) |
+| Architects | [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS_AND_OPEN_QUESTIONS.md) · [Workflow variants](docs/engineering/VARIANT_DESIGN.md) |
+| Developers | [Contributing](CONTRIBUTING.md) · [Module contracts](docs/engineering/MODULE_CONTRACTS.md) · [Versioning](docs/engineering/VERSIONING.md) |
+| Quality and security | [Test strategy](docs/testing/TEST_STRATEGY.md) · [Test plan](TEST_PLAN.md) · [Security qualification](docs/qualification/security/README.md) |
+| Project status | [Readiness](docs/execution/READINESS.md) · [Evidence ledger](docs/execution/CAPABILITY_LEDGER.md) · [Documentation status](docs/execution/DOCUMENTATION_STATUS_2026-12-18.md) |
+
+The documentation status inventory tracks gaps in the end-user guide, accessibility, security and other areas. The operator guides are intended for administration and recovery.
+
+## Development
+
+### Backend
 
 ```sh
 cargo test --locked --workspace
 ```
 
-For frontend development, use Node.js 20.19+ in the 20.x series or Node.js 22.12+ and npm.
+The root workspace covers the foundation crates. Some modules and integration suites have independent manifests and additional prerequisites.
+
+### Frontend
+
+Use Node.js 20.19+ in the 20.x series or Node.js 22.12+ and npm.
 
 ```sh
 cd frontend
 npm ci
 npm run check
-npm test
+CI=true npm test
 npm run build
 ```
 
-The root Rust workspace covers the foundation crates. Service modules and integration suites can have their own manifests and prerequisites. End-to-end suites use real binaries and services in disposable environments. A missing prerequisite is a blocked qualification run. See the [real-system test strategy](docs/testing/TEST_STRATEGY.md), [test plan](TEST_PLAN.md), and [performance qualification notes](docs/qualification/performance/README.md).
+### Qualification
 
-## Architecture and documentation
+Real-system tests require disposable services or VMs. Follow the [test strategy](docs/testing/TEST_STRATEGY.md) for prerequisites, evidence and blocked runs. Do not run privileged host-mutation tests on a workstation or production server.
 
-The architecture separates the control plane from a node agent that applies host changes. The core workspace contains domain types, the HTTP API and CLI, a versioned agent protocol, and SQLite-backed job persistence. The [architecture](ARCHITECTURE.md) describes the intended boundaries and data flows.
+## Contributing
 
-- [Project charter](PROJECT_CHARTER.md), [capability catalog](CAPABILITY_CATALOG.md), and [roadmap](ROADMAP.md)
-- [Sprint execution ledger](docs/execution/SPRINTS.md), [Sprints 31–40 (`1.0.0` GA)](docs/execution/SPRINTS_31_40_PLAN.md), [Sprints 41–50 (`v2.0`)](docs/execution/SPRINTS_41_50_PLAN.md), and [Sprints 51–70 (`v3.0`)](docs/execution/SPRINTS_51_70_PLAN.md)
-- [Readiness snapshots](docs/execution/READINESS.md), [capability and evidence ledger](docs/execution/CAPABILITY_LEDGER.md), and [work packages](docs/execution/DELIVERY_PLAN.md)
-- [Migration plan](ARCHITECTURE_AND_MIGRATION.md) and [open decisions](DECISIONS_AND_OPEN_QUESTIONS.md)
-- [Feature preservation](docs/engineering/FEATURE_PRESERVATION.md) and [selectable workflow modes](docs/engineering/VARIANT_DESIGN.md)
-- [Contributing](CONTRIBUTING.md) and [repository instructions](AGENTS.md)
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a change. Include the affected capability, test evidence, environment and known limitations in your pull request.
 
 ## License
 
-FusionPanel is licensed under the AGPL-3.0-only license. See [LICENSE](LICENSE).
+FusionPanel is distributed under [AGPL-3.0-only](LICENSE).
