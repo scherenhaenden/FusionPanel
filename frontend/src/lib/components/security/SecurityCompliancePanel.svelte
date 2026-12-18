@@ -179,136 +179,195 @@
   }
 </script>
 
-<div style="margin-top: 24px; display: flex; flex-direction: column; gap: 20px;">
+<div class="space-y-6">
   {#if err}
-    <div role="alert" style="padding: 10px; border: 1px solid #f5c2c7; background: #f8d7da; color: #842029; border-radius: 6px;">
+    <div
+      role="alert"
+      class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+    >
       {err}
     </div>
   {/if}
   {#if notice}
-    <div role="status" style="padding: 10px; border: 1px solid #badbcc; background: #d1e7dd; color: #0f5132; border-radius: 6px;">
+    <div
+      role="status"
+      class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+    >
       {notice}
     </div>
   {/if}
 
-  <section style="padding: 16px; border: 1px solid #ddd; border-radius: 6px;">
-    <h3 style="margin-top: 0;">Tamper-Evident Audit Hash Chain &amp; WORM/Syslog Export (SEC-13)</h3>
-    <form onsubmit={handleAppendAudit} style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-      <input aria-label="Audit Actor" placeholder={t('Actor', $locale)} bind:value={actor} required />
-      <input aria-label="Audit Action" placeholder={t('Action', $locale)} bind:value={action} required />
-      <input aria-label="Audit Resource" placeholder={t('Resource', $locale)} bind:value={resource} required />
-      <button type="submit">Append Audit Entry</button>
-      <button type="button" onclick={() => void handleVerifyChain()}>Verify Hash Chain</button>
-      <button type="button" onclick={() => void handleExportChain()}>Export Unexported to WORM</button>
+  <section class="fp-card p-6 space-y-5">
+    <div>
+      <h3 class="text-lg font-semibold text-slate-900 dark:text-zinc-50">
+        Tamper-Evident Audit Hash Chain &amp; WORM/Syslog Export (SEC-13)
+      </h3>
+      <p class="text-sm text-slate-600 dark:text-zinc-400">
+        Append cryptographic audit entries, verify chain integrity, and configure WORM/Syslog forwarding.
+      </p>
+    </div>
+
+    <form onsubmit={handleAppendAudit} class="space-y-3">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <input aria-label="Audit Actor" placeholder={t('Actor', $locale)} bind:value={actor} required class="fp-input" />
+        <input aria-label="Audit Action" placeholder={t('Action', $locale)} bind:value={action} required class="fp-input font-mono" />
+        <input aria-label="Audit Resource" placeholder={t('Resource', $locale)} bind:value={resource} required class="fp-input font-mono" />
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit" class="fp-btn-primary">Append Audit Entry</button>
+        <button type="button" onclick={() => void handleVerifyChain()} class="fp-btn-secondary">Verify Hash Chain</button>
+        <button type="button" onclick={() => void handleExportChain()} class="fp-btn-secondary">Export Unexported to WORM</button>
+      </div>
     </form>
 
     {#if verifyResult}
       <div
         data-testid="audit-verify-result"
-        style="margin-bottom: 12px; padding: 8px; border-radius: 4px; background: {verifyResult.valid ? '#d1e7dd' : '#f8d7da'};"
+        class="rounded-lg border px-4 py-2.5 text-sm {verifyResult.valid
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+          : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200'}"
       >
-        Chain Status: <strong>{verifyResult.valid ? 'VALID' : 'TAMPERED'}</strong> (checked {verifyResult.checked_count} entries{verifyResult.tampered_seq != null ? `, tampered_seq=${verifyResult.tampered_seq}` : ''})
+        Chain Status: <strong class="font-semibold">{verifyResult.valid ? 'VALID' : 'TAMPERED'}</strong> (checked {verifyResult.checked_count} entries{verifyResult.tampered_seq != null ? `, tampered_seq=${verifyResult.tampered_seq}` : ''})
       </div>
     {/if}
 
-    <form onsubmit={handleSaveExportConfig} style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-      <input aria-label="WORM Bucket" placeholder="s3://audit-worm/prod" bind:value={wormBucket} />
-      <input aria-label="Retention Days" type="number" min={1} bind:value={wormRetentionDays} />
-      <input aria-label="Syslog Endpoint" placeholder="tls://siem:6514" bind:value={syslogEndpoint} />
-      <select aria-label="Syslog Format" bind:value={syslogFormat}>
-        <option value="rfc5424">rfc5424</option>
-        <option value="cef">cef</option>
-        <option value="json">json</option>
-      </select>
-      <input aria-label="Syslog Auth Token" type="password" placeholder="Syslog auth token" bind:value={syslogAuthToken} />
-      <label style="display: inline-flex; align-items: center; gap: 4px;">
-        <input type="checkbox" bind:checked={exportEnabled} />
-        {t('Enabled', $locale)}
-      </label>
-      <button type="submit">Save WORM/Syslog Config</button>
+    <form onsubmit={handleSaveExportConfig} class="space-y-3 border-t border-slate-200 pt-4 dark:border-zinc-800">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <input aria-label="WORM Bucket" placeholder="s3://audit-worm/prod" bind:value={wormBucket} class="fp-input font-mono" />
+        <input aria-label="Retention Days" type="number" min={1} bind:value={wormRetentionDays} class="fp-input" />
+        <input aria-label="Syslog Endpoint" placeholder="tls://siem:6514" bind:value={syslogEndpoint} class="fp-input font-mono" />
+        <select aria-label="Syslog Format" bind:value={syslogFormat} class="fp-select">
+          <option value="rfc5424">rfc5424</option>
+          <option value="cef">cef</option>
+          <option value="json">json</option>
+        </select>
+        <input
+          aria-label="Syslog Auth Token"
+          type="password"
+          placeholder="Syslog auth token"
+          bind:value={syslogAuthToken}
+          class="fp-input"
+        />
+        <label class="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-zinc-300 cursor-pointer">
+          <input
+            type="checkbox"
+            bind:checked={exportEnabled}
+            class="h-4 w-4 rounded border-slate-300 text-[var(--brand-primary)] focus:ring-[var(--brand-primary)] dark:border-zinc-700 dark:bg-zinc-900"
+          />
+          <span>{t('Enabled', $locale)}</span>
+        </label>
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="fp-btn-secondary">Save WORM/Syslog Config</button>
+      </div>
     </form>
 
     {#if exportConfig}
-      <p style="font-size: 0.85em; color: #555;">
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600 dark:border-zinc-800 dark:bg-black dark:text-zinc-400">
         Configured: {exportConfig.worm_bucket} ({exportConfig.worm_retention_days}d) &middot; Syslog: {exportConfig.syslog_endpoint} [{exportConfig.syslog_format}] &middot; Token:
-        <code>{exportConfig.syslog_auth_token_configured ? exportConfig.syslog_auth_token_redacted : 'not set'}</code>
+        <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono dark:bg-zinc-900">{exportConfig.syslog_auth_token_configured ? exportConfig.syslog_auth_token_redacted : 'not set'}</code>
       </p>
     {/if}
 
     {#if entries.length === 0}
-      <p style="color: #666; font-size: 0.9em;">No hash-chained audit entries recorded.</p>
+      <p class="text-sm text-slate-500 dark:text-zinc-400">No hash-chained audit entries recorded.</p>
     {:else}
-      <div style="display: flex; flex-direction: column; gap: 4px;">
+      <div class="space-y-2">
         {#each entries.slice(0, 10) as entry (entry.id)}
-          <div style="font-size: 0.85em; padding: 6px; border: 1px solid #eee; border-radius: 4px;">
-            <strong>#{entry.seq}</strong> {entry.actor} &rarr; <code>{entry.action}</code> ({entry.resource}) &middot;
-            <code>{entry.entry_hash.slice(0, 12)}…</code> &middot; {entry.worm_exported ? 'WORM exported' : 'pending export'}
+          <div class="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-700 dark:border-zinc-800 dark:bg-black dark:text-zinc-300">
+            <strong class="font-semibold text-slate-900 dark:text-zinc-100">#{entry.seq}</strong> {entry.actor} &rarr;
+            <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono dark:bg-zinc-900">{entry.action}</code> ({entry.resource}) &middot;
+            <code class="font-mono">{entry.entry_hash.slice(0, 12)}…</code> &middot; {entry.worm_exported ? 'WORM exported' : 'pending export'}
           </div>
         {/each}
       </div>
     {/if}
   </section>
 
-  <section style="padding: 16px; border: 1px solid #ddd; border-radius: 6px;">
-    <h3 style="margin-top: 0;">SLSA / Cosign Release Provenance (SEC-17)</h3>
-    <form onsubmit={handleRegisterProvenance} style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-      <input aria-label="Provenance Version" placeholder="2.0.0" bind:value={provVersion} required />
-      <input aria-label="Artifact SHA-256" placeholder="64-char SHA-256 hex" bind:value={provSha256} required />
-      <input aria-label="SLSA Level" type="number" min={1} max={4} bind:value={provSlsaLevel} required />
-      <input aria-label="Cosign Signature" placeholder="Cosign signature" bind:value={provSignature} />
-      <input aria-label="Builder ID" placeholder="Builder ID" bind:value={provBuilderId} required />
-      <button type="submit">Register Provenance</button>
-    </form>
-
-    <form onsubmit={handlePreflightCheck} style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-      <input aria-label="Preflight Version" placeholder="Version" bind:value={preflightVersion} required />
-      <input aria-label="Preflight SHA-256" placeholder="Artifact SHA-256" bind:value={preflightSha256} required />
-      <button type="submit">Run Update Preflight</button>
-    </form>
-
-    {#if preflightOutcome}
-      <div
-        data-testid="provenance-preflight-result"
-        style="margin-bottom: 12px; padding: 8px; border-radius: 4px; background: {preflightOutcome.allowed ? '#d1e7dd' : '#f8d7da'};"
-      >
-        Preflight ({preflightOutcome.version}): <strong>{preflightOutcome.allowed ? 'ALLOWED' : 'REJECTED'}</strong> &mdash; {preflightOutcome.reason}
+  <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <section class="fp-card p-6 space-y-5">
+      <div>
+        <h3 class="text-lg font-semibold text-slate-900 dark:text-zinc-50">SLSA / Cosign Release Provenance (SEC-17)</h3>
+        <p class="text-sm text-slate-600 dark:text-zinc-400">Register signed artifact attestations and run preflight update checks.</p>
       </div>
-    {/if}
 
-    {#if provenances.length === 0}
-      <p style="color: #666; font-size: 0.9em;">No release provenances registered.</p>
-    {:else}
-      <div style="display: flex; flex-direction: column; gap: 4px;">
-        {#each provenances as p (p.id)}
-          <div style="font-size: 0.85em; padding: 6px; border: 1px solid #eee; border-radius: 4px;">
-            <strong>{p.version}</strong> &middot; SLSA-{p.slsa_level} &middot; {p.verified ? 'Verified' : 'Unverified'} &middot;
-            <code>{p.artifact_sha256.slice(0, 12)}…</code>
-          </div>
-        {/each}
+      <form onsubmit={handleRegisterProvenance} class="space-y-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input aria-label="Provenance Version" placeholder="2.0.0" bind:value={provVersion} required class="fp-input font-mono" />
+          <input aria-label="SLSA Level" type="number" min={1} max={4} bind:value={provSlsaLevel} required class="fp-input" />
+          <input aria-label="Artifact SHA-256" placeholder="64-char SHA-256 hex" bind:value={provSha256} required class="fp-input font-mono sm:col-span-2" />
+          <input aria-label="Cosign Signature" placeholder="Cosign signature" bind:value={provSignature} class="fp-input font-mono" />
+          <input aria-label="Builder ID" placeholder="Builder ID" bind:value={provBuilderId} required class="fp-input font-mono" />
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="fp-btn-primary">Register Provenance</button>
+        </div>
+      </form>
+
+      <form onsubmit={handlePreflightCheck} class="space-y-3 border-t border-slate-200 pt-4 dark:border-zinc-800">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input aria-label="Preflight Version" placeholder="Version" bind:value={preflightVersion} required class="fp-input font-mono" />
+          <input aria-label="Preflight SHA-256" placeholder="Artifact SHA-256" bind:value={preflightSha256} required class="fp-input font-mono" />
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="fp-btn-secondary">Run Update Preflight</button>
+        </div>
+      </form>
+
+      {#if preflightOutcome}
+        <div
+          data-testid="provenance-preflight-result"
+          class="rounded-lg border px-4 py-2.5 text-sm {preflightOutcome.allowed
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+            : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200'}"
+        >
+          Preflight ({preflightOutcome.version}): <strong class="font-semibold">{preflightOutcome.allowed ? 'ALLOWED' : 'REJECTED'}</strong> &mdash; {preflightOutcome.reason}
+        </div>
+      {/if}
+
+      {#if provenances.length === 0}
+        <p class="text-sm text-slate-500 dark:text-zinc-400">No release provenances registered.</p>
+      {:else}
+        <div class="space-y-2">
+          {#each provenances as p (p.id)}
+            <div class="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-700 dark:border-zinc-800 dark:bg-black dark:text-zinc-300">
+              <strong class="font-semibold text-slate-900 dark:text-zinc-100">{p.version}</strong> &middot; SLSA-{p.slsa_level} &middot; {p.verified ? 'Verified' : 'Unverified'} &middot;
+              <code class="font-mono">{p.artifact_sha256.slice(0, 12)}…</code>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    <section class="fp-card p-6 space-y-5">
+      <div>
+        <h3 class="text-lg font-semibold text-slate-900 dark:text-zinc-50">AGPL-3.0 Source &amp; License Compliance Bundle (NODE-15)</h3>
+        <p class="text-sm text-slate-600 dark:text-zinc-400">Generate verifiable AGPL-3.0 source offer and dependency notice manifests.</p>
       </div>
-    {/if}
-  </section>
 
-  <section style="padding: 16px; border: 1px solid #ddd; border-radius: 6px;">
-    <h3 style="margin-top: 0;">AGPL-3.0 Source &amp; License Compliance Bundle (NODE-15)</h3>
-    <form onsubmit={handleGenerateBundle} style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-      <input aria-label="Bundle Release Version" placeholder="Release version" bind:value={bundleVersion} required />
-      <input aria-label="Source Tarball URL" placeholder="Source tarball URL" bind:value={bundleTarballUrl} required />
-      <button type="submit">Generate AGPL-3.0 Bundle</button>
-    </form>
+      <form onsubmit={handleGenerateBundle} class="space-y-3">
+        <div class="grid grid-cols-1 gap-3">
+          <input aria-label="Bundle Release Version" placeholder="Release version" bind:value={bundleVersion} required class="fp-input font-mono" />
+          <input aria-label="Source Tarball URL" placeholder="Source tarball URL" bind:value={bundleTarballUrl} required class="fp-input font-mono" />
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="fp-btn-primary">Generate AGPL-3.0 Bundle</button>
+        </div>
+      </form>
 
-    {#if bundles.length === 0}
-      <p style="color: #666; font-size: 0.9em;">No AGPL-3.0 compliance bundles generated.</p>
-    {:else}
-      <div style="display: flex; flex-direction: column; gap: 4px;">
-        {#each bundles as b (b.id)}
-          <div style="font-size: 0.85em; padding: 6px; border: 1px solid #eee; border-radius: 4px;">
-            <strong>{b.release_version}</strong> &middot; {b.license_spdx} &middot;
-            {b.compliant ? 'Compliant' : 'Non-compliant'} &middot; {b.dependency_notice_count} notices &middot; Offer valid until {b.offer_valid_until} &middot;
-            <code>{b.source_tarball_sha256.slice(0, 12)}…</code>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </section>
+      {#if bundles.length === 0}
+        <p class="text-sm text-slate-500 dark:text-zinc-400">No AGPL-3.0 compliance bundles generated.</p>
+      {:else}
+        <div class="space-y-2">
+          {#each bundles as b (b.id)}
+            <div class="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-700 dark:border-zinc-800 dark:bg-black dark:text-zinc-300">
+              <strong class="font-semibold text-slate-900 dark:text-zinc-100">{b.release_version}</strong> &middot; {b.license_spdx} &middot;
+              {b.compliant ? 'Compliant' : 'Non-compliant'} &middot; {b.dependency_notice_count} notices &middot; Offer valid until {b.offer_valid_until} &middot;
+              <code class="font-mono">{b.source_tarball_sha256.slice(0, 12)}…</code>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  </div>
 </div>
