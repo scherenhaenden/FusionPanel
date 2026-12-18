@@ -2,21 +2,83 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  body {
-    @apply bg-gray-100 text-gray-900 transition-colors duration-200;
-  }
-
-  html.dark body {
-    @apply bg-gray-900 text-gray-100;
-  }
-}
-
 :root {
   --brand-primary: #2563eb;
+  --brand-primary-fg: #ffffff;
+  --brand-primary-ring: rgba(37, 99, 235, 0.45);
+  --fp-bg-canvas: #f8fafc;
+  --fp-bg-surface: #ffffff;
+  --fp-bg-elevated: #f1f5f9;
+  --fp-border-subtle: #e2e8f0;
+  --fp-text-primary: #0f172a;
+  --fp-text-muted: #475569;
+  color-scheme: light;
 }
+
+html.dark {
+  --fp-bg-canvas: #000000;
+  --fp-bg-surface: #09090b;
+  --fp-bg-elevated: #18181b;
+  --fp-border-subtle: #27272a;
+  --fp-text-primary: #fafafa;
+  --fp-text-muted: #a1a1aa;
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    background-color: var(--fp-bg-canvas);
+    color: var(--fp-text-primary);
+    @apply transition-colors duration-200 antialiased;
+  }
+}
+
+@layer components {
+  .fp-input {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-colors;
+    @apply dark:border-zinc-700 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:border-[var(--brand-primary)];
+    @apply disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-zinc-900;
+  }
+
+  .fp-select {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 transition-colors;
+    @apply dark:border-zinc-700 dark:bg-[#09090b] dark:text-zinc-100;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:border-[var(--brand-primary)];
+    @apply disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-zinc-900;
+  }
+
+  .fp-btn-primary {
+    background-color: var(--brand-primary);
+    color: var(--brand-primary-fg, #ffffff);
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all;
+    @apply hover:brightness-95 active:brightness-90;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-black;
+    @apply disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .fp-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors;
+    @apply hover:bg-slate-50 active:bg-slate-100;
+    @apply dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:active:bg-zinc-700;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-black;
+    @apply disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .fp-modal-surface {
+    @apply rounded-lg border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl;
+    @apply dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100;
+  }
+
+  .fp-card {
+    @apply rounded-lg border border-slate-200 bg-white p-5 text-slate-900 shadow-sm;
+    @apply dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100;
+  }
+}
+
 .brand-button {
   background-color: var(--brand-primary);
+  color: var(--brand-primary-fg, #ffffff);
 }
 .brand-button:hover {
   filter: brightness(0.9);
