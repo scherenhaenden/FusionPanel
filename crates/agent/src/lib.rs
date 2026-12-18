@@ -16,6 +16,7 @@ pub mod executor;
 pub mod files;
 pub mod heartbeat;
 pub mod mail_driver;
+pub mod managed_paas_driver;
 pub mod mesh;
 pub mod metrics;
 pub mod migration_driver;
