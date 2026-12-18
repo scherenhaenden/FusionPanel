@@ -403,6 +403,10 @@ struct CompleteRequest<'a> {
 
 #[derive(Debug)]
 enum TypedOperation {
+    V3V4 {
+        operation: String,
+        payload: Value,
+    },
     HostService(fusionpanel_agent_protocol::host_v3::HostServiceRequest),
     Host(fusionpanel_agent_protocol::host_v2::HostRequest),
     SystemInfo,
@@ -655,6 +659,30 @@ impl AgentWorker {
         let mut extra_secret: Option<String> = None;
         let mut extra_secrets: Vec<String> = Vec::new();
         let outcome = match parse_operation(&job.payload) {
+            Ok(TypedOperation::V3V4 { operation, payload }) => {
+                match crate::v3v4_runtime::dispatch_v3v4_operation(&operation, &payload) {
+                    Some(Ok(result)) => {
+                        let log_text = if result.logs.is_empty() {
+                            format!("v3/v4 operation {operation} completed")
+                        } else {
+                            result.logs.join("\n")
+                        };
+                        match serde_json::to_value(&result) {
+                            Ok(value) => OperationOutcome::success_with_result(log_text, value),
+                            Err(_) => OperationOutcome::failure(
+                                "Failed to serialize v3/v4 operation result",
+                            ),
+                        }
+                    }
+                    Some(Err(err)) => OperationOutcome {
+                        succeeded: false,
+                        log_text: err.clone(),
+                        error_text: Some(err),
+                        result: None,
+                    },
+                    None => OperationOutcome::failure("Unsupported v3/v4 operation"),
+                }
+            }
             Ok(TypedOperation::HostService(request)) => match Uuid::parse_str(&node.node_id) {
                 Ok(node_id) => match crate::host_services::dispatch(node_id, &request).await {
                     Ok(result) => OperationOutcome::success_with_result(
@@ -1491,6 +1519,28 @@ fn parse_operation(payload: &Value) -> Result<TypedOperation, OperationOutcome> 
             .map_err(|_| OperationOutcome::failure("Invalid host operation request"))?;
         return Ok(TypedOperation::Host(request));
     }
+    if let Some(op) = payload.get("operation").and_then(Value::as_str) {
+        if let Some(stripped) = op.strip_prefix("v3v4.") {
+            let op_payload = payload
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| payload.clone());
+            return Ok(TypedOperation::V3V4 {
+                operation: stripped.to_string(),
+                payload: op_payload,
+            });
+        }
+        if fusionpanel_agent_protocol::v3v4::V3V4Domain::from_operation(op).is_some() {
+            let op_payload = payload
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| payload.clone());
+            return Ok(TypedOperation::V3V4 {
+                operation: op.to_string(),
+                payload: op_payload,
+            });
+        }
+    }
     let request: ProtocolRequest = serde_json::from_value(payload.clone())
         .map_err(|_| OperationOutcome::failure("Malformed agent operation request"))?;
     if request.version != 1 {
@@ -1627,6 +1677,30 @@ fn execute_operation(
     site_operations: &dyn ManagedSiteOperations,
 ) -> OperationOutcome {
     match operation {
+        TypedOperation::V3V4 { operation, payload } => {
+            match crate::v3v4_runtime::dispatch_v3v4_operation(&operation, &payload) {
+                Some(Ok(result)) => {
+                    let log_text = if result.logs.is_empty() {
+                        format!("v3/v4 operation {operation} completed")
+                    } else {
+                        result.logs.join("\n")
+                    };
+                    match serde_json::to_value(&result) {
+                        Ok(value) => OperationOutcome::success_with_result(log_text, value),
+                        Err(_) => {
+                            OperationOutcome::failure("Failed to serialize v3/v4 operation result")
+                        }
+                    }
+                }
+                Some(Err(err)) => OperationOutcome {
+                    succeeded: false,
+                    log_text: err.clone(),
+                    error_text: Some(err),
+                    result: None,
+                },
+                None => OperationOutcome::failure("Unsupported v3/v4 operation"),
+            }
+        }
         TypedOperation::HostService(_) => {
             OperationOutcome::failure("Host service operation requires async worker execution")
         }
@@ -2414,6 +2488,34 @@ mod tests {
         let mut invalid = request;
         invalid["payload"]["block_hard_kib"] = json!(0);
         assert!(parse_operation(&invalid).is_err());
+    }
+
+    #[test]
+    fn v3v4_operations_parse_and_dispatch_cleanly() {
+        let prefixed = json!({
+            "operation": "v3v4.edge_cloud.dns_sync",
+            "payload": { "dry_run": true }
+        });
+        match parse_operation(&prefixed) {
+            Ok(TypedOperation::V3V4 { operation, payload }) => {
+                assert_eq!(operation, "edge_cloud.dns_sync");
+                let res = crate::v3v4_runtime::dispatch_v3v4_operation(&operation, &payload)
+                    .expect("known domain")
+                    .expect("valid action");
+                assert_eq!(res.status, "ready");
+                assert!(!res.applied);
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+
+        let direct = json!({
+            "operation": "ai_gpu.discover",
+            "payload": {}
+        });
+        assert!(matches!(
+            parse_operation(&direct),
+            Ok(TypedOperation::V3V4 { .. })
+        ));
     }
 }
 
