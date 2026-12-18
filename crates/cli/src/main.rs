@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cmd_apps;
 mod cmd_data;
 mod cmd_fleet;
 pub mod http;
@@ -61,16 +62,22 @@ enum Commands {
         #[command(subcommand)]
         command: operator::Migrations,
     },
+    Containers {
+        #[command(subcommand)]
+        command: cmd_apps::Containers,
+    },
+    Deployments {
+        #[command(subcommand)]
+        command: cmd_apps::Deployments,
+    },
+    Wordpress {
+        #[command(subcommand)]
+        command: cmd_apps::Wordpress,
     Databases {
-        #[command(subcommand)]
         command: cmd_data::Databases,
-    },
     Dns {
-        #[command(subcommand)]
         command: cmd_data::Dns,
-    },
     Mail {
-        #[command(subcommand)]
         command: cmd_data::Mail,
     },
     AuditVerify,
@@ -213,6 +220,48 @@ async fn run_cli(
         Commands::IaC {
             command: IacCommands::Export { format },
         } => Some(operator::Action::IacExport { format }),
+        Commands::Containers { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Deployments { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Wordpress { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
         Commands::Api { method, path, body } => {
             let validated_path =
                 http::validate_api_path(&path).map_err(CliError::InvalidArguments)?;
@@ -228,12 +277,13 @@ async fn run_cli(
                 idempotency_key: cli.idempotency_key,
                 tenant_id: cli.tenant,
             };
-            return execute_and_print_api_call(
+            return execute_and_print(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                cli.json,
                 call,
+                cli.json,
+            return execute_and_print_api_call(
                 &mut output,
             )
             .await;
@@ -245,11 +295,6 @@ async fn run_cli(
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print_api_call(
-                &client,
-                &cli.server,
-                env_token.as_deref(),
-                cli.json,
-                call,
                 &mut output,
             )
             .await;
@@ -261,11 +306,6 @@ async fn run_cli(
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print_api_call(
-                &client,
-                &cli.server,
-                env_token.as_deref(),
-                cli.json,
-                call,
                 &mut output,
             )
             .await;
@@ -277,11 +317,6 @@ async fn run_cli(
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print_api_call(
-                &client,
-                &cli.server,
-                env_token.as_deref(),
-                cli.json,
-                call,
                 &mut output,
             )
             .await;
@@ -291,9 +326,6 @@ async fn run_cli(
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print_api_call(
-                &client,
-                &cli.server,
-                env_token.as_deref(),
                 &mut output,
             )
             .await;
@@ -314,12 +346,13 @@ async fn run_cli(
     .await
 }
 
-async fn execute_and_print_api_call(
+async fn execute_and_print(
     client: &Client,
     server: &str,
     token: Option<&str>,
-    json: bool,
     call: http::ApiCall,
+    json: bool,
+async fn execute_and_print_api_call(
     mut output: impl std::io::Write,
     output: &mut impl std::io::Write,
 ) -> Result<(), CliError> {
