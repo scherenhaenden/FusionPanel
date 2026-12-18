@@ -54,8 +54,10 @@ jobs:
           fi
 
       - name: Detect Dropped Files
+        env:
+          ALLOW_DROPPED_FILES: ${{ contains(github.event.pull_request.body, '[allow-dropped-files]') }}
         run: |
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
+          if [ "${{ github.event_name }}" == "pull_request" ] && [ "$ALLOW_DROPPED_FILES" != "true" ]; then
             DROPPED_FILES=$(git diff --name-status origin/master...${{ github.event.pull_request.head.sha }} | awk '$1 == "D" {print $2}')
             if [ -n "$DROPPED_FILES" ]; then
               echo "::error::Dropped files detected: $DROPPED_FILES"
