@@ -2,7 +2,7 @@
 
 This register lists reviewed package PRs and directly related documentation or coordination PRs. Each package PR maps to its package issue and work package; a non-package PR links an issue only when that issue directly governs the change. The issue is the source of acceptance criteria, and PR state/evidence are verified against GitHub. A merge alone does not mark a capability accepted.
 
-The [17 December readiness views](READINESS.md) are cross-sprint documentation checkpoints for Sprints 50, 60 and 70. There is no single governing package issue because they archive existing evidence across multiple packages without changing product implementation.
+The [17–18 December readiness views](READINESS.md) are cross-sprint documentation checkpoints for Sprints 50, 60, 70 and 131, archived in [PR #1101](https://github.com/scherenhaenden/FusionPanel/pull/1101). There is no single governing package issue because they archive existing evidence across multiple packages without changing product implementation.
 
 | PR | Work package | Primary issue | Scope | State and merge evidence | Issue disposition |
 |---|---|---|---|---|---|

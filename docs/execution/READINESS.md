@@ -1,5 +1,19 @@
 # Current readiness milestone
 
+## Interactive readiness snapshot — 18 December 2026
+
+[**Sprint 131 readiness view**](READINESS_SPRINT_131_2026-12-18.html) · master `4aa42202d21b4950121c9cac8b917d224ed0b3f0`, compared with Sprint 90 (`6eacb648`).
+
+| Population / milestone | Evidence at Sprint 131 |
+| --- | --- |
+| Original catalog (63 packages) | 85.56% inherited from S90; SvelteKit browser integration and E2E credits require revalidation |
+| Expansion Sprints 51–70 (20 capabilities) | 50.00% provisional (+5.00 pp) |
+| Expansion Sprints 71–90 (20 capabilities) | 50.00% provisional (+5.25 pp) |
+| Sprints 91–131 | 41/41 merged into master |
+| Installability | Debian amd64 development package built in [CI](https://github.com/scherenhaenden/FusionPanel/actions/runs/50297371893); live S131 VPS/VM installation and release publication remain pending |
+
+The expanded capability scores credit the new UI, agent and CLI implementation plus the confirmed GA v4 tests. Real service integration and end-to-end gates remain open. The view records the SvelteKit migration, agent driver wiring and CLI qualification alongside their evidence limits. It uses existing test results from the recorded candidate; no new product tests were run for this snapshot.
+
 ## Interactive readiness snapshots — 17 December 2026
 
 These snapshots preserve the evidence available at their recorded master revisions. The 63-package catalog uses the same five 20-point gates in both views.
