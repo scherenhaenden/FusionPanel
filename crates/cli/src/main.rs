@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cmd_fleet;
 pub mod http;
 mod operator;
 
@@ -79,6 +80,22 @@ enum Commands {
         path: String,
         #[arg(long)]
         body: Option<String>,
+    },
+    Nodes {
+        #[command(subcommand)]
+        command: cmd_fleet::Nodes,
+    },
+    Jobs {
+        #[command(subcommand)]
+        command: cmd_fleet::Jobs,
+    },
+    Files {
+        #[command(subcommand)]
+        command: cmd_fleet::Files,
+    },
+    Cron {
+        #[command(subcommand)]
+        command: cmd_fleet::Cron,
     },
 }
 
@@ -198,17 +215,71 @@ async fn run_cli(
                 idempotency_key: cli.idempotency_key,
                 tenant_id: cli.tenant,
             };
-            let value = http::execute_api_call(&client, &cli.server, env_token.as_deref(), call)
-                .await
-                .map_err(CliError::Http)?;
-            let text = if cli.json {
-                serde_json::to_string(&value)
-            } else {
-                serde_json::to_string_pretty(&value)
-            }
-            .map_err(|e| CliError::InvalidArguments(e.to_string()))?;
-            writeln!(output, "{text}").map_err(|e| CliError::InvalidArguments(e.to_string()))?;
-            return Ok(());
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Nodes { command } => {
+            let call = cmd_fleet::FleetCommand::Nodes(command)
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Jobs { command } => {
+            let call = cmd_fleet::FleetCommand::Jobs(command)
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Files { command } => {
+            let call = cmd_fleet::FleetCommand::Files(command)
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Cron { command } => {
+            let call = cmd_fleet::FleetCommand::Cron(command)
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
         }
         command => {
             return run_legacy(command, &cli.server, cli.json, env_token, output, client).await
@@ -224,6 +295,27 @@ async fn run_cli(
         &mut output,
     )
     .await
+}
+
+async fn execute_and_print_api_call(
+    client: &Client,
+    server: &str,
+    token: Option<&str>,
+    call: http::ApiCall,
+    json: bool,
+    output: &mut impl std::io::Write,
+) -> Result<(), CliError> {
+    let value = http::execute_api_call(client, server, token, call)
+        .await
+        .map_err(CliError::Http)?;
+    let text = if json {
+        serde_json::to_string(&value)
+    } else {
+        serde_json::to_string_pretty(&value)
+    }
+    .map_err(|e| CliError::InvalidArguments(e.to_string()))?;
+    writeln!(output, "{text}").map_err(|e| CliError::InvalidArguments(e.to_string()))?;
+    Ok(())
 }
 
 async fn run_legacy(
