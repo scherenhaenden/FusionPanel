@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod http;
 mod operator;
 
 use clap::{Parser, Subcommand};
@@ -23,7 +24,12 @@ struct Cli {
     #[arg(long)]
     json: bool,
 
-    #[arg(long, global = true, env = "FUSIONPANEL_TENANT_ID")]
+    #[arg(
+        long,
+        alias = "tenant-id",
+        global = true,
+        env = "FUSIONPANEL_TENANT_ID"
+    )]
     tenant: Option<String>,
 
     #[arg(long, global = true)]
@@ -66,6 +72,13 @@ enum Commands {
     Bootstrap {
         #[command(subcommand)]
         command: BootstrapCommands,
+    },
+    Api {
+        #[arg(value_enum, ignore_case = true)]
+        method: http::HttpMethod,
+        path: String,
+        #[arg(long)]
+        body: Option<String>,
     },
 }
 
@@ -132,6 +145,8 @@ enum CliError {
     IdentityError(#[from] identity::IdentityError),
     #[error("Control store error: {0}")]
     ControlStoreError(#[from] fusionpanel_control_store::StoreError),
+    #[error("{0}")]
+    Http(String),
 }
 
 #[derive(Serialize)]
@@ -168,6 +183,33 @@ async fn run_cli(
         Commands::IaC {
             command: IacCommands::Export { format },
         } => Some(operator::Action::IacExport { format }),
+        Commands::Api { method, path, body } => {
+            let validated_path =
+                http::validate_api_path(&path).map_err(CliError::InvalidArguments)?;
+            let parsed_body = body
+                .as_deref()
+                .map(http::parse_body_arg)
+                .transpose()
+                .map_err(CliError::InvalidArguments)?;
+            let call = http::ApiCall {
+                method,
+                path: validated_path,
+                body: parsed_body,
+                idempotency_key: cli.idempotency_key,
+                tenant_id: cli.tenant,
+            };
+            let value = http::execute_api_call(&client, &cli.server, env_token.as_deref(), call)
+                .await
+                .map_err(CliError::Http)?;
+            let text = if cli.json {
+                serde_json::to_string(&value)
+            } else {
+                serde_json::to_string_pretty(&value)
+            }
+            .map_err(|e| CliError::InvalidArguments(e.to_string()))?;
+            writeln!(output, "{text}").map_err(|e| CliError::InvalidArguments(e.to_string()))?;
+            return Ok(());
+        }
         command => {
             return run_legacy(command, &cli.server, cli.json, env_token, output, client).await
         }
@@ -605,5 +647,95 @@ mod tests {
             }
             _ => panic!("Expected timeout ReqwestError"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_api_command_get_and_post_json_output() {
+        use std::io::Write;
+        use tempfile::NamedTempFile;
+        use wiremock::matchers::{body_json, header};
+
+        let mock_server = MockServer::start().await;
+        let token = "api-cmd-token";
+        let tenant = "22222222-2222-2222-2222-222222222222";
+
+        Mock::given(method("GET"))
+            .and(path("/v1/edge/dns/zones"))
+            .and(bearer_token(token))
+            .and(header("X-FusionPanel-Tenant-ID", tenant))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"zones": ["a.com"]})))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let uri = mock_server.uri();
+        let mut out = Vec::new();
+        let res = run_cli(
+            string_iter(&[
+                "fusionpanel-cli",
+                "--server",
+                &uri,
+                "--json",
+                "api",
+                "GET",
+                "/v1/edge/dns/zones",
+                "--tenant-id",
+                tenant,
+            ]),
+            Some(token.to_string()),
+            &mut out,
+        )
+        .await;
+        assert!(res.is_ok());
+        let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(parsed, json!({"zones": ["a.com"]}));
+
+        Mock::given(method("POST"))
+            .and(path("/v1/edge/dns/zones"))
+            .and(bearer_token(token))
+            .and(header("Idempotency-Key", "idem-key-1"))
+            .and(body_json(json!({"zone": "b.com"})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"created": true})))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let mut tmp = NamedTempFile::new().unwrap();
+        write!(tmp, r#"{{"zone":"b.com"}}"#).unwrap();
+        let file_arg = format!("@{}", tmp.path().display());
+        let mut out2 = Vec::new();
+        let res2 = run_cli(
+            string_iter(&[
+                "fusionpanel-cli",
+                "--server",
+                &uri,
+                "--json",
+                "api",
+                "POST",
+                "/v1/edge/dns/zones",
+                "--body",
+                &file_arg,
+                "--idempotency-key",
+                "idem-key-1",
+            ]),
+            Some(token.to_string()),
+            &mut out2,
+        )
+        .await;
+        assert!(res2.is_ok());
+        let parsed2: serde_json::Value = serde_json::from_slice(&out2).unwrap();
+        assert_eq!(parsed2, json!({"created": true}));
+    }
+
+    #[tokio::test]
+    async fn test_api_command_rejects_invalid_path() {
+        let mut out = Vec::new();
+        let res = run_cli(
+            string_iter(&["fusionpanel-cli", "api", "GET", "/v1/../etc/passwd"]),
+            None,
+            &mut out,
+        )
+        .await;
+        assert!(matches!(res, Err(CliError::InvalidArguments(_))));
     }
 }
