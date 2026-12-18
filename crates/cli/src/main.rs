@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cmd_data;
 mod cmd_fleet;
 pub mod http;
 mod operator;
@@ -59,6 +60,18 @@ enum Commands {
     Migrations {
         #[command(subcommand)]
         command: operator::Migrations,
+    },
+    Databases {
+        #[command(subcommand)]
+        command: cmd_data::Databases,
+    },
+    Dns {
+        #[command(subcommand)]
+        command: cmd_data::Dns,
+    },
+    Mail {
+        #[command(subcommand)]
+        command: cmd_data::Mail,
     },
     AuditVerify,
     GaDrill {
@@ -219,12 +232,14 @@ async fn run_cli(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                call,
                 cli.json,
+                call,
                 &mut output,
             )
             .await;
         }
+        Commands::Databases { command } => {
+            let call = command
         Commands::Nodes { command } => {
             let call = cmd_fleet::FleetCommand::Nodes(command)
                 .to_api_call(cli.tenant, cli.idempotency_key)
@@ -233,12 +248,14 @@ async fn run_cli(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                call,
                 cli.json,
+                call,
                 &mut output,
             )
             .await;
         }
+        Commands::Dns { command } => {
+            let call = command
         Commands::Jobs { command } => {
             let call = cmd_fleet::FleetCommand::Jobs(command)
                 .to_api_call(cli.tenant, cli.idempotency_key)
@@ -247,12 +264,14 @@ async fn run_cli(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                call,
                 cli.json,
+                call,
                 &mut output,
             )
             .await;
         }
+        Commands::Mail { command } => {
+            let call = command
         Commands::Files { command } => {
             let call = cmd_fleet::FleetCommand::Files(command)
                 .to_api_call(cli.tenant, cli.idempotency_key)
@@ -261,8 +280,8 @@ async fn run_cli(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                call,
                 cli.json,
+                call,
                 &mut output,
             )
             .await;
@@ -275,8 +294,6 @@ async fn run_cli(
                 &client,
                 &cli.server,
                 env_token.as_deref(),
-                call,
-                cli.json,
                 &mut output,
             )
             .await;
@@ -301,8 +318,9 @@ async fn execute_and_print_api_call(
     client: &Client,
     server: &str,
     token: Option<&str>,
-    call: http::ApiCall,
     json: bool,
+    call: http::ApiCall,
+    mut output: impl std::io::Write,
     output: &mut impl std::io::Write,
 ) -> Result<(), CliError> {
     let value = http::execute_api_call(client, server, token, call)
