@@ -17,6 +17,7 @@ pub mod files;
 pub mod finops_carbon_driver;
 pub mod heartbeat;
 pub mod mail_driver;
+pub mod managed_paas_driver;
 pub mod mesh;
 pub mod metrics;
 pub mod migration_driver;
@@ -36,6 +37,7 @@ pub mod host_security;
 pub mod quota_driver;
 
 pub mod dns_mail_host;
+pub mod edge_cloud_driver;
 pub mod host_services;
 pub mod php_wp_host;
 pub mod restic_driver;
