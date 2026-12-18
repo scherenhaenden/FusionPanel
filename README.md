@@ -1,7 +1,8 @@
 <div align="center">
-  <img src="docs/assets/fusionpanel-mark.svg" width="104" height="104" alt="FusionPanel mark">
+  <img src="docs/assets/fusionpanel-banner.svg" alt="FusionPanel — Your infrastructure. Your rules.">
   <h1>FusionPanel</h1>
-  <p><strong>A self-hosted control panel for Linux infrastructure.</strong></p>
+  <p><strong>Your infrastructure. Your rules.</strong></p>
+  <p>An open-source control panel for Linux infrastructure.</p>
   <p>Manage hosting, data, deployments and operations through one web UI, API and CLI.</p>
   <p>
     <a href="https://github.com/scherenhaenden/FusionPanel/actions/workflows/ci.yml"><img src="https://github.com/scherenhaenden/FusionPanel/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI Qualification on master"></a>
@@ -20,6 +21,12 @@
 </div>
 
 ---
+
+## Why FusionPanel?
+
+FusionPanel brings hosting and infrastructure workflows together under one control plane. Use the web interface for everyday operations, the CLI for administration, and the API and SDKs for automation.
+
+**For developers** managing applications and deployments. **For operators** responsible for servers, backups and recovery. **For teams** exploring a shared interface for hosting infrastructure.
 
 ## Capabilities
 
@@ -77,6 +84,16 @@ unset fusionpanel_api_pid FUSIONPANEL_ADMIN_TOKEN FUSIONPANEL_LISTEN
 
 See the [packaging guide](packaging/README.md) for Debian-compatible x86_64 packages, prerequisites and version-specific installation. Review the [operator handbook](docs/operations/OPERATOR_HANDBOOK.md) and [recovery handbook](docs/operations/OPERATOR_RECOVERY_HANDBOOK.md) before deploying to a server.
 
+## Security and access
+
+FusionPanel includes identity and scoped access controls, audit capabilities and node-agent boundaries. Check the [security qualification](docs/qualification/security/README.md) for what has been tested and its remaining gaps.
+
+The bootstrap token used by the local API quickstart is an administrative API credential. The web login asks for a username and password. Consult the [operator recovery handbook](docs/operations/OPERATOR_RECOVERY_HANDBOOK.md) for its release-specific bootstrap procedure, and verify those instructions against the installed version.
+
+## API and automation
+
+The API advertises an OpenAPI contract at `/v1/openapi.json`. Explore the [TypeScript](sdks/typescript), [Python](sdks/python), and [Rust](sdks/rust) SDKs, and the [Terraform provider](sdks/terraform-provider-fusionpanel/README.md). The quickstart above demonstrates an authenticated CLI request.
+
 ## Architecture
 
 The control plane exposes the API and coordinates work. Node agents apply host changes through typed requests. The web UI, CLI and SDKs provide client access.
@@ -130,6 +147,10 @@ npm run build
 ### Qualification
 
 Real-system tests require disposable services or VMs. Follow the [test strategy](docs/testing/TEST_STRATEGY.md) for prerequisites, evidence and blocked runs. Do not run privileged host-mutation tests on a workstation or production server.
+
+## Project status and roadmap
+
+Use the [readiness report](docs/execution/READINESS.md) and [capability ledger](docs/execution/CAPABILITY_LEDGER.md) to review evidence and outstanding qualification. The [roadmap](ROADMAP.md) describes planned delivery. The [documentation inventory](docs/execution/DOCUMENTATION_STATUS_2026-12-18.md) records the dated assessment and outstanding user-guide work.
 
 ## Contributing
 
