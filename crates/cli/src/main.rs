@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod cmd_ai;
 mod cmd_apps;
 mod cmd_data;
+mod cmd_edge;
 mod cmd_fleet;
+mod cmd_gov;
+mod cmd_mesh;
 mod cmd_ops;
 pub mod http;
 mod operator;
@@ -135,6 +139,38 @@ enum Commands {
     Cron {
         #[command(subcommand)]
         command: cmd_fleet::Cron,
+    },
+    EdgeCloud {
+        #[command(subcommand)]
+        command: cmd_edge::EdgeCloud,
+    },
+    ManagedPaas {
+        #[command(subcommand)]
+        command: cmd_edge::ManagedPaas,
+    },
+    Ai {
+        #[command(subcommand)]
+        command: cmd_ai::Ai,
+    },
+    Finops {
+        #[command(subcommand)]
+        command: cmd_ai::Finops,
+    },
+    Mesh {
+        #[command(subcommand)]
+        command: cmd_mesh::Mesh,
+    },
+    FleetSecurity {
+        #[command(subcommand)]
+        command: cmd_mesh::FleetSecurity,
+    },
+    Governance {
+        #[command(subcommand)]
+        command: cmd_gov::Governance,
+    },
+    ReleaseGates {
+        #[command(subcommand)]
+        command: cmd_gov::ReleaseGates,
     },
 }
 
@@ -434,6 +470,118 @@ async fn run_cli(
         }
         Commands::Cron { command } => {
             let call = cmd_fleet::FleetCommand::Cron(command)
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::EdgeCloud { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::ManagedPaas { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Ai { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Finops { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Mesh { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::FleetSecurity { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::Governance { command } => {
+            let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+                &mut output,
+            )
+            .await;
+        }
+        Commands::ReleaseGates { command } => {
+            let call = command
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print(
@@ -994,5 +1142,63 @@ mod tests {
         )
         .await;
         assert!(matches!(res, Err(CliError::InvalidArguments(_))));
+    }
+
+    #[tokio::test]
+    async fn test_cli_help_contains_all_top_level_subcommands() {
+        use clap::CommandFactory;
+        use std::collections::BTreeSet;
+
+        let expected: BTreeSet<&str> = [
+            "health",
+            "capabilities",
+            "bootstrap",
+            "sites",
+            "backups",
+            "ha",
+            "migrations",
+            "audit-verify",
+            "ga-drill",
+            "iac",
+            "api",
+            "nodes",
+            "jobs",
+            "files",
+            "cron",
+            "databases",
+            "dns",
+            "mail",
+            "containers",
+            "deployments",
+            "wordpress",
+            "security",
+            "observability",
+            "admin",
+            "edge-cloud",
+            "managed-paas",
+            "ai",
+            "finops",
+            "mesh",
+            "fleet-security",
+            "governance",
+            "release-gates",
+        ]
+        .into_iter()
+        .collect();
+
+        let cmd = Cli::command();
+        let actual: BTreeSet<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
+        assert_eq!(actual, expected);
+
+        let mut out = Vec::new();
+        let res = run_cli(string_iter(&["fusionpanel-cli", "--help"]), None, &mut out).await;
+        assert!(res.is_ok());
+        let help_text = String::from_utf8(out).unwrap();
+        for name in expected {
+            assert!(
+                help_text.contains(name),
+                "Expected --help output to contain subcommand '{name}'"
+            );
+        }
     }
 }
