@@ -16,6 +16,7 @@ pub mod dns_driver;
 pub mod executor;
 pub mod files;
 pub mod finops_carbon_driver;
+pub mod governance_iac_driver;
 pub mod heartbeat;
 pub mod mail_driver;
 pub mod managed_paas_driver;
