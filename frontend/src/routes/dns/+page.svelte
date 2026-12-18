@@ -241,13 +241,13 @@
       aria-modal="true"
       aria-labelledby="create-dns-zone-title"
     >
-      <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-md w-full p-6">
-        <h3 id="create-dns-zone-title" class="text-lg font-medium text-white mb-4">
+      <div class="fp-modal-surface max-w-md w-full">
+        <h3 id="create-dns-zone-title" class="text-lg font-medium text-gray-900 dark:text-zinc-100 mb-4">
           Create DNS Zone
         </h3>
         <form onsubmit={handleCreateZone} class="space-y-4">
           <div>
-            <label for="dns-zone-domain" class="block text-sm text-slate-300 mb-1">
+            <label for="dns-zone-domain" class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1">
               Domain
             </label>
             <input
@@ -256,11 +256,11 @@
               bind:value={newDomain}
               placeholder="example.com"
               required
-              class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm font-mono"
+              class="fp-input font-mono"
             />
           </div>
           <div>
-            <label for="dns-zone-ttl" class="block text-sm text-slate-300 mb-1">
+            <label for="dns-zone-ttl" class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1">
               Default TTL (seconds)
             </label>
             <input
@@ -268,20 +268,20 @@
               type="number"
               min={30}
               bind:value={newDefaultTtl}
-              class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm font-mono"
+              class="fp-input font-mono"
             />
           </div>
           <div class="flex justify-end gap-3 pt-2">
             <button
               type="button"
               onclick={() => (isCreateOpen = false)}
-              class="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
+              class="fp-btn-secondary"
             >
               {t('Cancel', $locale)}
             </button>
             <button
               type="submit"
-              class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium rounded"
+              class="fp-btn-primary"
             >
               Save Zone
             </button>

@@ -154,9 +154,9 @@
       aria-modal="true"
       aria-labelledby="create-site-heading"
       tabindex="-1"
-      class="w-full max-w-xl rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
+      class="fp-modal-surface w-full max-w-xl"
     >
-      <h2 id="create-site-heading" class="mb-5 text-xl font-semibold text-gray-900 dark:text-white">
+      <h2 id="create-site-heading" class="mb-5 text-xl font-semibold text-gray-900 dark:text-zinc-100">
         {t('Create website', $locale)}
       </h2>
 
@@ -173,7 +173,7 @@
         <div>
           <label
             for="website-domain"
-            class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+            class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
           >
             Domain name
           </label>
@@ -187,21 +187,21 @@
             aria-describedby="website-domain-help"
             aria-invalid={Boolean(validationError && !isValidFQDN(domain.trim()))}
             disabled={isSubmitting}
-            class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            class="fp-input"
             required
           />
-          <p id="website-domain-help" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          <p id="website-domain-help" class="mt-1 text-sm text-gray-600 dark:text-zinc-400">
             Use an ASCII hostname such as app.local.
           </p>
         </div>
 
         <fieldset disabled={isSubmitting} class="space-y-2">
-          <legend class="mb-2 text-sm font-medium text-gray-800 dark:text-gray-100">
+          <legend class="mb-2 text-sm font-medium text-gray-700 dark:text-zinc-300">
             Website type
           </legend>
           <label
             for="website-kind-static"
-            class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100"
+            class="flex items-center gap-2 text-sm text-gray-800 dark:text-zinc-200"
           >
             <input
               id="website-kind-static"
@@ -218,7 +218,7 @@
           </label>
           <label
             for="website-kind-proxy"
-            class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100"
+            class="flex items-center gap-2 text-sm text-gray-800 dark:text-zinc-200"
           >
             <input
               id="website-kind-proxy"
@@ -235,7 +235,7 @@
           </label>
           <label
             for="website-kind-runtime"
-            class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100"
+            class="flex items-center gap-2 text-sm text-gray-800 dark:text-zinc-200"
           >
             <input
               id="website-kind-runtime"
@@ -252,10 +252,10 @@
           </label>
         </fieldset>
 
-        <div class="rounded border border-gray-200 px-3 py-2 dark:border-gray-700">
+        <div class="rounded-lg border border-gray-200 px-3 py-2 dark:border-zinc-800">
           <label
             for="website-php-deferred"
-            class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200"
+            class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-zinc-300"
           >
             <input
               id="website-php-deferred"
@@ -266,12 +266,12 @@
             />
             PHP-FPM site
             <span
-              class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+              class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-zinc-800 dark:text-zinc-300"
             >
               Deferred
             </span>
           </label>
-          <p id="website-php-deferred-help" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          <p id="website-php-deferred-help" class="mt-1 text-sm text-gray-600 dark:text-zinc-400">
             PHP provisioning is unavailable in this sprint. This form will not submit PHP site
             work.
           </p>
@@ -281,7 +281,7 @@
           <div>
             <label
               for="website-document-root"
-              class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+              class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
             >
               Document root
             </label>
@@ -296,10 +296,10 @@
               }}
               aria-describedby="website-document-root-help"
               disabled={isSubmitting}
-              class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              class="fp-input"
               required
             />
-            <p id="website-document-root-help" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            <p id="website-document-root-help" class="mt-1 text-sm text-gray-600 dark:text-zinc-400">
               Must stay under /srv/fusionpanel/sites/{domain.trim().toLowerCase() || 'domain'}.
             </p>
           </div>
@@ -309,7 +309,7 @@
               <div>
                 <label
                   for="website-runtime-kind"
-                  class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+                  class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   Runtime
                 </label>
@@ -328,7 +328,7 @@
                         : 'python:3.12-slim@sha256:0000000000000000000000000000000000000000000000000000000000000002';
                   }}
                   disabled={isSubmitting}
-                  class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  class="fp-select"
                 >
                   <option value="nodejs">Node.js</option>
                   <option value="python">Python</option>
@@ -337,7 +337,7 @@
               <div>
                 <label
                   for="website-runtime-version"
-                  class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+                  class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   Version
                 </label>
@@ -346,7 +346,7 @@
                   type="text"
                   bind:value={runtimeVersion}
                   disabled={isSubmitting}
-                  class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  class="fp-input"
                 />
               </div>
             </div>
@@ -354,7 +354,7 @@
               <div>
                 <label
                   for="website-runtime-entrypoint"
-                  class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+                  class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   Entrypoint
                 </label>
@@ -363,13 +363,13 @@
                   type="text"
                   bind:value={entrypoint}
                   disabled={isSubmitting}
-                  class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  class="fp-input"
                 />
               </div>
               <div>
                 <label
                   for="website-runtime-port"
-                  class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+                  class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   {t('Port', $locale)}
                 </label>
@@ -380,14 +380,14 @@
                   max={65535}
                   bind:value={runtimePort}
                   disabled={isSubmitting}
-                  class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  class="fp-input"
                 />
               </div>
             </div>
             <div>
               <label
                 for="website-runtime-image"
-                class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+                class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
               >
                 Pinned runtime image
               </label>
@@ -396,7 +396,7 @@
                 type="text"
                 bind:value={runtimeImage}
                 disabled={isSubmitting}
-                class="w-full rounded border border-gray-300 p-2 font-mono text-xs text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                class="fp-input font-mono text-xs"
               />
             </div>
           </div>
@@ -404,7 +404,7 @@
           <div>
             <label
               for="website-upstream-url"
-              class="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100"
+              class="mb-1 block text-sm font-medium text-gray-700 dark:text-zinc-300"
             >
               Upstream URL
             </label>
@@ -419,11 +419,11 @@
               }}
               aria-describedby="website-upstream-url-help"
               disabled={isSubmitting}
-              class="w-full rounded border border-gray-300 p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              class="fp-input"
               placeholder="http://127.0.0.1:8080"
               required
             />
-            <p id="website-upstream-url-help" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            <p id="website-upstream-url-help" class="mt-1 text-sm text-gray-600 dark:text-zinc-400">
               Use an absolute HTTP or HTTPS URL without credentials, query, or fragment.
             </p>
           </div>
@@ -434,14 +434,14 @@
             type="button"
             onclick={onClose}
             disabled={isSubmitting}
-            class="rounded border border-gray-300 px-4 py-2 text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-100 dark:hover:bg-gray-700"
+            class="fp-btn-secondary disabled:opacity-50"
           >
             {t('Cancel', $locale)}
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            class="rounded brand-button px-4 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+            class="fp-btn-primary disabled:opacity-50"
           >
             {isSubmitting ? 'Submitting…' : 'Create website'}
           </button>

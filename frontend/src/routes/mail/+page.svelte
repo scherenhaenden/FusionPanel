@@ -694,18 +694,18 @@
         aria-labelledby="confirm-delete-title"
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       >
-        <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-md w-full p-6 space-y-4">
-          <h3 id="confirm-delete-title" class="text-lg font-medium text-white">
+        <div class="fp-modal-surface max-w-md w-full space-y-4">
+          <h3 id="confirm-delete-title" class="text-lg font-medium text-gray-900 dark:text-zinc-100">
             Confirm Removal
           </h3>
-          <p class="text-sm text-slate-300">
-            Are you sure you want to remove <span class="font-mono text-white">{confirmTarget.label}</span>?
+          <p class="text-sm text-gray-600 dark:text-zinc-300">
+            Are you sure you want to remove <span class="font-mono text-gray-900 dark:text-zinc-100">{confirmTarget.label}</span>?
           </p>
           <div class="flex justify-end gap-3">
             <button
               type="button"
               onclick={() => (confirmTarget = null)}
-              class="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
+              class="fp-btn-secondary"
             >
               {t('Cancel', $locale)}
             </button>
@@ -713,7 +713,7 @@
               type="button"
               disabled={isSubmitting}
               onclick={() => void handleConfirmDelete()}
-              class="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-sm font-medium rounded disabled:opacity-50"
+              class="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-sm font-medium rounded-lg disabled:opacity-50"
             >
               Confirm Delete
             </button>
@@ -729,18 +729,18 @@
         aria-labelledby="mail-domain-modal-title"
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       >
-        <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-md w-full p-6">
-          <h3 id="mail-domain-modal-title" class="text-lg font-medium text-white mb-4">
+        <div class="fp-modal-surface max-w-md w-full">
+          <h3 id="mail-domain-modal-title" class="text-lg font-medium text-gray-900 dark:text-zinc-100 mb-4">
             {editingDomainId ? 'Update Mail Domain' : 'Create Mail Domain'}
           </h3>
           <form onsubmit={handleDomainSubmit} novalidate class="space-y-4">
             {#if domainValidationError}
-              <div class="p-2.5 bg-red-950/60 border border-red-800 rounded text-xs text-red-300">
+              <div class="p-2.5 bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-800 rounded-lg text-xs text-red-700 dark:text-red-300">
                 {domainValidationError}
               </div>
             {/if}
             <div>
-              <label for="mail-domain-name" class="block text-sm text-slate-300 mb-1">
+              <label for="mail-domain-name" class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1">
                 Domain Name
               </label>
               <input
@@ -749,18 +749,18 @@
                 bind:value={domainName}
                 disabled={Boolean(editingDomainId)}
                 placeholder="example.com"
-                class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm font-mono disabled:opacity-60"
+                class="fp-input font-mono"
               />
             </div>
             <div>
-              <label for="mail-domain-node" class="block text-sm text-slate-300 mb-1">
+              <label for="mail-domain-node" class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1">
                 Target Node
               </label>
               {#if nodes.length > 0}
                 <select
                   id="mail-domain-node"
                   bind:value={domainNodeId}
-                  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm"
+                  class="fp-select"
                 >
                   <option value="">Select node...</option>
                   {#each nodes as node (node.node_id)}
@@ -775,18 +775,18 @@
                   type="text"
                   bind:value={domainNodeId}
                   placeholder="Node UUID"
-                  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm font-mono"
+                  class="fp-input font-mono"
                 />
               {/if}
             </div>
             <div>
-              <label for="mail-domain-dns-zone" class="block text-sm text-slate-300 mb-1">
+              <label for="mail-domain-dns-zone" class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1">
                 Owned DNS Zone (Optional)
               </label>
               <select
                 id="mail-domain-dns-zone"
                 bind:value={domainDnsZoneId}
-                class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-200 text-sm"
+                class="fp-select"
               >
                 <option value="">{t('None', $locale)}</option>
                 {#each dnsZones as zone (zone.id)}
@@ -796,7 +796,7 @@
                 {/each}
               </select>
             </div>
-            <label class="flex items-center gap-2 text-sm text-slate-300">
+            <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-zinc-300">
               <input type="checkbox" bind:checked={domainActive} />
               <span>{t('Active', $locale)}</span>
             </label>
@@ -804,14 +804,14 @@
               <button
                 type="button"
                 onclick={() => (isDomainModalOpen = false)}
-                class="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
+                class="fp-btn-secondary"
               >
                 {t('Cancel', $locale)}
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium rounded disabled:opacity-50"
+                class="fp-btn-primary disabled:opacity-50"
               >
                 Save Domain
               </button>
