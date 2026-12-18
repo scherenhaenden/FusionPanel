@@ -146,7 +146,14 @@ describe('DashboardLayout.svelte', () => {
     SessionManager.markAuthenticated();
     render(DashboardLayout);
 
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(localStorage.getItem('theme')).toBe('dark');
+
     const toggle = screen.getByRole('button', { name: 'Toggle dark mode' });
+    await fireEvent.click(toggle);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(localStorage.getItem('theme')).toBe('light');
+
     await fireEvent.click(toggle);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(localStorage.getItem('theme')).toBe('dark');
