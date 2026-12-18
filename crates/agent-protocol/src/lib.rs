@@ -3,6 +3,7 @@
 pub mod compose_v1;
 pub mod host_v3;
 pub mod node_auth;
+pub mod v3v4;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
