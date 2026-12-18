@@ -122,8 +122,8 @@
 <div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{t('Cron Jobs', $locale)}</h1>
-      <p class="text-sm text-gray-500 dark:text-gray-400">
+      <h1 class="text-2xl font-bold text-gray-900 dark:text-zinc-100">{t('Cron Jobs', $locale)}</h1>
+      <p class="text-sm text-gray-500 dark:text-zinc-400">
         Schedule recurring commands and trigger on-demand execution on your nodes.
       </p>
     </div>
@@ -131,13 +131,13 @@
       <button
         type="button"
         onclick={() => void loadJobs()}
-        class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+        class="fp-btn-secondary"
       >
         <RefreshCw class="w-4 h-4" />{t('Refresh', $locale)}</button>
       <button
         type="button"
         onclick={() => (showCreate = !showCreate)}
-        class="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        class="fp-btn-primary"
       >
         <Plus class="w-4 h-4" />{t('New Cron Job', $locale)}</button>
     </div>
@@ -155,14 +155,14 @@
   {#if showCreate}
     <form
       onsubmit={handleCreate}
-      class="rounded-lg border border-gray-200 bg-white p-5 space-y-4 dark:border-gray-700 dark:bg-gray-800"
+      class="fp-card space-y-4"
     >
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{t('Create Cron Job', $locale)}</h2>
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-zinc-100">{t('Create Cron Job', $locale)}</h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>
           <label
             for="cron-name"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
           >{t('Name', $locale)}</label>
           <input
             id="cron-name"
@@ -170,13 +170,13 @@
             required
             bind:value={name}
             placeholder="nightly-cache"
-            class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            class="fp-input"
           />
         </div>
         <div>
           <label
             for="cron-schedule"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
           >{t('Schedule', $locale)}</label>
           <input
             id="cron-schedule"
@@ -184,13 +184,13 @@
             required
             bind:value={schedule}
             placeholder="* * * * *"
-            class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            class="fp-input font-mono"
           />
         </div>
         <div>
           <label
             for="cron-command"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
           >{t('Command', $locale)}</label>
           <input
             id="cron-command"
@@ -198,34 +198,34 @@
             required
             bind:value={command}
             placeholder="echo ok"
-            class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            class="fp-input font-mono"
           />
         </div>
       </div>
 
-      <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+      <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-zinc-300">
         <input
           type="checkbox"
           bind:checked={enabled}
-          class="rounded border-gray-300"
+          class="rounded border-gray-300 dark:border-zinc-700"
         />{t('Enabled', $locale)}</label>
 
       <div class="flex items-center gap-3">
         <button
           type="submit"
           disabled={busy}
-          class="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          class="fp-btn-primary disabled:opacity-50"
         >{t('Create Cron Job', $locale)}</button>
         <button
           type="button"
           onclick={() => (showCreate = false)}
-          class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+          class="fp-btn-secondary"
         >{t('Cancel', $locale)}</button>
       </div>
     </form>
   {/if}
 
-  <div class="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 overflow-x-auto">
+  <div class="fp-card !p-0 overflow-x-auto">
     {#if loading}
       <p class="p-6 text-sm text-gray-500 dark:text-gray-400">Loading cron jobs...</p>
     {:else if jobs.length === 0}
