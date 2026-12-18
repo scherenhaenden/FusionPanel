@@ -15,5 +15,8 @@
   },
   "fusionpanel": {
     "policy": "compile-only"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1"
   }
 }
