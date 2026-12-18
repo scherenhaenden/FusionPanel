@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod acme;
+pub mod ai_gpu_driver;
 pub mod backup_driver;
 pub mod build_compose_host;
 pub mod build_logs;
