@@ -642,8 +642,8 @@
       aria-labelledby="deploy-container-title"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
-      <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800 space-y-4">
-        <h2 id="deploy-container-title" class="text-lg font-semibold text-gray-900 dark:text-white">
+      <div class="fp-modal-surface w-full max-w-lg space-y-4">
+        <h2 id="deploy-container-title" class="text-lg font-semibold text-gray-900 dark:text-zinc-100">
           Deploy App from Pinned Catalog
         </h2>
 
@@ -669,19 +669,19 @@
           <div>
             <label
               for="catalog-app-select"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
             >
               Catalog App (Pinned Image)
             </label>
             {#if catalogLoading}
-              <p class="text-xs text-gray-500">Loading catalog...</p>
+              <p class="text-xs text-gray-500 dark:text-zinc-400">Loading catalog...</p>
             {:else if catalog.length === 0}
-              <p class="text-xs text-gray-500">No pinned catalog apps available.</p>
+              <p class="text-xs text-gray-500 dark:text-zinc-400">No pinned catalog apps available.</p>
             {:else}
               <select
                 id="catalog-app-select"
                 bind:value={selectedAppId}
-                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                class="fp-select"
               >
                 {#each catalog as app (app.id)}
                   <option value={app.id}>
@@ -691,7 +691,7 @@
               </select>
             {/if}
             {#if selectedCatalogApp?.description}
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">
                 {selectedCatalogApp.description}
               </p>
             {/if}
@@ -700,7 +700,7 @@
           <div>
             <label
               for="container-name-input"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
             >
               {t('Container Name')}
             </label>
@@ -709,14 +709,14 @@
               type="text"
               bind:value={containerName}
               placeholder="e.g. web-cache"
-              class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+              class="fp-input"
             />
           </div>
 
           <div>
             <label
               for="container-image-input"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
             >
               {t('Image')}
             </label>
@@ -725,7 +725,7 @@
               type="text"
               bind:value={customImage}
               placeholder={selectedCatalogApp?.image || 'registry/app@sha256:...'}
-              class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+              class="fp-input"
             />
           </div>
 
@@ -733,7 +733,7 @@
             <div>
               <label
                 for="container-port-input"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
               >
                 Host Port (optional)
               </label>
@@ -744,13 +744,13 @@
                 max={65535}
                 bind:value={hostPort}
                 placeholder="8080"
-                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                class="fp-input"
               />
             </div>
             <div>
               <label
                 for="container-target-port-input"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                class="block text-sm font-medium text-gray-700 dark:text-zinc-300 mb-1"
               >
                 {t('Container Port')}
               </label>
@@ -761,7 +761,7 @@
                 max={65535}
                 bind:value={containerPort}
                 placeholder="8080"
-                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                class="fp-input"
               />
             </div>
           </div>
@@ -770,7 +770,7 @@
             <button
               type="button"
               onclick={() => (showDeployModal = false)}
-              class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+              class="fp-btn-secondary"
             >
               {t('Cancel')}
             </button>
@@ -781,7 +781,7 @@
                 (!customImage.trim() && (catalogLoading || catalog.length === 0)) ||
                 isReadOnly
               }
-              class="rounded-lg brand-button px-4 py-2 text-sm font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed"
+              class="fp-btn-primary disabled:opacity-50"
             >
               {deployBusy ? 'Deploying...' : 'Deploy Container'}
             </button>
@@ -799,13 +799,13 @@
       aria-labelledby="confirm-remove-title"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
-      <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800 space-y-4">
-        <h2 id="confirm-remove-title" class="text-lg font-semibold text-gray-900 dark:text-white">
+      <div class="fp-modal-surface w-full max-w-md space-y-4">
+        <h2 id="confirm-remove-title" class="text-lg font-semibold text-gray-900 dark:text-zinc-100">
           Confirm Container Removal
         </h2>
-        <p class="text-sm text-gray-600 dark:text-gray-300">
+        <p class="text-sm text-gray-600 dark:text-zinc-300">
           Are you sure you want to remove container{' '}
-          <span class="font-semibold text-gray-900 dark:text-white">
+          <span class="font-semibold text-gray-900 dark:text-zinc-100">
             {confirmRemoveTarget.name}
           </span>
           ? This action cannot be undone.
@@ -814,7 +814,7 @@
           <button
             type="button"
             onclick={() => (confirmRemoveTarget = null)}
-            class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+            class="fp-btn-secondary"
           >
             {t('Cancel')}
           </button>
