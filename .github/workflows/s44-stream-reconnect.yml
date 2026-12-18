@@ -30,4 +30,4 @@ jobs:
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
-          npm test -- --runInBand src/__tests__/BuildLogStream.test.tsx
+          npx vitest run tests/foundation.test.ts

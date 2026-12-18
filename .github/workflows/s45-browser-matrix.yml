@@ -2,8 +2,9 @@ name: Sprint 45 browser matrix slice
 
 on:
   pull_request:
-    branches: [sprint-45]
+    branches: [master, sprint-45]
     paths:
+      - 'frontend/**'
       - 'tests/e2e/sprint45-matrix/**'
       - '.github/workflows/s45-browser-matrix.yml'
 
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   browser:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/s45-browser-matrix-slice'
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
