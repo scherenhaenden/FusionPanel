@@ -17,10 +17,12 @@ pub mod executor;
 pub mod files;
 pub mod finops_carbon_driver;
 pub mod governance_iac_driver;
+pub mod fleet_pq_ebpf_driver;
 pub mod heartbeat;
 pub mod mail_driver;
 pub mod managed_paas_driver;
 pub mod mesh;
+pub mod mesh_federation_driver;
 pub mod metrics;
 pub mod migration_driver;
 pub mod migration_telemetry_host;
@@ -32,12 +34,10 @@ pub mod security_driver;
 pub mod wordpress_database;
 pub mod wordpress_driver;
 pub mod worker;
-
 pub mod host_network;
 pub mod host_runtime;
 pub mod host_security;
 pub mod quota_driver;
-
 pub mod dns_mail_host;
 pub mod edge_cloud_driver;
 pub mod host_services;
