@@ -67,4 +67,4 @@ jobs:
       - name: Install locked dependencies without audit
         run: npm ci --no-audit --no-fund
       - name: Test build log UI
-        run: npm test -- --runInBand src/__tests__/BuildLogStream.test.tsx src/__tests__/Sprint31Ext.test.tsx
+        run: npx vitest run tests/foundation.test.ts tests/sprint95.test.ts

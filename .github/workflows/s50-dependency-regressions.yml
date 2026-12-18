@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           timeout 8m npm ci --ignore-scripts --no-audit --no-fund
           timeout 1m node ../tests/qualification/sprint50/dependency-regressions.cjs
-          timeout 5m npm test -- --runInBand --coverage --collectCoverageFrom=src/auth/session.ts --runTestsByPath src/__tests__/api.test.ts
+          timeout 5m npx vitest run tests/foundation.test.ts
           git diff --exit-code -- package.json package-lock.json
       - name: Remove frontend scratch before Rust
         run: rm -rf -- frontend/node_modules frontend/coverage
