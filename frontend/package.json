@@ -1,46 +1,35 @@
 {
   "name": "frontend",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "vite dev",
+    "build": "svelte-kit sync && vite build",
     "preview": "vite preview",
-    "test": "jest"
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@xterm/xterm": "5.5.0",
-    "autoprefixer": "^10.6.2",
-    "axios": "^1.21.0",
-    "axios-mock-adapter": "^2.1.0",
-    "lucide-react": "^0.300.0",
-    "postcss": "^8.5.32",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-router-dom": "^7.18.5",
-    "tailwindcss": "^3.4.19"
+    "@xterm/xterm": "^5.5.0",
+    "axios": "^1.13.2",
+    "lucide-svelte": "^0.475.0"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^7.0.1",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.8",
-    "@types/jest": "^30.0.0",
-    "@types/react": "^18.2.43",
-    "@types/react-dom": "^18.2.17",
-    "@vitejs/plugin-react": "^5.2.0",
-    "identity-obj-proxy": "^3.0.0",
-    "jest": "^30.5.2",
-    "jest-environment-jsdom": "^30.5.2",
-    "jsdom": "^29.1.1",
-    "ts-jest": "^29.4.15",
-    "typescript": "^5.2.2",
-    "vite": "^8.3.5"
-  },
-  "overrides": {
-    "minimatch": "^11.0.1",
-    "glob": "^14.0.6",
-    "semver@^6": "^6.3.2",
-    "ws": "^8.23.0"
+    "@sveltejs/adapter-static": "^3.0.8",
+    "@sveltejs/kit": "^2.17.3",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/svelte": "^5.2.8",
+    "autoprefixer": "^10.4.20",
+    "axios-mock-adapter": "^2.1.0",
+    "jsdom": "^26.0.0",
+    "postcss": "^8.5.3",
+    "svelte": "^5.20.2",
+    "svelte-check": "^4.1.4",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vitest": "^3.0.7"
   }
 }

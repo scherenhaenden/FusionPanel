@@ -1,14 +1,13 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteTesting } from '@testing-library/svelte/vite';
+import { defineConfig } from 'vitest/config';
 
-// https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [react()],
-  build: { chunkSizeWarningLimit: 300 },
-  server: {
-    proxy: {
-      '/v1': 'http://127.0.0.1:8080',
-      '/api': 'http://127.0.0.1:8080',
-    },
+export default defineConfig(({ mode }) => ({
+  plugins: [sveltekit(), svelteTesting()],
+  resolve: mode === 'test' ? { conditions: ['browser'] } : undefined,
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./tests/setup.ts'],
+    include: ['tests/**/*.test.ts'],
   },
-})
+}));
