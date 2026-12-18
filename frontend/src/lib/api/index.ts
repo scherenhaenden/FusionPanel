@@ -3775,3 +3775,5 @@ export * from '../types/cloudpanel_ext';
 export * from '../types/otel_ext';
 export * from '../types/contracts_ext';
 export * from '../types/ga_ext';
+export * from '../types/v3v4';
+export { v3v4Api } from './v3v4';
