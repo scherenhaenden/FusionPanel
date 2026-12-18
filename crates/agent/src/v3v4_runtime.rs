@@ -1,5 +1,9 @@
+use crate::{
+    ai_gpu_driver, chaos_gameday_driver, edge_cloud_driver, finops_carbon_driver,
+    fleet_pq_ebpf_driver, governance_iac_driver, managed_paas_driver, mesh_federation_driver,
+};
 use fusionpanel_agent_protocol::v3v4::{HostCapabilityProbe, V3V4Domain, V3V4ExecutionResult};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -119,26 +123,8 @@ pub fn probe_host_capabilities() -> Vec<HostCapabilityProbe> {
     probes
 }
 
-fn domain_capability_names(domain: V3V4Domain) -> &'static [&'static str] {
-    match domain {
-        V3V4Domain::EdgeCloud => &["coredns", "ssh", "restic", "cloud-init"],
-        V3V4Domain::ManagedPaaS => &[
-            "patroni",
-            "redis-server",
-            "nats-server",
-            "wasmtime",
-            "cosign",
-        ],
-        V3V4Domain::AiGpu => &["nvidia-smi"],
-        V3V4Domain::FinOpsCarbon => &["intel-rapl"],
-        V3V4Domain::MeshFederation => &["ssh", "restic", "cosign"],
-        V3V4Domain::FleetPqEbpf => &["bpftool", "kpatch", "sevctl", "ebpf-btf", "sev-guest"],
-        V3V4Domain::GovernanceIac => &["tofu", "opa", "cosign"],
-        V3V4Domain::ChaosGameday => &["tc", "stress-ng"],
-    }
-}
-
-/// Routes v3/v4 operations by domain prefix (`edge_cloud.*`, `managed_paas.*`, etc.).
+/// Routes v3/v4 operations by domain prefix (`edge_cloud.*`, `managed_paas.*`, etc.)
+/// directly to the corresponding host driver module.
 ///
 /// Returns `None` if `operation` does not match a known v3/v4 domain prefix.
 pub fn dispatch_v3v4_operation(
@@ -156,34 +142,38 @@ pub fn dispatch_v3v4_operation(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let all_probes = probe_host_capabilities();
-    let expected_names = domain_capability_names(domain);
-    let relevant_probes: Vec<HostCapabilityProbe> = all_probes
-        .into_iter()
-        .filter(|probe| expected_names.contains(&probe.name.as_str()))
-        .collect();
-    let capability_available = relevant_probes.iter().any(|probe| probe.available);
+    let result = match domain {
+        V3V4Domain::EdgeCloud => {
+            edge_cloud_driver::execute_edge_cloud_action(action, payload, dry_run)
+        }
+        V3V4Domain::ManagedPaaS => {
+            managed_paas_driver::execute_managed_paas_action(action, payload, dry_run)
+        }
+        V3V4Domain::AiGpu => ai_gpu_driver::execute_ai_gpu_action(action, payload, dry_run),
+        V3V4Domain::FinOpsCarbon => {
+            finops_carbon_driver::execute_finops_carbon_action(action, payload, dry_run)
+        }
+        V3V4Domain::MeshFederation => {
+            mesh_federation_driver::execute_mesh_federation_action(action, payload, dry_run)
+        }
+        V3V4Domain::FleetPqEbpf => {
+            fleet_pq_ebpf_driver::execute_fleet_pq_ebpf_action(action, payload, dry_run)
+        }
+        V3V4Domain::GovernanceIac => {
+            governance_iac_driver::execute_governance_iac_action(action, payload, dry_run)
+        }
+        V3V4Domain::ChaosGameday => {
+            chaos_gameday_driver::execute_chaos_gameday_action(action, payload, dry_run)
+        }
+    };
 
-    Some(Ok(V3V4ExecutionResult {
-        status: "ready".to_string(),
-        applied: false,
-        capability_available,
-        details: json!({
-            "domain": domain,
-            "operation": operation,
-            "dry_run": dry_run,
-            "capabilities": relevant_probes,
-        }),
-        logs: vec![format!(
-            "v3/v4 dispatch ready for {operation} (domain={}, dry_run={dry_run}, capability_available={capability_available})",
-            domain.as_prefix()
-        )],
-    }))
+    Some(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn probe_host_capabilities_returns_all_expected_entries() {
@@ -221,28 +211,71 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_routes_all_eight_domains_and_rejects_unknown() {
+    fn dispatch_routes_all_eight_domains_to_real_drivers_and_rejects_unknown() {
+        let pq_staging = tempfile::tempdir().expect("tempdir for pq_crypto staging");
         let ops = [
-            ("edge_cloud.dns_sync", "edge_cloud"),
-            ("managed_paas.patroni_status", "managed_paas"),
-            ("ai_gpu.discover", "ai_gpu"),
-            ("finops_carbon.sample", "finops_carbon"),
-            ("mesh_federation.peer_check", "mesh_federation"),
-            ("fleet_pq_ebpf.btf_probe", "fleet_pq_ebpf"),
-            ("governance_iac.plan", "governance_iac"),
-            ("chaos_gameday.netem_dry_run", "chaos_gameday"),
+            (
+                "edge_cloud.geo_dns",
+                json!({
+                    "dry_run": true,
+                    "fqdn": "api.example.com",
+                    "targets": [{
+                        "pop_id": "pop-eu-1",
+                        "region": "eu-west",
+                        "endpoint_ip": "192.0.2.10",
+                        "weight": 100
+                    }]
+                }),
+            ),
+            (
+                "managed_paas.ha_db_clusters.render_config",
+                json!({
+                    "dry_run": true,
+                    "cluster_name": "pg-main",
+                    "engine": "postgres_patroni",
+                    "primary_node": "db-01"
+                }),
+            ),
+            (
+                "ai_gpu.gpu_inference",
+                json!({
+                    "dry_run": true,
+                    "model_id": "llama-3-8b"
+                }),
+            ),
+            ("finops_carbon.finops", json!({ "dry_run": true })),
+            (
+                "mesh_federation.mesh_50k",
+                json!({
+                    "dry_run": true,
+                    "super_cell": "cell-eu-01",
+                    "continent": "eu"
+                }),
+            ),
+            (
+                "fleet_pq_ebpf.pq_crypto",
+                json!({
+                    "dry_run": true,
+                    "staging_dir": pq_staging.path()
+                }),
+            ),
+            ("governance_iac.iac_parity", json!({ "dry_run": true })),
+            ("chaos_gameday.ga_v4", json!({ "dry_run": true })),
         ];
 
-        for (op, expected_domain) in ops {
-            let outcome = dispatch_v3v4_operation(op, &json!({ "dry_run": true }))
-                .expect("expected Some for known v3/v4 prefix")
-                .expect("expected Ok result");
-            assert_eq!(outcome.status, "ready");
-            assert!(!outcome.applied);
-            assert_eq!(outcome.details["domain"], expected_domain);
-            assert_eq!(outcome.details["operation"], op);
-            assert_eq!(outcome.details["dry_run"], true);
-            assert!(!outcome.logs.is_empty());
+        for (op, payload) in ops {
+            let outcome = dispatch_v3v4_operation(op, &payload)
+                .unwrap_or_else(|| panic!("expected Some for known v3/v4 prefix: {op}"))
+                .unwrap_or_else(|err| panic!("expected Ok result for {op}, got: {err}"));
+            assert!(
+                !outcome.applied,
+                "expected dry_run applied=false for {op}, got true"
+            );
+            assert!(
+                !outcome.status.is_empty(),
+                "expected non-empty status for {op}"
+            );
+            assert!(!outcome.logs.is_empty(), "expected non-empty logs for {op}");
         }
 
         assert!(dispatch_v3v4_operation("site.apply", &json!({})).is_none());
@@ -250,10 +283,16 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_rejects_empty_action() {
+    fn dispatch_rejects_empty_and_unsupported_actions() {
         let err = dispatch_v3v4_operation("edge_cloud.", &json!({}))
             .expect("prefix matches")
             .expect_err("empty action should error");
         assert!(err.contains("empty"));
+
+        let unsupported =
+            dispatch_v3v4_operation("edge_cloud.nonexistent_action", &json!({ "dry_run": true }))
+                .expect("prefix matches")
+                .expect_err("unsupported action should error from driver");
+        assert!(!unsupported.is_empty());
     }
 }

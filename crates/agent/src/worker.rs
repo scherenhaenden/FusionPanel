@@ -2493,16 +2493,25 @@ mod tests {
     #[test]
     fn v3v4_operations_parse_and_dispatch_cleanly() {
         let prefixed = json!({
-            "operation": "v3v4.edge_cloud.dns_sync",
-            "payload": { "dry_run": true }
+            "operation": "v3v4.edge_cloud.geo_dns",
+            "payload": {
+                "dry_run": true,
+                "fqdn": "api.example.com",
+                "targets": [{
+                    "pop_id": "pop-eu-1",
+                    "region": "eu-west",
+                    "endpoint_ip": "192.0.2.10",
+                    "weight": 100
+                }]
+            }
         });
         match parse_operation(&prefixed) {
             Ok(TypedOperation::V3V4 { operation, payload }) => {
-                assert_eq!(operation, "edge_cloud.dns_sync");
+                assert_eq!(operation, "edge_cloud.geo_dns");
                 let res = crate::v3v4_runtime::dispatch_v3v4_operation(&operation, &payload)
                     .expect("known domain")
                     .expect("valid action");
-                assert_eq!(res.status, "ready");
+                assert_eq!(res.status, "dry_run");
                 assert!(!res.applied);
             }
             other => panic!("unexpected parse result: {other:?}"),
