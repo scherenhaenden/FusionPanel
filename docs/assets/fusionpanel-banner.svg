@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-labelledby="title desc">
+<title id="title">FusionPanel</title><desc id="desc">Your infrastructure. Your rules.</desc>
+<defs><linearGradient id="g"><stop stop-color="#9d8bff"/><stop offset="1" stop-color="#44d9e8"/></linearGradient></defs>
+<rect width="1200" height="280" rx="24" fill="#0c1220"/><path d="M810 0v280M930 0v280M1050 0v280M760 70h440M760 140h440M760 210h440" stroke="#243044" stroke-width="1"/>
+<rect x="855" y="60" width="220" height="155" rx="18" fill="#121e33" stroke="url(#g)" stroke-width="3"/><path d="M855 100h220M884 125h65v60h-65zM967 125h78v23h-78zM967 162h78v23h-78z" fill="none" stroke="url(#g)" stroke-width="4"/>
+<text x="80" y="120" fill="#f8fafc" font-family="Arial,sans-serif" font-size="62" font-weight="700">FusionPanel</text><text x="82" y="166" fill="#b7c8dd" font-family="Arial,sans-serif" font-size="25">Your infrastructure. Your rules.</text><path d="M82 193h300" stroke="url(#g)" stroke-width="5" stroke-linecap="round"/>
+</svg>
