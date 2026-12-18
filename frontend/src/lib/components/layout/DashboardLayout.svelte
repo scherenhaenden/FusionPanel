@@ -22,6 +22,12 @@
     ListChecks,
     Box,
     Activity,
+    Cloud,
+    Cpu,
+    Leaf,
+    Lock,
+    Layers,
+    CheckCircle2,
   } from 'lucide-svelte';
   import LanguageSelect from '$lib/localization/LanguageSelect.svelte';
   import { locale, t } from '$lib/localization';
@@ -102,6 +108,14 @@
     { href: '/wordpress', label: 'WordPress', icon: Globe },
     { href: '/migrations', label: 'Migrations', icon: Box },
     { href: '/observability', label: 'Observability', icon: Activity },
+    { href: '/edge-cloud', label: 'Edge & Zero-Trust', icon: Cloud },
+    { href: '/managed-paas', label: 'Managed PaaS', icon: Layers },
+    { href: '/ai-platform', label: 'AI & GPU', icon: Cpu },
+    { href: '/finops-green', label: 'FinOps & Green', icon: Leaf },
+    { href: '/portal-federation', label: 'Portal & Mesh', icon: Network },
+    { href: '/fleet-security', label: 'Fleet & PQ Security', icon: Lock },
+    { href: '/governance-ops', label: 'Governance & IaC', icon: Settings },
+    { href: '/release-gates', label: 'Release Gates v3/v4', icon: CheckCircle2 },
   ] as const;
 
   function isActive(href: string, pathname: string): boolean {
