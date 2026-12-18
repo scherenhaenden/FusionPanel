@@ -352,7 +352,7 @@
     {/if}
 
     {#if sites.length === 0}
-      <p class="mt-2 text-sm text-gray-500">
+      <p class="mt-2 text-sm text-gray-600 dark:text-zinc-300">
         Create a website to configure quotas, bandwidth limits, and edge optimization.
       </p>
     {:else}
