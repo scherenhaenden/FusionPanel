@@ -14,6 +14,7 @@
   import SiteDetail from './SiteDetail.svelte';
   import SiteList from './SiteList.svelte';
   import KubernetesSitePanel from '$lib/components/KubernetesSitePanel.svelte';
+  import Sprint32Panels from '$lib/components/Sprint32Panels.svelte';
 
   const POLL_INTERVAL_MS = 2500;
 
@@ -586,4 +587,6 @@
     onClose={() => (isCreateModalOpen = false)}
     onSubmit={handleCreateSite}
   />
+
+  <Sprint32Panels panel="limits" {sites} />
 </main>
