@@ -74,7 +74,7 @@ describe('branding', () => {
     });
     const sanitized = get(brandStore);
     expect(sanitized.brand_name).toBe('FusionPanel');
-    expect(sanitized.primary_color).toBe('#2563eb');
+    expect(sanitized.primary_color).toBe('#1d4ed8');
     expect(sanitized.logo_url).toBeNull();
   });
 
