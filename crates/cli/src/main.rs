@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cmd_ops;
 mod cmd_apps;
 mod cmd_data;
 mod cmd_fleet;
@@ -101,20 +102,24 @@ enum Commands {
         #[arg(long)]
         body: Option<String>,
     },
+    Security {
+        #[command(subcommand)]
+        command: cmd_ops::Security,
+    },
+    Observability {
+        #[command(subcommand)]
+        command: cmd_ops::Observability,
+    },
+    Admin {
+        #[command(subcommand)]
+        command: cmd_ops::Admin,
     Nodes {
-        #[command(subcommand)]
         command: cmd_fleet::Nodes,
-    },
     Jobs {
-        #[command(subcommand)]
         command: cmd_fleet::Jobs,
-    },
     Files {
-        #[command(subcommand)]
         command: cmd_fleet::Files,
-    },
     Cron {
-        #[command(subcommand)]
         command: cmd_fleet::Cron,
     },
 }
@@ -277,6 +282,7 @@ async fn run_cli(
                 idempotency_key: cli.idempotency_key,
                 tenant_id: cli.tenant,
             };
+            return execute_and_print_api_call(
             return execute_and_print(
                 &client,
                 &cli.server,
@@ -288,44 +294,59 @@ async fn run_cli(
             )
             .await;
         }
-        Commands::Databases { command } => {
+        Commands::Security { command } => {
             let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+        Commands::Databases { command } => {
         Commands::Nodes { command } => {
             let call = cmd_fleet::FleetCommand::Nodes(command)
-                .to_api_call(cli.tenant, cli.idempotency_key)
-                .map_err(CliError::InvalidArguments)?;
-            return execute_and_print_api_call(
                 &mut output,
             )
             .await;
         }
-        Commands::Dns { command } => {
+        Commands::Observability { command } => {
             let call = command
+                .to_api_call(cli.tenant, cli.idempotency_key)
+                .map_err(CliError::InvalidArguments)?;
+            return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+        Commands::Dns { command } => {
         Commands::Jobs { command } => {
             let call = cmd_fleet::FleetCommand::Jobs(command)
-                .to_api_call(cli.tenant, cli.idempotency_key)
-                .map_err(CliError::InvalidArguments)?;
-            return execute_and_print_api_call(
                 &mut output,
             )
             .await;
         }
-        Commands::Mail { command } => {
+        Commands::Admin { command } => {
             let call = command
-        Commands::Files { command } => {
-            let call = cmd_fleet::FleetCommand::Files(command)
                 .to_api_call(cli.tenant, cli.idempotency_key)
                 .map_err(CliError::InvalidArguments)?;
             return execute_and_print_api_call(
+                &client,
+                &cli.server,
+                env_token.as_deref(),
+                call,
+                cli.json,
+        Commands::Mail { command } => {
+        Commands::Files { command } => {
+            let call = cmd_fleet::FleetCommand::Files(command)
                 &mut output,
             )
             .await;
         }
         Commands::Cron { command } => {
             let call = cmd_fleet::FleetCommand::Cron(command)
-                .to_api_call(cli.tenant, cli.idempotency_key)
-                .map_err(CliError::InvalidArguments)?;
-            return execute_and_print_api_call(
                 &mut output,
             )
             .await;
@@ -346,16 +367,18 @@ async fn run_cli(
     .await
 }
 
-async fn execute_and_print(
+async fn execute_and_print_api_call(
     client: &Client,
     server: &str,
-    token: Option<&str>,
+    env_token: Option<&str>,
     call: http::ApiCall,
     json: bool,
-async fn execute_and_print_api_call(
     mut output: impl std::io::Write,
-    output: &mut impl std::io::Write,
 ) -> Result<(), CliError> {
+    let value = http::execute_api_call(client, server, env_token, call)
+async fn execute_and_print(
+    token: Option<&str>,
+    output: &mut impl std::io::Write,
     let value = http::execute_api_call(client, server, token, call)
         .await
         .map_err(CliError::Http)?;
