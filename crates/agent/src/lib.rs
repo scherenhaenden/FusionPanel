@@ -35,6 +35,7 @@ pub mod host_security;
 pub mod quota_driver;
 
 pub mod dns_mail_host;
+pub mod edge_cloud_driver;
 pub mod host_services;
 pub mod php_wp_host;
 pub mod restic_driver;
