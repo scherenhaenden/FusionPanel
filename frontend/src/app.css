@@ -51,7 +51,7 @@ html.dark {
   .fp-btn-primary {
     background-color: var(--brand-primary);
     color: var(--brand-primary-fg, #ffffff);
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors;
     @apply hover:brightness-95 active:brightness-90;
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-black;
     @apply disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50;
